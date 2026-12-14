@@ -1,0 +1,15 @@
+[package]
+name = "owl-rdf-mapping"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.1"
+description = "OWL 2 structural axioms and RDF graph mapping"
+repository = "https://github.com/legra-ai/owl-rdf-mapping"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+iri-rfc3987 = "=0.3.20"
+owl-structural-model = "=2.3.23"
+rdf-structural-model = "=0.7.27"
+thiserror = "2"
