@@ -13,3 +13,7 @@ iri-rfc3987 = "0.3.21"
 owl-structural-model = "2.3.27"
 rdf-structural-model = "0.7.30"
 thiserror = "2"
+
+[dev-dependencies]
+owl-xml-codec = { git = "https://github.com/legra-ai/owl-xml-codec", rev = "6b08c14cddd49419671ace86a44e43d6bdf9f39d" }
+tokio = { version = "1", features = ["io-util", "rt", "macros"] }
