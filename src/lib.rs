@@ -1,8 +1,13 @@
 //! Forward mapping from selected OWL 2 structural axioms to RDF triples.
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, AxiomKind, ClassExpression, ClassExpressionKind, EntityKind};
+use owl_structural_model::{
+    Axiom, AxiomKind, ClassExpression, ClassExpressionKind, EntityKind, Individual,
+    ObjectPropertyExpression,
+};
 use rdf_structural_model::{Subject, Term, Triple};
+
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /// A mapped RDF statement with its caller-owned origin.
 ///
@@ -25,10 +30,17 @@ pub enum MapError {
     ComplexSubclass { kind: ClassExpressionKind },
     #[error("the superclass expression {kind:?} requires a structural RDF mapping")]
     ComplexSuperclass { kind: ClassExpressionKind },
+    #[error("the assertion class expression {kind:?} requires a structural RDF mapping")]
+    ComplexAssertionClass { kind: ClassExpressionKind },
+    #[error("{kind:?} requires RDF blank-node mapping for an anonymous individual")]
+    AnonymousIndividual { kind: AxiomKind },
 }
 
 /// Apply Table 1 of [OWL 2 Mapping to RDF Graphs, Second Edition] to
-/// an unannotated declaration or a subclass relationship between named classes.
+/// an unannotated declaration, a subclass relationship between named classes,
+/// or a positive class or object-property assertion with named operands.
+/// An inverse object-property assertion uses the named predicate with
+/// exchanged subject and object.
 ///
 /// Each successful call produces one RDF triple and retains its origin. This
 /// is a pure mapping with no ontology storage or graph state. The caller
@@ -40,14 +52,17 @@ pub fn map_named_axiom<L, B, P>(
     origin: P,
 ) -> Result<MappedTriple<P>, MapError> {
     let triple = match axiom {
-        Axiom::Declaration { annotations, .. } | Axiom::SubClassOf { annotations, .. }
+        Axiom::Declaration { annotations, .. }
+        | Axiom::SubClassOf { annotations, .. }
+        | Axiom::ClassAssertion { annotations, .. }
+        | Axiom::ObjectPropertyAssertion { annotations, .. }
             if !annotations.is_empty() =>
         {
             return Err(MapError::Annotations { kind: axiom.kind() });
         }
         Axiom::Declaration { entity, .. } => Triple::new(
             Subject::Iri(entity.iri().clone()),
-            vocabulary("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+            vocabulary(RDF_TYPE),
             Term::Iri(vocabulary(match entity.kind() {
                 EntityKind::Class => "http://www.w3.org/2002/07/owl#Class",
                 EntityKind::ObjectProperty => "http://www.w3.org/2002/07/owl#ObjectProperty",
@@ -78,6 +93,40 @@ pub fn map_named_axiom<L, B, P>(
                 Subject::Iri(sub.clone()),
                 vocabulary("http://www.w3.org/2000/01/rdf-schema#subClassOf"),
                 Term::Iri(sup.clone()),
+            )
+        }
+        Axiom::ClassAssertion {
+            class, individual, ..
+        } => {
+            let ClassExpression::Named(class) = class else {
+                return Err(MapError::ComplexAssertionClass { kind: class.kind() });
+            };
+            let Individual::Named(individual) = individual else {
+                return Err(MapError::AnonymousIndividual { kind: axiom.kind() });
+            };
+            Triple::new(
+                Subject::Iri(individual.clone()),
+                vocabulary(RDF_TYPE),
+                Term::Iri(class.clone()),
+            )
+        }
+        Axiom::ObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => {
+            let (Individual::Named(source), Individual::Named(target)) = (source, target) else {
+                return Err(MapError::AnonymousIndividual { kind: axiom.kind() });
+            };
+            let (subject, predicate, object) = match property {
+                ObjectPropertyExpression::Named(iri) => (source, iri, target),
+                ObjectPropertyExpression::InverseOf(iri) => (target, iri, source),
+            };
+            Triple::new(
+                Subject::Iri(subject.clone()),
+                predicate.clone(),
+                Term::Iri(object.clone()),
             )
         }
         _ => return Err(MapError::AxiomFamily { kind: axiom.kind() }),
