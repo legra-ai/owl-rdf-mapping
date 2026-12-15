@@ -156,7 +156,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "owl-functional-codec"
 version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-functional-codec#8356e353f6014ba390b339532fb1c81e02b0462f"
+source = "git+https://github.com/legra-ai/owl-functional-codec#f220c2edbb35d0365af258f7c9654a98bd6cfead"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",
@@ -204,7 +204,7 @@ dependencies = [
 [[package]]
 name = "owl-xml-codec"
 version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-xml-codec#d67f8f12f0564a49202ab714bfcf675c4321af2e"
+source = "git+https://github.com/legra-ai/owl-xml-codec#e8e1cfa637a1f9bf2e98d18c87e400902d5a7d38"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",

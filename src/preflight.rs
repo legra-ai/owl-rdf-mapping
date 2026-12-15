@@ -145,6 +145,26 @@ pub(crate) fn validate(
             input.expression(sub_class, 1)?;
             input.expression(super_class, 1)?;
         }
+        Axiom::ObjectPropertyDomain {
+            property,
+            domain: class,
+            ..
+        }
+        | Axiom::ObjectPropertyRange {
+            property,
+            range: class,
+            ..
+        } => {
+            if !matches!(property, ObjectPropertyExpression::Named(_))
+                || !matches!(class, ClassExpression::Named(_))
+            {
+                return Err(MappingError::Unsupported(
+                    "domain or range requires a named property and class",
+                ));
+            }
+            input.property(property, 1)?;
+            input.expression(class, 1)?;
+        }
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,
@@ -157,7 +177,7 @@ pub(crate) fn validate(
         }
         _ => {
             return Err(MappingError::Unsupported(
-                "axiom outside declaration/subclass/property-chain slice",
+                "axiom outside bounded forward mapping slice",
             ));
         }
     }

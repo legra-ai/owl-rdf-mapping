@@ -263,6 +263,25 @@ pub fn map_axiom(
             let sup = encoder.expression(super_class, 1)?;
             Triple::new(subject(&sub)?, iri(RDFS, "subClassOf"), sup)
         }
+        Axiom::ObjectPropertyDomain {
+            property,
+            domain: class,
+            ..
+        }
+        | Axiom::ObjectPropertyRange {
+            property,
+            range: class,
+            ..
+        } => {
+            let local = if matches!(axiom, Axiom::ObjectPropertyDomain { .. }) {
+                "domain"
+            } else {
+                "range"
+            };
+            let property = encoder.property(property, 1)?;
+            let class = encoder.expression(class, 1)?;
+            Triple::new(subject(&property)?, iri(RDFS, local), class)
+        }
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,
@@ -282,7 +301,7 @@ pub fn map_axiom(
         }
         _ => {
             return Err(MappingError::Unsupported(
-                "axiom outside declaration/subclass/property-chain slice",
+                "axiom outside bounded forward mapping slice",
             ));
         }
     };
