@@ -49,6 +49,9 @@ class TestedReleasePolicy(unittest.TestCase):
         ):
             self.assertIn(check, section)
 
+    def test_formatter_component_is_explicitly_installed(self):
+        self.assertIn("components: clippy, rustfmt", job("test"))
+
     def test_publisher_is_gated_and_uses_the_tested_version_and_revision(self):
         section = job("publish")
         for gate in (
