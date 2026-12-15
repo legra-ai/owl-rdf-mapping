@@ -260,3 +260,71 @@ fn refuses_annotated_assertions_instead_of_losing_annotations() {
         );
     }
 }
+
+#[test]
+fn maps_each_named_object_property_characteristic_to_its_owl_type() {
+    // OWL 2 Mapping to RDF Graphs, Second Edition, Table 1.
+    type Characteristic = fn(ObjectPropertyExpression) -> Axiom;
+    let cases: [(Characteristic, &str); 7] = [
+        (Axiom::functional_object_property, "FunctionalProperty"),
+        (
+            Axiom::inverse_functional_object_property,
+            "InverseFunctionalProperty",
+        ),
+        (Axiom::reflexive_object_property, "ReflexiveProperty"),
+        (Axiom::irreflexive_object_property, "IrreflexiveProperty"),
+        (Axiom::symmetric_object_property, "SymmetricProperty"),
+        (Axiom::asymmetric_object_property, "AsymmetricProperty"),
+        (Axiom::transitive_object_property, "TransitiveProperty"),
+    ];
+    for (constructor, class) in cases {
+        let axiom = constructor(ObjectPropertyExpression::named(iri("urn:edge")));
+        let mapped = map_named_axiom(&axiom, axiom.kind()).unwrap();
+        assert_eq!(mapped.origin, axiom.kind());
+        assert_eq!(
+            mapped.triple,
+            named_triple(
+                "urn:edge",
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+                &format!("http://www.w3.org/2002/07/owl#{class}"),
+            )
+        );
+    }
+}
+
+#[test]
+fn functional_data_and_object_characteristics_use_the_same_rdf_type() {
+    let object: Axiom =
+        Axiom::functional_object_property(ObjectPropertyExpression::named(iri("urn:property")));
+    let data: Axiom = Axiom::functional_data_property(iri("urn:property"));
+    let object = map_named_axiom(&object, "object").unwrap();
+    let data = map_named_axiom(&data, "data").unwrap();
+    assert_eq!(object.triple, data.triple);
+    assert_eq!(object.origin, "object");
+    assert_eq!(data.origin, "data");
+}
+
+#[test]
+fn refuses_annotations_and_inverse_characteristic_operands() {
+    let annotated: Axiom =
+        Axiom::symmetric_object_property(ObjectPropertyExpression::named(iri("urn:edge")))
+            .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+                iri("urn:note"),
+                AnnotationValue::Literal(Literal::string("retain provenance")),
+            )]));
+    assert_eq!(
+        map_named_axiom(&annotated, ()).unwrap_err(),
+        MapError::Annotations {
+            kind: AxiomKind::SymmetricObjectProperty
+        }
+    );
+
+    let inverse: Axiom =
+        Axiom::functional_object_property(ObjectPropertyExpression::inverse_of(iri("urn:edge")));
+    assert_eq!(
+        map_named_axiom(&inverse, ()).unwrap_err(),
+        MapError::AxiomFamily {
+            kind: AxiomKind::FunctionalObjectProperty
+        }
+    );
+}

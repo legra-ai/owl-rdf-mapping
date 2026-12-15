@@ -33,12 +33,11 @@ does not mint a globally unique scope or retain global allocation state.
 Sink errors and cancellation are terminal; an already emitted prefix is not
 rolled back. The sink owns transaction boundaries and provenance. Equal main
 triples from separate axiom occurrences may carry different caller-owned origins.
-The original `map_named_axiom` retains its single-triple origin-preserving API
-for unannotated declarations, named subclass relationships, and the named
-positive class/object-property assertions already supported by that API.
-Inverse object-property assertions swap the named endpoints. Assertions remain
-forward-only through `map_named_axiom`; they are outside the new bidirectional
-`map_axiom`/`emit_axiom`/`read_axiom` slice.
+The single-triple `map_named_axiom` API also supports positive class and
+object-property assertions on named individuals, named object-property
+characteristics, and functional named data properties. Inverse object-property
+assertions swap the named endpoints. These additional axiom families are
+forward-only and lie outside the bounded bidirectional slice.
 
 ```rust
 use iri_rfc3987::Iri;
@@ -52,6 +51,16 @@ let mapped = map_axiom(&axiom, scope, &Limits::default(), &CancellationToken::de
 assert_eq!(mapped.triples.len(), 1);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Ontology identity and direct imports
+
+`map_ontology_header` produces the ontology type, optional version IRI, and
+one import triple per direct import specified by Table 1. A named or versioned
+ontology uses its ontology IRI as the subject. Callers supply a fresh scoped
+blank node for an anonymous ontology. The caller chooses the destination graph
+and pulls import triples one at a time after the identity triples. Import
+resolution, header annotations and full ontology translation are separate
+operations.
 
 ## Rooted reverse mapping
 
@@ -119,7 +128,7 @@ late parse errors after partial progress. Its unpublished codec revision is
 pinned in the integration harness. Ontology/prefix metadata is handled separately
 there; this is not a complex OWL/XML or whole-ontology round-trip claim.
 
-Ontology headers/import resolution, declaration inference, other class/data
+Header annotations, import resolution, declaration inference, other class/data
 expressions and axiom families, datatype evaluation, global OWL DL/profile
 validation, graph syntax parsing/rendering and RDF/XML interchange certification
 remain outside the implemented slice. Graph syntax and ontology management belong

@@ -7,6 +7,9 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
+mod header;
+pub use header::{HeaderMapError, map_ontology_header};
+
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /// A mapped RDF statement with its caller-owned origin.
@@ -38,9 +41,9 @@ pub enum MapError {
 
 /// Apply Table 1 of [OWL 2 Mapping to RDF Graphs, Second Edition] to
 /// an unannotated declaration, a subclass relationship between named classes,
-/// or a positive class or object-property assertion with named operands.
-/// An inverse object-property assertion uses the named predicate with
-/// exchanged subject and object.
+/// a positive class or object-property assertion with named operands, or a
+/// characteristic of a named object or data property. An inverse object-property
+/// assertion uses the named predicate with exchanged subject and object.
 ///
 /// Each successful call produces one RDF triple and retains its origin. This
 /// is a pure mapping with no ontology storage or graph state. The caller
@@ -129,9 +132,62 @@ pub fn map_named_axiom<L, B, P>(
                 Term::Iri(object.clone()),
             )
         }
-        _ => return Err(MapError::AxiomFamily { kind: axiom.kind() }),
+        _ => map_named_property_characteristic(axiom)?,
     };
     Ok(MappedTriple { triple, origin })
+}
+
+fn map_named_property_characteristic<L, B>(axiom: &Axiom<L, B>) -> Result<Triple, MapError> {
+    use ObjectPropertyExpression::Named;
+
+    let (property, class) = match axiom {
+        Axiom::FunctionalObjectProperty {
+            property: Named(property),
+            ..
+        }
+        | Axiom::FunctionalDataProperty { property, .. } => {
+            (property, "http://www.w3.org/2002/07/owl#FunctionalProperty")
+        }
+        Axiom::InverseFunctionalObjectProperty {
+            property: Named(property),
+            ..
+        } => (
+            property,
+            "http://www.w3.org/2002/07/owl#InverseFunctionalProperty",
+        ),
+        Axiom::ReflexiveObjectProperty {
+            property: Named(property),
+            ..
+        } => (property, "http://www.w3.org/2002/07/owl#ReflexiveProperty"),
+        Axiom::IrreflexiveObjectProperty {
+            property: Named(property),
+            ..
+        } => (
+            property,
+            "http://www.w3.org/2002/07/owl#IrreflexiveProperty",
+        ),
+        Axiom::SymmetricObjectProperty {
+            property: Named(property),
+            ..
+        } => (property, "http://www.w3.org/2002/07/owl#SymmetricProperty"),
+        Axiom::AsymmetricObjectProperty {
+            property: Named(property),
+            ..
+        } => (property, "http://www.w3.org/2002/07/owl#AsymmetricProperty"),
+        Axiom::TransitiveObjectProperty {
+            property: Named(property),
+            ..
+        } => (property, "http://www.w3.org/2002/07/owl#TransitiveProperty"),
+        _ => return Err(MapError::AxiomFamily { kind: axiom.kind() }),
+    };
+    if !axiom.annotations().is_empty() {
+        return Err(MapError::Annotations { kind: axiom.kind() });
+    }
+    Ok(Triple::new(
+        Subject::Iri(property.clone()),
+        vocabulary(RDF_TYPE),
+        Term::Iri(vocabulary(class)),
+    ))
 }
 
 fn vocabulary(value: &'static str) -> Iri<String> {
