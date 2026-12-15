@@ -16,8 +16,18 @@ sources can retain distinct origins.
 This operation is synchronous and axiom-local. It returns a typed refusal
 for annotations, complex class operands, anonymous individuals, and other
 axiom families. No blank-node allocation is needed for the supported inputs.
-Reverse mapping, ontology headers, restrictions, and annotation reification
-require further mapping slices.
+Reverse mapping, restrictions, and annotation reification require further
+mapping slices.
+
+## Ontology identity and direct imports
+
+`map_ontology_header` produces the ontology type, optional version IRI, and
+one import triple per direct import specified by Table 1. A named or versioned
+ontology uses its ontology IRI as the subject. Callers supply a fresh scoped
+blank node for an anonymous ontology. The caller chooses the destination graph
+and pulls import triples one at a time after the identity triples. Import
+resolution, header annotations and full ontology translation are separate
+operations.
 
 ## Standards and conformance targets
 
