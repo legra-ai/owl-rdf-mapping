@@ -1,11 +1,11 @@
 //! Rooted, graph-scoped reverse mapping with explicit object-property typing.
 use crate::bounded::Budget;
-use crate::encode::{OWL, RDF, RDFS, iri, subject, term};
+use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, Entity, EntityKind, ObjectPropertyChain, ObjectPropertyExpression,
-    SubObjectPropertyExpression, VocabularyTerm,
+    Axiom, ClassExpression, Entity, EntityKind, Individual, ObjectPropertyChain,
+    ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -137,6 +137,8 @@ impl<R: RdfRead> Decoder<'_, R> {
                     (OWL, "onProperty"),
                     (OWL, "someValuesFrom"),
                     (OWL, "allValuesFrom"),
+                    (OWL, "hasValue"),
+                    (OWL, "hasSelf"),
                 ],
             )?;
             if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
@@ -147,9 +149,41 @@ impl<R: RdfRead> Decoder<'_, R> {
                 .await?;
             let some = optional(&rows, OWL, "someValuesFrom")?;
             let all = optional(&rows, OWL, "allValuesFrom")?;
-            let (filler, is_some) = match (some, all) {
-                (Some(v), None) => (v.clone(), true),
-                (None, Some(v)) => (v.clone(), false),
+            let value = optional(&rows, OWL, "hasValue")?;
+            let has_self = optional(&rows, OWL, "hasSelf")?;
+            let expression = match (some, all, value, has_self) {
+                (Some(v), None, None, None) => ClassExpression::object_some_values_from(
+                    property,
+                    self.expression(v.clone(), depth + 1, path).await?,
+                ),
+                (None, Some(v), None, None) => ClassExpression::object_all_values_from(
+                    property,
+                    self.expression(v.clone(), depth + 1, path).await?,
+                ),
+                (None, None, Some(value), None) => {
+                    let Term::Iri(individual) = value else {
+                        return Err(MappingError::Malformed(
+                            "named owl:hasValue individual required",
+                        )
+                        .into());
+                    };
+                    self.budget.node(depth + 1)?;
+                    ClassExpression::object_has_value(
+                        property,
+                        Individual::named(individual.clone()),
+                    )
+                }
+                (None, None, None, Some(value)) => {
+                    if !matches!(value, Term::Literal(literal)
+                        if literal.lexical() == "true" && literal.metadata().datatype().as_str() == XSD_BOOLEAN)
+                    {
+                        return Err(MappingError::Malformed(
+                            "canonical owl:hasSelf true literal required",
+                        )
+                        .into());
+                    }
+                    ClassExpression::object_has_self(property)
+                }
                 _ => {
                     return Err(MappingError::Malformed(
                         "exactly one restriction operator required",
@@ -157,13 +191,8 @@ impl<R: RdfRead> Decoder<'_, R> {
                     .into());
                 }
             };
-            let filler = self.expression(filler, depth + 1, path).await?;
             path.pop();
-            Ok(if is_some {
-                ClassExpression::object_some_values_from(property, filler)
-            } else {
-                ClassExpression::object_all_values_from(property, filler)
-            })
+            Ok(expression)
         })
     }
     async fn chain(&mut self, head: &Term) -> Result<ObjectPropertyChain, ReadError<R::Error>> {

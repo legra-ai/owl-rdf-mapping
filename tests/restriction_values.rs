@@ -1,0 +1,196 @@
+//! Independent OWL 2 RDF mapping fixtures for object value and self restrictions.
+
+mod support;
+
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_structural_model::{Axiom, ClassExpression, Individual, ObjectPropertyExpression};
+use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use support::*;
+
+const BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+
+fn sub_class(super_class: ClassExpression) -> Axiom {
+    Axiom::sub_class_of(ClassExpression::named(iri("urn:SubjectClass")), super_class)
+}
+
+fn named_property() -> ObjectPropertyExpression {
+    ObjectPropertyExpression::named(iri("urn:p"))
+}
+
+fn boolean(lexical: &str) -> Term {
+    Term::Literal(Literal::typed(lexical, iri(BOOLEAN)).unwrap())
+}
+
+fn fixture(op: &str, value: Term, property_kind: &str) -> (Triple, Graph<'static>) {
+    let restriction = BlankNodeId::try_new(iri("urn:fixture"), "restriction".to_owned()).unwrap();
+    let root = triple(
+        Subject::Iri(iri("urn:SubjectClass")),
+        RDFS,
+        "subClassOf",
+        Term::BlankNode(restriction.clone()),
+    );
+    let node = Subject::BlankNode(restriction);
+    (
+        root.clone(),
+        Graph::new(vec![
+            root,
+            declaration("urn:p", property_kind),
+            triple(
+                node.clone(),
+                RDF,
+                "type",
+                Term::Iri(vocab(OWL, "Restriction")),
+            ),
+            triple(node.clone(), OWL, "onProperty", Term::Iri(iri("urn:p"))),
+            triple(node, OWL, op, value),
+        ]),
+    )
+}
+
+fn decode(root: &Triple, graph: &Graph<'_>) -> Result<Axiom, ReadError<std::convert::Infallible>> {
+    run(read_axiom(
+        root,
+        graph,
+        &Limits::default(),
+        &CancellationToken::default(),
+    ))
+}
+
+#[test]
+fn reads_independent_w3c_named_value_and_self_fixtures() {
+    // OWL RDF Mapping Table 13 requires an object property and a named value
+    // or the exact RDF literal "true"^^xsd:boolean.
+    let (root, graph) = fixture("hasValue", Term::Iri(iri("urn:Alice")), "ObjectProperty");
+    assert_eq!(
+        decode(&root, &graph).unwrap(),
+        sub_class(ClassExpression::object_has_value(
+            named_property(),
+            Individual::named(iri("urn:Alice")),
+        ))
+    );
+    let (root, graph) = fixture("hasSelf", boolean("true"), "ObjectProperty");
+    assert_eq!(
+        decode(&root, &graph).unwrap(),
+        sub_class(ClassExpression::object_has_self(named_property()))
+    );
+}
+
+#[test]
+fn encodes_value_and_self_restrictions_and_roundtrips_inverse_properties() {
+    let inverse = ObjectPropertyExpression::inverse_of(iri("urn:p"));
+    for (expression, op, operand) in [
+        (
+            ClassExpression::object_has_value(inverse.clone(), Individual::named(iri("urn:Alice"))),
+            "hasValue",
+            Term::Iri(iri("urn:Alice")),
+        ),
+        (
+            ClassExpression::object_has_self(inverse),
+            "hasSelf",
+            boolean("true"),
+        ),
+    ] {
+        let axiom = sub_class(expression);
+        let mapped = map_axiom(
+            &axiom,
+            iri("urn:fresh"),
+            &Limits::default(),
+            &CancellationToken::default(),
+        )
+        .unwrap();
+        assert_eq!(mapped.triples.len(), 5);
+        let node = Subject::try_from(mapped.root.object().clone()).unwrap();
+        assert!(mapped.triples.contains(&triple(node, OWL, op, operand)));
+        let mut rows = mapped.triples;
+        rows.push(declaration("urn:p", "ObjectProperty"));
+        assert_eq!(decode(&mapped.root, &Graph::new(rows)).unwrap(), axiom);
+    }
+}
+
+#[test]
+fn refuses_malformed_self_values_multiple_operators_and_data_property_typing() {
+    for term in [boolean("1"), boolean("false"), Term::Iri(iri("urn:bool"))] {
+        let (root, graph) = fixture("hasSelf", term, "ObjectProperty");
+        assert!(matches!(
+            decode(&root, &graph),
+            Err(ReadError::Mapping(MappingError::Malformed(
+                "canonical owl:hasSelf true literal required"
+            )))
+        ));
+    }
+    let (root, mut graph) = fixture("hasValue", Term::Iri(iri("urn:Alice")), "ObjectProperty");
+    graph.rows.push(triple(
+        Subject::try_from(root.object().clone()).unwrap(),
+        OWL,
+        "hasSelf",
+        boolean("true"),
+    ));
+    assert!(matches!(
+        decode(&root, &graph),
+        Err(ReadError::Mapping(MappingError::Malformed(
+            "exactly one restriction operator required"
+        )))
+    ));
+    let (root, graph) = fixture("hasValue", Term::Iri(iri("urn:Alice")), "DatatypeProperty");
+    assert!(matches!(
+        decode(&root, &graph),
+        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+    ));
+}
+
+#[test]
+fn bounds_named_individuals_and_rejects_non_named_has_value_operands() {
+    let axiom = sub_class(ClassExpression::object_has_value(
+        named_property(),
+        Individual::named(iri(&format!("urn:{}", "a".repeat(512)))),
+    ));
+    let limits = Limits {
+        max_term_bytes: 128,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        map_axiom(
+            &axiom,
+            iri("urn:fresh"),
+            &limits,
+            &CancellationToken::default()
+        ),
+        Err(MappingError::Limit("term bytes"))
+    ));
+
+    let (root, graph) = fixture(
+        "hasValue",
+        Term::Literal(Literal::string("Alice")),
+        "ObjectProperty",
+    );
+    assert!(matches!(
+        decode(&root, &graph),
+        Err(ReadError::Mapping(MappingError::Malformed(
+            "named owl:hasValue individual required"
+        )))
+    ));
+
+    let blank = BlankNodeId::try_new(iri("urn:source"), "person".to_owned()).unwrap();
+    let (root, graph) = fixture("hasValue", Term::BlankNode(blank.clone()), "ObjectProperty");
+    assert!(matches!(
+        decode(&root, &graph),
+        Err(ReadError::Mapping(MappingError::Malformed(
+            "named owl:hasValue individual required"
+        )))
+    ));
+    let axiom = sub_class(ClassExpression::object_has_value(
+        named_property(),
+        Individual::anonymous(blank),
+    ));
+    assert!(matches!(
+        map_axiom(
+            &axiom,
+            iri("urn:fresh"),
+            &Limits::default(),
+            &CancellationToken::default()
+        ),
+        Err(MappingError::Unsupported(
+            "anonymous object value individual"
+        ))
+    ));
+}
