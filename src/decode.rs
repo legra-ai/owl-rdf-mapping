@@ -10,6 +10,7 @@ use owl_structural_model::{
 use rdf_structural_model::{Subject, Term, Triple};
 
 pub(crate) struct Decoder<'a, R: RdfRead> {
+    pub main: &'a Triple,
     pub reader: &'a R,
     pub budget: Budget<'a>,
 }
@@ -41,11 +42,14 @@ impl<R: RdfRead> Decoder<'_, R> {
         Ok(rows)
     }
     pub async fn outgoing(&mut self, node: &Subject) -> Result<Vec<Triple>, ReadError<R::Error>> {
-        self.rows(Pattern {
-            subject: Some(node.clone()),
-            ..Pattern::default()
-        })
-        .await
+        let mut rows = self
+            .rows(Pattern {
+                subject: Some(node.clone()),
+                ..Pattern::default()
+            })
+            .await?;
+        rows.retain(|row| row != self.main);
+        Ok(rows)
     }
     async fn object_property(&mut self, property: &Iri<String>) -> Result<(), ReadError<R::Error>> {
         let types = self
@@ -61,7 +65,10 @@ impl<R: RdfRead> Decoder<'_, R> {
         let data = types
             .iter()
             .any(|t| t.object() == &Term::Iri(iri(OWL, "DatatypeProperty")));
-        if !object || data {
+        let annotation = types
+            .iter()
+            .any(|t| t.object() == &Term::Iri(iri(OWL, "AnnotationProperty")));
+        if !object || data || annotation {
             return Err(MappingError::PropertyTyping(property.to_string()).into());
         }
         Ok(())
@@ -100,6 +107,21 @@ impl<R: RdfRead> Decoder<'_, R> {
         Box::pin(async move {
             self.budget.node(depth)?;
             if let Term::Iri(v) = value {
+                use owl_structural_model::VocabularyTerm;
+                let types = self
+                    .rows(Pattern {
+                        subject: Some(Subject::Iri(v.clone())),
+                        predicate: Some(iri(RDF, "type")),
+                        object: None,
+                    })
+                    .await?;
+                if owl_structural_model::OwlDatatype::from_iri(&v).is_some()
+                    || types
+                        .iter()
+                        .any(|t| t.object() == &Term::Iri(iri(RDFS, "Datatype")))
+                {
+                    return Err(MappingError::Malformed("datatype used as class expression").into());
+                }
                 return Ok(ClassExpression::named(v));
             }
             let node = subject(&value)?;
@@ -212,6 +234,7 @@ pub async fn read_axiom<R: RdfRead>(
     cancellation: &CancellationToken,
 ) -> Result<Axiom, ReadError<R::Error>> {
     let mut decoder = Decoder {
+        main: root,
         reader: graph,
         budget: Budget::new(limits, cancellation)?,
     };

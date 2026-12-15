@@ -25,9 +25,6 @@ impl<R: RdfRead> Decoder<'_, R> {
             for candidate in candidates {
                 self.budget.check(depth)?;
                 let rows = self.outgoing(candidate.subject()).await?;
-                if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, kind)) {
-                    return Err(MappingError::Malformed("wrong annotation descriptor type").into());
-                }
                 one(&rows, OWL, "annotatedSource")?;
                 let property = one(&rows, OWL, "annotatedProperty")?;
                 let target = one(&rows, OWL, "annotatedTarget")?;
@@ -35,6 +32,17 @@ impl<R: RdfRead> Decoder<'_, R> {
                     return Err(MappingError::Malformed("annotatedProperty must be IRI").into());
                 }
                 if property == &Term::Iri(base.predicate().clone()) && target == base.object() {
+                    if !matches!(candidate.subject(), Subject::BlankNode(_)) {
+                        return Err(
+                            MappingError::Malformed("annotation descriptor must be blank").into(),
+                        );
+                    }
+                    if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, kind)) {
+                        return Err(
+                            MappingError::Malformed("wrong annotation descriptor type").into()
+                        );
+                    }
+
                     if matched.is_some() {
                         return Err(MappingError::Malformed(
                             "multiple matching annotation descriptors",

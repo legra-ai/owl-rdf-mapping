@@ -1,0 +1,104 @@
+#![allow(dead_code)]
+use iri_rfc3987::Iri;
+use owl_rdf_mapping::{CancellationToken, Pattern, RdfRead, TripleCursor};
+use rdf_structural_model::{Subject, Term, Triple};
+use std::{
+    cell::Cell,
+    convert::Infallible,
+    future::Future,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+pub const OWL: &str = "http://www.w3.org/2002/07/owl#";
+pub const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
+pub fn iri(s: &str) -> Iri<String> {
+    Iri::parse_owned(s.to_owned()).unwrap()
+}
+pub fn vocab(ns: &str, p: &str) -> Iri<String> {
+    iri(&format!("{ns}{p}"))
+}
+pub fn triple(s: Subject, ns: &str, p: &str, o: Term) -> Triple {
+    Triple::new(s, vocab(ns, p), o)
+}
+pub fn declaration(p: &str, kind: &str) -> Triple {
+    triple(
+        Subject::Iri(iri(p)),
+        RDF,
+        "type",
+        Term::Iri(vocab(OWL, kind)),
+    )
+}
+pub fn term(s: &Subject) -> Term {
+    match s {
+        Subject::Iri(v) => Term::Iri(v.clone()),
+        Subject::BlankNode(v) => Term::BlankNode(v.clone()),
+        Subject::Extension(v) => match *v {},
+    }
+}
+pub fn run<F: Future>(future: F) -> F::Output {
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    let mut future = pin!(future);
+    match future.as_mut().poll(&mut cx) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("memory fixture unexpectedly pending"),
+    }
+}
+pub struct Graph<'a> {
+    // bounded: each test fixture contains fewer than 100 triples.
+    pub rows: Vec<Triple>,
+    pub polls: Cell<usize>,
+    pub cancellation: Option<(&'a CancellationToken, usize)>,
+}
+impl Graph<'_> {
+    pub fn new(rows: Vec<Triple>) -> Self {
+        Self {
+            rows,
+            polls: Cell::new(0),
+            cancellation: None,
+        }
+    }
+}
+pub struct Cursor<'a> {
+    graph: &'a Graph<'a>,
+    pattern: Pattern,
+    index: usize,
+}
+impl TripleCursor for Cursor<'_> {
+    type Error = Infallible;
+    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+        let polls = self.graph.polls.get() + 1;
+        self.graph.polls.set(polls);
+        if let Some((token, at)) = self.graph.cancellation
+            && polls == at
+        {
+            token.cancel();
+        }
+        while let Some(row) = self.graph.rows.get(self.index) {
+            self.index += 1;
+            if self.pattern.matches(row) {
+                return Ok(Some(row.clone()));
+            }
+        }
+        Ok(None)
+    }
+}
+impl RdfRead for Graph<'_> {
+    type Error = Infallible;
+    type Cursor<'a>
+        = Cursor<'a>
+    where
+        Self: 'a;
+    async fn query(
+        &self,
+        pattern: Pattern,
+        _max_term_bytes: usize,
+    ) -> Result<Self::Cursor<'_>, Self::Error> {
+        Ok(Cursor {
+            graph: self,
+            pattern,
+            index: 0,
+        })
+    }
+}
