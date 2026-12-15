@@ -1,0 +1,54 @@
+version = 1
+revision = 5
+requires-python = ">=3.13, <3.14"
+
+[manifest]
+requirements = [{ name = "owlrl-turbo", specifier = ">=0.2.0a14,<0.3" }]
+
+[[package]]
+name = "owlrl-turbo"
+version = "0.2.0a14"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "rdflib-turbo" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/63/29/903dac748a07cdb6faabd2d8b6232e091e09fe61911cec9a1d75b07f32d4/owlrl_turbo-0.2.0a14.tar.gz", hash = "sha256:d333f23b9de7d8a6ba5c88688593a5b3d8d545394cc2bae4bd12b989de92a114", size = 192388, upload-time = "2026-12-15T11:12:50.978Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/20/16/99feac84cbec604acc1579414a2ef7cad213ca47ae7ba6607d91ccb5827e/owlrl_turbo-0.2.0a14-py3-none-any.whl", hash = "sha256:9742f3b61574634161bbb556c4a7daccb24142ec8f53fb82542be96d5e15d2f2", size = 23291, upload-time = "2026-12-15T11:12:49.673Z" },
+]
+
+[[package]]
+name = "pyparsing"
+version = "3.3.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz", hash = "sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36", size = 1050487, upload-time = "2026-09-20T20:59:05.609Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl", hash = "sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4", size = 126420, upload-time = "2026-09-20T20:59:04.025Z" },
+]
+
+[[package]]
+name = "rdflib"
+version = "7.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyparsing" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/98/f5/18bb77b7af9526add0c727a3b2048959847dc5fb030913e2918bf384fec3/rdflib-7.6.0.tar.gz", hash = "sha256:6c831288d5e4a5a7ece85d0ccde9877d512a3d0f02d7c06455d00d6d0ea379df", size = 4943826, upload-time = "2026-02-13T07:15:55.938Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/10/c2/6604a71269e0c1bd75656d5a001432d16f2cc5b8c057140ec797155c295e/rdflib-7.6.0-py3-none-any.whl", hash = "sha256:30c0a3ebf4c0e09215f066be7246794b6492e054e782d7ac2a34c9f70a15e0dd", size = 615416, upload-time = "2026-02-13T07:15:46.487Z" },
+]
+
+[[package]]
+name = "rdflib-turbo"
+version = "0.2.0a71"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "rdflib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/54/01/1614833f520beb878afdfd67f70522b62ef8e5a937f02e0b0c2bac89e268/rdflib_turbo-0.2.0a71.tar.gz", hash = "sha256:32e42bb5229550b54d227612ac228a9f4031adab09cb451668ccaaa329ac919b", size = 7925709, upload-time = "2026-12-14T20:53:18.017Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f4/3a/d48149a0f3d4493e081bffe379179eb2e98afa22264f0f636f9b30111236/rdflib_turbo-0.2.0a71-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:d2fe492a4ffb1c17f4f0df22aa78e7ec540d669c7f98bd62c5a76aae18e39ca4", size = 10884920, upload-time = "2026-12-14T20:53:08.122Z" },
+    { url = "https://files.pythonhosted.org/packages/92/67/0af5c6c717b7062ce34b3e24a28af33308d85339c97d68aee1387043ad21/rdflib_turbo-0.2.0a71-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:bb0d5140ebcacd3505f50b682b593aab9204ec5090003d6076de9237e5db7f65", size = 12062049, upload-time = "2026-12-14T20:53:10.815Z" },
+    { url = "https://files.pythonhosted.org/packages/77/ff/2fca5a7c62280cde840f6bc3eb46fb8e09d5816e7de53818882be00dea45/rdflib_turbo-0.2.0a71-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:82d24c9e2f4f4084b766b7d09b1bda3a56a75c3dd8e22536a8b516be8115835e", size = 13452598, upload-time = "2026-12-14T20:53:13.472Z" },
+    { url = "https://files.pythonhosted.org/packages/77/c3/2e4fd34d93c2e275c64625933dc8f6df8f5e38291e6bbc433a54d7198579/rdflib_turbo-0.2.0a71-cp311-abi3-win_amd64.whl", hash = "sha256:3326d84a9a04b1702d1f274d6c6c6d0896305c4120e314381d0d03588ae0a40c", size = 14532206, upload-time = "2026-12-14T20:53:15.634Z" },
+]

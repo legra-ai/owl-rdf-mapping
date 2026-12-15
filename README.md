@@ -129,6 +129,10 @@ late parse errors after partial progress. Its unpublished codec revision is
 pinned in the integration harness. Ontology/prefix metadata is handled separately
 there; this is not a complex OWL/XML or whole-ontology round-trip claim.
 
+The [property chain fixture](integration-tests/owl-xml/README.md#property-chains-through-owl-2-rl)
+also verifies one chain from OWL Functional Syntax and OWL/XML through the
+bounded mapper, the N-Triples writer and the published OWL 2 RL runtime.
+
 Header annotations, import resolution, declaration inference, other class/data
 expressions and axiom families, datatype evaluation, global OWL DL/profile
 validation, graph syntax parsing/rendering and RDF/XML interchange certification
