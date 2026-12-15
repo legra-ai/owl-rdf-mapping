@@ -2,7 +2,7 @@ use iri_rfc3987::Iri;
 use owl_rdf_mapping::{MapError, map_named_axiom};
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, AxiomKind, ClassExpression,
-    ClassExpressionKind, Entity, EntityKind,
+    ClassExpressionKind, Entity, EntityKind, Individual, ObjectPropertyExpression,
 };
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 
@@ -159,4 +159,104 @@ fn refuses_annotations_complex_expressions_and_other_axiom_families() {
             kind: AxiomKind::EquivalentClasses
         }
     );
+}
+
+#[test]
+fn maps_named_class_assertion_to_one_type_triple() {
+    // OWL 2 Mapping to RDF Graphs, Second Edition, Table 1.
+    let axiom: Axiom = Axiom::class_assertion(
+        ClassExpression::named(iri("urn:Doctor")),
+        Individual::named(iri("urn:Alice")),
+    );
+    let mapped = map_named_axiom(&axiom, 13).unwrap();
+    assert_eq!(mapped.origin, 13);
+    assert_eq!(
+        mapped.triple,
+        named_triple(
+            "urn:Alice",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            "urn:Doctor",
+        )
+    );
+}
+
+#[test]
+fn maps_named_object_property_assertions_in_both_property_directions() {
+    // The inverse assertion row exchanges the endpoints of the named predicate.
+    let named: Axiom = Axiom::object_property_assertion(
+        ObjectPropertyExpression::named(iri("urn:knows")),
+        Individual::named(iri("urn:Alice")),
+        Individual::named(iri("urn:Bob")),
+    );
+    let inverse: Axiom = Axiom::object_property_assertion(
+        ObjectPropertyExpression::inverse_of(iri("urn:knows")),
+        Individual::named(iri("urn:Bob")),
+        Individual::named(iri("urn:Alice")),
+    );
+    let first = map_named_axiom(&named, "forward").unwrap();
+    let second = map_named_axiom(&inverse, "inverse").unwrap();
+    let expected = named_triple("urn:Alice", "urn:knows", "urn:Bob");
+    assert_eq!(first.triple, expected);
+    assert_eq!(second.triple, expected);
+    assert_ne!(first.origin, second.origin);
+}
+
+#[test]
+fn refuses_assertions_that_need_anonymous_nodes_or_complex_class_mapping() {
+    let anonymous_type: Axiom<Literal, ()> = Axiom::class_assertion(
+        ClassExpression::named(iri("urn:Doctor")),
+        Individual::anonymous(()),
+    );
+    let anonymous_target: Axiom<Literal, ()> = Axiom::object_property_assertion(
+        ObjectPropertyExpression::inverse_of(iri("urn:knows")),
+        Individual::named(iri("urn:Bob")),
+        Individual::anonymous(()),
+    );
+    let anonymous_source: Axiom<Literal, ()> = Axiom::object_property_assertion(
+        ObjectPropertyExpression::named(iri("urn:knows")),
+        Individual::anonymous(()),
+        Individual::named(iri("urn:Bob")),
+    );
+    let complex: Axiom = Axiom::class_assertion(
+        ClassExpression::object_complement_of(ClassExpression::named(iri("urn:Doctor"))),
+        Individual::named(iri("urn:Alice")),
+    );
+    for axiom in [anonymous_type, anonymous_target, anonymous_source] {
+        assert_eq!(
+            map_named_axiom(&axiom, ()).unwrap_err(),
+            MapError::AnonymousIndividual { kind: axiom.kind() }
+        );
+    }
+    assert_eq!(
+        map_named_axiom(&complex, ()).unwrap_err(),
+        MapError::ComplexAssertionClass {
+            kind: ClassExpressionKind::ObjectComplementOf
+        }
+    );
+}
+
+#[test]
+fn refuses_annotated_assertions_instead_of_losing_annotations() {
+    let axioms: [Axiom; 2] = [
+        Axiom::class_assertion(
+            ClassExpression::named(iri("urn:Doctor")),
+            Individual::named(iri("urn:Alice")),
+        ),
+        Axiom::object_property_assertion(
+            ObjectPropertyExpression::named(iri("urn:knows")),
+            Individual::named(iri("urn:Alice")),
+            Individual::named(iri("urn:Bob")),
+        ),
+    ];
+    for axiom in axioms {
+        let kind = axiom.kind();
+        let annotated = axiom.with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("http://www.w3.org/2000/01/rdf-schema#comment"),
+            AnnotationValue::Literal(Literal::string("required source annotation")),
+        )]));
+        assert_eq!(
+            map_named_axiom(&annotated, ()).unwrap_err(),
+            MapError::Annotations { kind }
+        );
+    }
 }
