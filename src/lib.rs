@@ -137,3 +137,16 @@ pub fn map_named_axiom<L, B, P>(
 fn vocabulary(value: &'static str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).expect("hardcoded mapping vocabulary is an absolute IRI")
 }
+
+mod bounded;
+mod decode;
+mod encode;
+pub use bounded::{
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
+};
+pub use decode::read_axiom;
+pub use encode::{MappedAxiom, emit_axiom, map_axiom};
+
+mod decode_annotations;
+
+mod preflight;
