@@ -27,7 +27,6 @@ def main() -> None:
         raise RuntimeError("no mapper regression tests found")
     env = os.environ.copy()
     env["RUSTUP_TOOLCHAIN"] = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
-    env["CARGO_TARGET_DIR"] = str(Path(metadata["target_directory"]) / "package-tests")
     with tarfile.open(archive) as bundle:
         missing = expected - set(bundle.getnames())
         if missing:
@@ -35,6 +34,10 @@ def main() -> None:
         with tempfile.TemporaryDirectory(prefix="owl-rdf-package-") as temporary:
             bundle.extractall(temporary, filter="data")
             extracted = Path(temporary) / name
+            # Reproducible archives have fixed mtimes. Reusing a target directory
+            # across different archives with the same version can retain stale
+            # compiler artifacts, so prove this exact archive in a fresh target.
+            env["CARGO_TARGET_DIR"] = str(Path(temporary) / "target")
             run("cargo", "test", "--locked", "--all-targets", cwd=extracted, env=env)
             run("cargo", "test", "--locked", "--doc", cwd=extracted, env=env)
 
