@@ -204,11 +204,12 @@ dependencies = [
 [[package]]
 name = "owl-xml-codec"
 version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-xml-codec#e8e1cfa637a1f9bf2e98d18c87e400902d5a7d38"
+source = "git+https://github.com/legra-ai/owl-xml-codec?rev=66462db13d62a8a5ca7f0d4a5c719a3483b5c55e#66462db13d62a8a5ca7f0d4a5c719a3483b5c55e"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",
  "quick-xml",
+ "rdf-structural-model",
  "thiserror",
  "tokio",
 ]

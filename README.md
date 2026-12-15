@@ -166,7 +166,7 @@ Header annotations, import resolution, declaration inference, other class/data
 expressions and axiom families, datatype evaluation, global OWL DL/profile
 validation, graph syntax parsing/rendering and RDF/XML interchange certification
 remain outside the implemented slice. Graph syntax and ontology management belong
-to their respective projects. The crate currently remains unpublished.
+to their respective projects. The first release is prepared as Cargo version 0.0.1. The tested-main workflow publishes only after its prepared revision passes all checks.
 
 ## Related projects
 
@@ -177,3 +177,5 @@ to their respective projects. The crate currently remains unpublished.
 - [OWL profile validator](https://github.com/legra-ai/owl-profile-validator)
 
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).
+
+The locked OWL/XML integration harness also checks a complete document through the model, RDF mapping, reverse mapping and XML writer, preserving nested annotations, all four supported restriction forms, ordered repeated chains and ontology identity.
