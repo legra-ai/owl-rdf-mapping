@@ -40,6 +40,16 @@ impl Encoder<'_> {
     fn blank(&mut self, depth: usize) -> Result<Subject, MappingError> {
         self.budget.node(depth)?;
         let label = format!("m{}", self.next);
+        if self
+            .scope
+            .as_str()
+            .len()
+            .checked_add(label.len())
+            .ok_or(MappingError::Limit("term bytes"))?
+            > self.budget.limits.max_term_bytes
+        {
+            return Err(MappingError::Limit("term bytes"));
+        }
         self.next = self
             .next
             .checked_add(1)
@@ -124,6 +134,27 @@ impl Encoder<'_> {
         self.edge(&node, OWL, "annotatedTarget", base.object().clone())?;
         Ok(node)
     }
+    fn annotations(
+        &mut self,
+        node: &Subject,
+        annotations: &[Annotation],
+        depth: usize,
+    ) -> Result<(), MappingError> {
+        for (index, a) in annotations.iter().enumerate() {
+            let mut duplicate = false;
+            for prior in &annotations[..index] {
+                self.budget.check(depth)?;
+                if a == prior {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if !duplicate {
+                self.annotation(node, a, depth)?;
+            }
+        }
+        Ok(())
+    }
     fn annotation(
         &mut self,
         node: &Subject,
@@ -145,9 +176,7 @@ impl Encoder<'_> {
         self.push(base.clone())?;
         if !a.annotations().is_empty() {
             let reified = self.reify(&base, "Annotation", depth + 1)?;
-            for nested in a.annotations().as_slice() {
-                self.annotation(&reified, nested, depth + 1)?;
-            }
+            self.annotations(&reified, a.annotations().as_slice(), depth + 1)?;
         }
         Ok(())
     }
@@ -227,9 +256,7 @@ pub fn map_axiom(
     encoder.push(root.clone())?;
     if !axiom.annotations().is_empty() {
         let node = encoder.reify(&root, "Axiom", 1)?;
-        for annotation in axiom.annotations().as_slice() {
-            encoder.annotation(&node, annotation, 1)?;
-        }
+        encoder.annotations(&node, axiom.annotations().as_slice(), 1)?;
     }
     Ok(MappedAxiom {
         root,

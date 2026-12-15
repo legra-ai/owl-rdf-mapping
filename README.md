@@ -1,46 +1,136 @@
 # owl-rdf-mapping
 
-Implement both directions of [OWL 2 Mapping to RDF Graphs, Second Edition](https://www.w3.org/TR/owl2-mapping-to-rdf/). Verify RDF/XML interchange against [OWL 2 Conformance](https://www.w3.org/TR/owl2-conformance/). Keep graph syntax and ontology management in their respective projects.
+Bounded, axiom-local translation between selected OWL 2 structural values and a
+caller-selected RDF graph. The reference is [OWL 2 Mapping to RDF Graphs,
+Second Edition, 11 December 2012](https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/),
+Table 1, section 2.2 and section 2.3.1. This is a supported mapping slice,
+not a complete implementation of the Recommendation or an OWL conformance claim.
 
-## Available forward mapping
+## Supported mapping
 
-`map_named_axiom` maps unannotated declarations of all six OWL entity kinds,
-subclass axioms between named classes, and positive class and object-property
-assertions on named individuals. Inverse object-property assertions reverse
-the endpoints of the named predicate. It follows Table 1 of the
-[11 December 2012 Mapping Recommendation](https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/#Mapping_from_the_Structural_Specification_to_RDF_Graphs).
-It returns one shared RDF triple and a caller-supplied origin token. The
-caller chooses a destination graph. Equal triples from different ontology
-sources can retain distinct origins.
+`map_axiom` maps declarations of all six entity kinds, subclass axioms whose
+operands are named classes or nested object `someValuesFrom`/`allValuesFrom`
+restrictions, and ordered subobject-property chains. Named and inverse object
+property expressions are supported. Chains retain positions and repetitions.
+Axiom annotations and recursively annotated annotations use the standard
+`owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
+individuals or directly represented literals. Sibling annotations sharing a
+property/value but carrying different nested annotations are refused: RDF would
+merge their base edge and lose a structural distinction. Exact duplicate
+annotations are emitted once, consistent with structural set identity. `rdf:PlainLiteral` requires a
+separate lexical conversion and is refused, as are RDF 1.2 directional literals.
+Unsupported structures return typed errors; they are never silently dropped.
 
-This operation is synchronous and axiom-local. It returns a typed refusal
-for annotations, complex class operands, anonymous individuals, and other
-axiom families. No blank-node allocation is needed for the supported inputs.
-Reverse mapping, ontology headers, restrictions, and annotation reification
-require further mapping slices.
+The result contains the main `root` triple and a capped `triples` working set
+for **one axiom**, including that root. A fresh blank-node scope is required for
+every call: it must not collide with another call or a caller-supplied anonymous
+individual in the destination graph. Reusing a scope while resetting the
+allocator would merge unrelated restriction/list/reification nodes. The mapper
+does not mint a globally unique scope or retain global allocation state.
 
-## Standards and conformance targets
+`emit_axiom` validates/maps before the first write and then awaits every
+`TripleSink::emit`. It does not buffer an ontology or advance to another axiom.
+Sink errors and cancellation are terminal; an already emitted prefix is not
+rolled back. The sink owns transaction boundaries and provenance. Equal main
+triples from separate axiom occurrences may carry different caller-owned origins.
+The original `map_named_axiom` retains its single-triple origin-preserving API
+for unannotated declarations, named subclass relationships, and the named
+positive class/object-property assertions already supported by that API.
+Inverse object-property assertions swap the named endpoints. Assertions remain
+forward-only through `map_named_axiom`; they are outside the new bidirectional
+`map_axiom`/`emit_axiom`/`read_axiom` slice.
 
-The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
-[RDF 1.2](https://www.w3.org/TR/rdf12-concepts/) support. Each RDF codec will
-track applicable syntax, processing and round-trip evidence separately by
-revision. Use pinned specification snapshots and official test suites, and
-record draft revisions and unsupported cases explicitly. OWL codecs and
-validators follow their OWL 2 specifications. The mapper owns conversion
-between OWL structural values and RDF graphs.
+```rust
+use iri_rfc3987::Iri;
+use owl_rdf_mapping::{map_axiom, CancellationToken, Limits};
+use owl_structural_model::{Axiom, Entity};
 
-These are implementation targets. Conformance will be reported with test evidence.
+let name = Iri::parse_owned("urn:example:Class".to_owned())?;
+let scope = Iri::parse_owned("urn:example:unique-axiom-occurrence".to_owned())?;
+let axiom: Axiom = Axiom::declaration(Entity::class(name));
+let mapped = map_axiom(&axiom, scope, &Limits::default(), &CancellationToken::default())?;
+assert_eq!(mapped.triples.len(), 1);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Rooted reverse mapping
+
+`read_axiom` accepts one explicit main triple and an asynchronous `RdfRead`.
+The triple must occur in the selected graph. The reader opens a lazy,
+graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
+retained rows, recursive expansion, query count and cumulative work. Backends
+must enforce the supplied maximum term-content size before allocating returned
+owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
+resources when a pending future/cursor is dropped. Implementing `query` by first
+collecting a whole graph violates this contract.
+
+Object/data restrictions have overlapping RDF shapes. Reverse restrictions and
+chains therefore require an explicit `rdf:type owl:ObjectProperty` declaration
+for each named property; missing, data-property, or conflicting annotation-property
+typing is refused. Class position supplies contextual class interpretation for
+named IRIs, but built-in datatypes and explicit `rdfs:Datatype` declarations are
+rejected as class expressions. The forward mapping does not invent declarations:
+provide the separate declaration context when reading its output.
+
+Structural nodes are checked for missing, multiple distinct or unsupported
+predicates. Recursive paths detect cycles; repeated expansion of a shared DAG
+is charged to the same budgets. RDF lists must terminate at `rdf:nil` and
+property chains must contain at least two positions. Identical duplicate RDF
+rows are not distinct-value ambiguity, but their processing still consumes work.
+
+A matching annotation descriptor yields one annotated axiom, rather than an
+additional unannotated duplicate. Multiple matching descriptors are ambiguous
+and refused by this one-axiom API. Invalid or unsupported descriptor metadata
+fails explicitly. RDF set semantics inherently erase duplicate identical
+annotation occurrences and duplicate axiom occurrences; exact occurrence-count
+recovery is not promised. Graph-local blank identifiers can change on remapping.
+
+## Resource and cancellation contract
+
+`Limits` bounds triples, generated/expanded nodes, depth, individual term UTF-8
+content, cumulative content bytes and graph queries. All caps must be nonzero.
+Forward borrowed inputs are checked before copying caller payloads. Reverse
+budgets include repeated reads/expansion, not just distinct output statements.
+These are content/work caps, not allocator-capacity accounting. The bounded
+working set includes temporary rows and model values and is proportional to
+these caps; it never depends on total ontology size. Caller input models must
+also be constructed under suitable input-size/nesting limits.
+
+`CancellationToken` is caller-owned and checked in CPU loops and before/after
+backend/sink awaits. It does not wake a stalled backend operation: drop the
+pending read/emission future for prompt cancellation of pending I/O. Backend
+implementations must make that drop release their resources. Cancellation and
+budget exhaustion return errors, never a successful truncated result.
+`ReadError<E>` retains the concrete backend error type.
+
+## Evidence and boundaries
+
+`tests/reverse.rs` checks independent W3C restriction edges, nested restrictions,
+inverse/repeated chains, shared annotation targets, recursive annotations,
+typing conflicts, malformed lists/descriptors, cycles and cancellation.
+`tests/bounds.rs` checks exact successful budgets and one-less failures, oversized
+payloads, native backend errors, pending-cursor cleanup and partial-write
+cancellation. These are engineering regressions, not an official conformance suite.
+
+The actual public OWL/XML reader is tested separately as a real consumer for
+**named axioms**: exact output, bounded read-ahead, awaited destination
+backpressure, destination-error propagation, one-byte chunks, cancellation and
+late parse errors after partial progress. Its unpublished codec revision is
+pinned in the integration harness. Ontology/prefix metadata is handled separately
+there; this is not a complex OWL/XML or whole-ontology round-trip claim.
+
+Ontology headers/import resolution, declaration inference, other class/data
+expressions and axiom families, datatype evaluation, global OWL DL/profile
+validation, graph syntax parsing/rendering and RDF/XML interchange certification
+remain outside the implemented slice. Graph syntax and ontology management belong
+to their respective projects. The crate currently remains unpublished.
 
 ## Related projects
 
-- [rdf-line-codec](https://github.com/legra-ai/rdf-line-codec)
-- [rdf-turtle-codec](https://github.com/legra-ai/rdf-turtle-codec)
-- [rdf-xml-codec](https://github.com/legra-ai/rdf-xml-codec)
-- [rdf-jsonld-codec](https://github.com/legra-ai/rdf-jsonld-codec)
-- [rdf-rdfa-codec](https://github.com/legra-ai/rdf-rdfa-codec)
-- [owl-functional-codec](https://github.com/legra-ai/owl-functional-codec)
-- [owl-xml-codec](https://github.com/legra-ai/owl-xml-codec)
-- [owl-manchester-codec](https://github.com/legra-ai/owl-manchester-codec)
-- [owl-profile-validator](https://github.com/legra-ai/owl-profile-validator)
+- [OWL structural model](https://github.com/legra-ai/owl-structural-model)
+- [OWL/XML codec](https://github.com/legra-ai/owl-xml-codec)
+- [OWL Functional-Style Syntax codec](https://github.com/legra-ai/owl-functional-codec)
+- [OWL Manchester Syntax codec](https://github.com/legra-ai/owl-manchester-codec)
+- [OWL profile validator](https://github.com/legra-ai/owl-profile-validator)
 
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).

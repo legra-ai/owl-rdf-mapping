@@ -1,4 +1,4 @@
-//! Forward mapping from selected OWL 2 structural axioms to RDF triples.
+//! Bounded forward and rooted asynchronous reverse mapping for selected OWL axioms.
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{

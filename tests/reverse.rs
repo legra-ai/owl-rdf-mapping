@@ -324,3 +324,23 @@ fn cancellation_after_partial_ready_reads_is_terminal() {
     );
     assert_eq!(g.polls.get(), 3);
 }
+
+#[test]
+fn builtin_top_datatype_is_not_a_named_class_without_declaration() {
+    let (root, mut g) = mapped(&some());
+    let node = Subject::try_from(root.object().clone()).unwrap();
+    for t in &mut g.rows {
+        if t.subject() == &node && t.predicate() == &vocab(OWL, "someValuesFrom") {
+            *t = triple(
+                node.clone(),
+                OWL,
+                "someValuesFrom",
+                Term::Iri(vocab(RDFS, "Literal")),
+            );
+        }
+    }
+    assert!(matches!(
+        error(decode(&root, &g)),
+        MappingError::Malformed(_)
+    ));
+}

@@ -83,7 +83,10 @@ impl<R: RdfRead> Decoder<'_, R> {
                 self.budget.node(depth)?;
                 let value = match row.object() {
                     Term::Iri(v) => AnnotationValue::Iri(v.clone()),
-                    Term::Literal(v) => AnnotationValue::Literal(v.clone()),
+                    Term::Literal(v) => {
+                        crate::preflight::check_literal(v)?;
+                        AnnotationValue::Literal(v.clone())
+                    }
                     Term::BlankNode(v) => AnnotationValue::AnonymousIndividual(v.clone()),
                     _ => return Err(MappingError::Unsupported("annotation value").into()),
                 };

@@ -5,7 +5,7 @@ use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     Axiom, ClassExpression, Entity, EntityKind, ObjectPropertyChain, ObjectPropertyExpression,
-    SubObjectPropertyExpression,
+    SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -107,7 +107,6 @@ impl<R: RdfRead> Decoder<'_, R> {
         Box::pin(async move {
             self.budget.node(depth)?;
             if let Term::Iri(v) = value {
-                use owl_structural_model::VocabularyTerm;
                 let types = self
                     .rows(Pattern {
                         subject: Some(Subject::Iri(v.clone())),
@@ -115,7 +114,8 @@ impl<R: RdfRead> Decoder<'_, R> {
                         object: None,
                     })
                     .await?;
-                if owl_structural_model::OwlDatatype::from_iri(&v).is_some()
+                if v == iri(RDFS, "Literal")
+                    || owl_structural_model::OwlDatatype::from_iri(&v).is_some()
                     || types
                         .iter()
                         .any(|t| t.object() == &Term::Iri(iri(RDFS, "Datatype")))

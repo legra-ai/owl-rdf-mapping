@@ -1,6 +1,6 @@
 //! Per-axiom bounds and asynchronous RDF access contracts.
 use iri_rfc3987::Iri;
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -160,37 +160,13 @@ impl<'a> Budget<'a> {
         self.check(0)?;
         let subject = match triple.subject() {
             Subject::Iri(v) => v.as_str().len(),
-            Subject::BlankNode(v) => v
-                .scope()
-                .as_str()
-                .len()
-                .checked_add(v.label().len())
-                .ok_or(MappingError::Limit("bytes"))?,
+            Subject::BlankNode(v) => blank_bytes(v)?,
             Subject::Extension(v) => match *v {},
         };
         let object = match triple.object() {
             Term::Iri(v) => v.as_str().len(),
-            Term::BlankNode(v) => v
-                .scope()
-                .as_str()
-                .len()
-                .checked_add(v.label().len())
-                .ok_or(MappingError::Limit("bytes"))?,
-            Term::Literal(v) => {
-                let metadata = v.metadata();
-                let facets = match metadata.facets() {
-                    rdf_structural_model::LiteralFacets::None => 0,
-                    rdf_structural_model::LiteralFacets::Language(tag) => tag.as_str().len(),
-                    rdf_structural_model::LiteralFacets::Directional { language: tag, .. } => {
-                        tag.as_str().len() + 3
-                    }
-                };
-                v.lexical()
-                    .len()
-                    .checked_add(metadata.datatype().as_str().len())
-                    .and_then(|n| n.checked_add(facets))
-                    .ok_or(MappingError::Limit("bytes"))?
-            }
+            Term::BlankNode(v) => blank_bytes(v)?,
+            Term::Literal(v) => literal_bytes(v)?,
             Term::Triple(_) => return Err(MappingError::Unsupported("RDF triple term")),
             Term::Extension(v) => match *v {},
         };
@@ -230,3 +206,29 @@ fn charge(
 
 pub(crate) type ReadFuture<'a, T, E> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E>>> + 'a>>;
+
+pub(crate) fn blank_bytes(value: &BlankNodeId) -> Result<usize, MappingError> {
+    value
+        .scope()
+        .as_str()
+        .len()
+        .checked_add(value.label().len())
+        .ok_or(MappingError::Limit("term bytes"))
+}
+pub(crate) fn literal_bytes(value: &Literal) -> Result<usize, MappingError> {
+    let facets = match value.metadata().facets() {
+        LiteralFacets::None => 0,
+        LiteralFacets::Language(tag) => tag.as_str().len(),
+        LiteralFacets::Directional { language, .. } => language
+            .as_str()
+            .len()
+            .checked_add(3)
+            .ok_or(MappingError::Limit("term bytes"))?,
+    };
+    value
+        .lexical()
+        .len()
+        .checked_add(value.metadata().datatype().as_str().len())
+        .and_then(|n| n.checked_add(facets))
+        .ok_or(MappingError::Limit("term bytes"))
+}
