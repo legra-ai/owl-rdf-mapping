@@ -7,6 +7,7 @@ description = "OWL 2 structural axioms and RDF graph mapping"
 repository = "https://github.com/legra-ai/owl-rdf-mapping"
 license = "Apache-2.0"
 publish = false
+exclude = ["integration-tests/"]
 
 [dependencies]
 iri-rfc3987 = "0.3.21"

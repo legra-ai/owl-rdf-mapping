@@ -1,4 +1,4 @@
-//! Forward mapping from selected OWL 2 structural axioms to RDF triples.
+//! Bounded forward and rooted asynchronous reverse mapping for selected OWL axioms.
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
@@ -193,3 +193,16 @@ fn map_named_property_characteristic<L, B>(axiom: &Axiom<L, B>) -> Result<Triple
 fn vocabulary(value: &'static str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).expect("hardcoded mapping vocabulary is an absolute IRI")
 }
+
+mod bounded;
+mod decode;
+mod encode;
+pub use bounded::{
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
+};
+pub use decode::read_axiom;
+pub use encode::{MappedAxiom, emit_axiom, map_axiom};
+
+mod decode_annotations;
+
+mod preflight;

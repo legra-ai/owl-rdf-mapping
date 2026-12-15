@@ -1,0 +1,234 @@
+//! Per-axiom bounds and asynchronous RDF access contracts.
+use iri_rfc3987::Iri;
+use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Hard caps for one mapping call; no graph-wide state is retained.
+#[derive(Debug, Clone)]
+pub struct Limits {
+    pub max_triples: usize,
+    pub max_nodes: usize,
+    pub max_depth: usize,
+    pub max_term_bytes: usize,
+    pub max_total_bytes: usize,
+    pub max_queries: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_triples: 4096,
+            max_nodes: 1024,
+            max_depth: 64,
+            max_term_bytes: 65536,
+            max_total_bytes: 1048576,
+            max_queries: 4096,
+        }
+    }
+}
+/// Caller-owned cooperative cancellation; checked around each await and mapping step.
+#[derive(Debug, Default)]
+pub struct CancellationToken(AtomicBool);
+impl CancellationToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+/// An exact RDF pattern. A reader must scope it to one selected graph.
+#[derive(Debug, Clone, Default)]
+pub struct Pattern {
+    pub subject: Option<Subject>,
+    pub predicate: Option<Iri<String>>,
+    pub object: Option<Term>,
+}
+impl Pattern {
+    pub fn matches(&self, triple: &Triple) -> bool {
+        self.subject.as_ref().is_none_or(|v| v == triple.subject())
+            && self
+                .predicate
+                .as_ref()
+                .is_none_or(|v| v == triple.predicate())
+            && self.object.as_ref().is_none_or(|v| v == triple.object())
+    }
+}
+/// Lazy cursor over distinct matching triples. Do not materialize a graph in `next`.
+/// Dropping the read future/cursor must release any outstanding access resources.
+pub trait TripleCursor {
+    type Error;
+    fn next(&mut self) -> impl Future<Output = Result<Option<Triple>, Self::Error>>;
+}
+/// Async access to a caller-selected graph. Queries must be lazy and obey the pattern.
+/// The mapper bounds polls and retained rows. The backend MUST enforce
+/// `max_term_bytes` (UTF-8 content including literal metadata/blank scope)
+/// before allocating an owned returned row, and bound its own I/O buffers.
+/// Cancellation is cooperative around awaits; drop a pending read future to
+/// interrupt pending I/O promptly. Counts and bytes measure content, not String capacity.
+pub trait RdfRead {
+    type Error;
+    type Cursor<'a>: TripleCursor<Error = Self::Error>
+    where
+        Self: 'a;
+    fn query(
+        &self,
+        pattern: Pattern,
+        max_term_bytes: usize,
+    ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>>;
+}
+/// Awaited output provides backpressure, without buffering an ontology.
+pub trait TripleSink {
+    type Error;
+    fn emit(&mut self, triple: Triple) -> impl Future<Output = Result<(), Self::Error>>;
+}
+/// Structural mapping failure, distinct from backend failures.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MappingError {
+    #[error("mapping limit exceeded: {0}")]
+    Limit(&'static str),
+    #[error("mapping cancelled")]
+    Cancelled,
+    #[error("unsupported OWL/RDF structure: {0}")]
+    Unsupported(&'static str),
+    #[error("malformed or ambiguous RDF mapping: {0}")]
+    Malformed(&'static str),
+    #[error("cyclic RDF structure")]
+    Cycle,
+    #[error("object property declaration required or conflicting: {0}")]
+    PropertyTyping(String),
+}
+/// Backend errors retain their original type.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError<E> {
+    #[error(transparent)]
+    Mapping(#[from] MappingError),
+    #[error("RDF access failed")]
+    Access(E),
+}
+pub(crate) struct Budget<'a> {
+    pub limits: &'a Limits,
+    pub cancel: &'a CancellationToken,
+    triples: usize,
+    bytes: usize,
+    nodes: usize,
+    queries: usize,
+}
+impl<'a> Budget<'a> {
+    pub fn new(limits: &'a Limits, cancel: &'a CancellationToken) -> Result<Self, MappingError> {
+        if [
+            limits.max_triples,
+            limits.max_nodes,
+            limits.max_depth,
+            limits.max_term_bytes,
+            limits.max_total_bytes,
+            limits.max_queries,
+        ]
+        .contains(&0)
+        {
+            return Err(MappingError::Limit("zero configuration"));
+        }
+        let result = Self {
+            limits,
+            cancel,
+            triples: 0,
+            bytes: 0,
+            nodes: 0,
+            queries: 0,
+        };
+        result.check(0)?;
+        Ok(result)
+    }
+    pub fn check(&self, depth: usize) -> Result<(), MappingError> {
+        if self.cancel.is_cancelled() {
+            return Err(MappingError::Cancelled);
+        }
+        if depth > self.limits.max_depth {
+            return Err(MappingError::Limit("depth"));
+        }
+        Ok(())
+    }
+    pub fn node(&mut self, depth: usize) -> Result<(), MappingError> {
+        self.check(depth)?;
+        charge(&mut self.nodes, 1, self.limits.max_nodes, "nodes")
+    }
+    pub fn query(&mut self) -> Result<(), MappingError> {
+        self.check(0)?;
+        charge(&mut self.queries, 1, self.limits.max_queries, "queries")
+    }
+    pub fn triple(&mut self, triple: &Triple) -> Result<(), MappingError> {
+        self.check(0)?;
+        let subject = match triple.subject() {
+            Subject::Iri(v) => v.as_str().len(),
+            Subject::BlankNode(v) => blank_bytes(v)?,
+            Subject::Extension(v) => match *v {},
+        };
+        let object = match triple.object() {
+            Term::Iri(v) => v.as_str().len(),
+            Term::BlankNode(v) => blank_bytes(v)?,
+            Term::Literal(v) => literal_bytes(v)?,
+            Term::Triple(_) => return Err(MappingError::Unsupported("RDF triple term")),
+            Term::Extension(v) => match *v {},
+        };
+        let predicate = triple.predicate().as_str().len();
+        if [subject, predicate, object]
+            .iter()
+            .any(|n| *n > self.limits.max_term_bytes)
+        {
+            return Err(MappingError::Limit("term bytes"));
+        }
+        let bytes = subject
+            .checked_add(predicate)
+            .and_then(|n| n.checked_add(object))
+            .ok_or(MappingError::Limit("bytes"))?;
+        charge(&mut self.triples, 1, self.limits.max_triples, "triples")?;
+        charge(
+            &mut self.bytes,
+            bytes,
+            self.limits.max_total_bytes,
+            "total bytes",
+        )
+    }
+}
+fn charge(
+    value: &mut usize,
+    amount: usize,
+    max: usize,
+    name: &'static str,
+) -> Result<(), MappingError> {
+    let next = value.checked_add(amount).ok_or(MappingError::Limit(name))?;
+    if next > max {
+        return Err(MappingError::Limit(name));
+    }
+    *value = next;
+    Ok(())
+}
+
+pub(crate) type ReadFuture<'a, T, E> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E>>> + 'a>>;
+
+pub(crate) fn blank_bytes(value: &BlankNodeId) -> Result<usize, MappingError> {
+    value
+        .scope()
+        .as_str()
+        .len()
+        .checked_add(value.label().len())
+        .ok_or(MappingError::Limit("term bytes"))
+}
+pub(crate) fn literal_bytes(value: &Literal) -> Result<usize, MappingError> {
+    let facets = match value.metadata().facets() {
+        LiteralFacets::None => 0,
+        LiteralFacets::Language(tag) => tag.as_str().len(),
+        LiteralFacets::Directional { language, .. } => language
+            .as_str()
+            .len()
+            .checked_add(3)
+            .ok_or(MappingError::Limit("term bytes"))?,
+    };
+    value
+        .lexical()
+        .len()
+        .checked_add(value.metadata().datatype().as_str().len())
+        .and_then(|n| n.checked_add(facets))
+        .ok_or(MappingError::Limit("term bytes"))
+}

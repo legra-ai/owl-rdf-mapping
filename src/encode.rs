@@ -1,0 +1,287 @@
+//! Bounded forward translation of one supported axiom.
+use crate::bounded::Budget;
+use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
+use iri_rfc3987::Iri;
+use owl_structural_model::{
+    Annotation, AnnotationValue, Axiom, ClassExpression, ObjectPropertyExpression,
+    SubObjectPropertyExpression,
+};
+use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
+
+pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub(crate) const OWL: &str = "http://www.w3.org/2002/07/owl#";
+pub(crate) const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
+pub(crate) fn iri(namespace: &str, local: &str) -> Iri<String> {
+    Iri::parse_owned(format!("{namespace}{local}")).expect("constant absolute RDF vocabulary")
+}
+pub(crate) fn term(subject: &Subject) -> Term {
+    match subject {
+        Subject::Iri(v) => Term::Iri(v.clone()),
+        Subject::BlankNode(v) => Term::BlankNode(v.clone()),
+        Subject::Extension(v) => match *v {},
+    }
+}
+pub(crate) fn subject(value: &Term) -> Result<Subject, MappingError> {
+    Subject::try_from(value.clone()).map_err(|_| MappingError::Malformed("resource required"))
+}
+/// One bounded axiom translation; `root` is its main triple, also present in `triples`.
+#[derive(Debug)]
+pub struct MappedAxiom {
+    pub root: Triple,
+    pub triples: Vec<Triple>,
+}
+struct Encoder<'a> {
+    budget: Budget<'a>,
+    scope: Iri<String>,
+    next: usize,
+    triples: Vec<Triple>,
+}
+impl Encoder<'_> {
+    fn blank(&mut self, depth: usize) -> Result<Subject, MappingError> {
+        self.budget.node(depth)?;
+        let label = format!("m{}", self.next);
+        if self
+            .scope
+            .as_str()
+            .len()
+            .checked_add(label.len())
+            .ok_or(MappingError::Limit("term bytes"))?
+            > self.budget.limits.max_term_bytes
+        {
+            return Err(MappingError::Limit("term bytes"));
+        }
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or(MappingError::Limit("nodes"))?;
+        Ok(Subject::BlankNode(
+            BlankNodeId::try_new(self.scope.clone(), label).expect("generated blank label"),
+        ))
+    }
+    fn push(&mut self, triple: Triple) -> Result<(), MappingError> {
+        self.budget.triple(&triple)?;
+        self.triples.push(triple);
+        Ok(())
+    }
+    fn edge(&mut self, s: &Subject, ns: &str, p: &str, o: Term) -> Result<(), MappingError> {
+        self.push(Triple::new(s.clone(), iri(ns, p), o))
+    }
+    fn property(
+        &mut self,
+        p: &ObjectPropertyExpression,
+        depth: usize,
+    ) -> Result<Term, MappingError> {
+        self.budget.check(depth)?;
+        match p {
+            ObjectPropertyExpression::Named(v) => Ok(Term::Iri(v.clone())),
+            ObjectPropertyExpression::InverseOf(v) => {
+                let node = self.blank(depth)?;
+                self.edge(&node, OWL, "inverseOf", Term::Iri(v.clone()))?;
+                Ok(term(&node))
+            }
+        }
+    }
+    fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<Term, MappingError> {
+        self.budget.node(depth)?;
+        match e {
+            ClassExpression::Named(v) => Ok(Term::Iri(v.clone())),
+            ClassExpression::ObjectSomeValuesFrom { property, filler }
+            | ClassExpression::ObjectAllValuesFrom { property, filler } => {
+                let node = self.blank(depth)?;
+                self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Restriction")))?;
+                let property = self.property(property, depth + 1)?;
+                self.edge(&node, OWL, "onProperty", property)?;
+                let filler = self.expression(filler, depth + 1)?;
+                self.edge(
+                    &node,
+                    OWL,
+                    if matches!(e, ClassExpression::ObjectSomeValuesFrom { .. }) {
+                        "someValuesFrom"
+                    } else {
+                        "allValuesFrom"
+                    },
+                    filler,
+                )?;
+                Ok(term(&node))
+            }
+            _ => Err(MappingError::Unsupported(
+                "class expression outside object some/all slice",
+            )),
+        }
+    }
+    fn chain(&mut self, properties: &[ObjectPropertyExpression]) -> Result<Term, MappingError> {
+        let mut tail = Term::Iri(iri(RDF, "nil"));
+        for property in properties.iter().rev() {
+            self.budget.check(0)?;
+            let cell = self.blank(1)?;
+            let head = self.property(property, 1)?;
+            self.edge(&cell, RDF, "first", head)?;
+            self.edge(&cell, RDF, "rest", tail)?;
+            tail = term(&cell);
+        }
+        Ok(tail)
+    }
+    fn reify(&mut self, base: &Triple, kind: &str, depth: usize) -> Result<Subject, MappingError> {
+        let node = self.blank(depth)?;
+        self.edge(&node, RDF, "type", Term::Iri(iri(OWL, kind)))?;
+        self.edge(&node, OWL, "annotatedSource", term(base.subject()))?;
+        self.edge(
+            &node,
+            OWL,
+            "annotatedProperty",
+            Term::Iri(base.predicate().clone()),
+        )?;
+        self.edge(&node, OWL, "annotatedTarget", base.object().clone())?;
+        Ok(node)
+    }
+    fn annotations(
+        &mut self,
+        node: &Subject,
+        annotations: &[Annotation],
+        depth: usize,
+    ) -> Result<(), MappingError> {
+        for (index, a) in annotations.iter().enumerate() {
+            let mut duplicate = false;
+            for prior in &annotations[..index] {
+                self.budget.check(depth)?;
+                if a == prior {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if !duplicate {
+                self.annotation(node, a, depth)?;
+            }
+        }
+        Ok(())
+    }
+    fn annotation(
+        &mut self,
+        node: &Subject,
+        a: &Annotation,
+        depth: usize,
+    ) -> Result<(), MappingError> {
+        self.budget.node(depth)?;
+        if structural_predicate(a.property()) {
+            return Err(MappingError::Unsupported(
+                "structural predicate as annotation property",
+            ));
+        }
+        let value = match a.value() {
+            AnnotationValue::Iri(v) => Term::Iri(v.clone()),
+            AnnotationValue::Literal(v) => Term::Literal(v.clone()),
+            AnnotationValue::AnonymousIndividual(v) => Term::BlankNode(v.clone()),
+        };
+        let base = Triple::new(node.clone(), a.property().clone(), value);
+        self.push(base.clone())?;
+        if !a.annotations().is_empty() {
+            let reified = self.reify(&base, "Annotation", depth + 1)?;
+            self.annotations(&reified, a.annotations().as_slice(), depth + 1)?;
+        }
+        Ok(())
+    }
+}
+pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
+    [
+        iri(RDF, "type"),
+        iri(RDF, "first"),
+        iri(RDF, "rest"),
+        iri(OWL, "annotatedSource"),
+        iri(OWL, "annotatedProperty"),
+        iri(OWL, "annotatedTarget"),
+        iri(OWL, "onProperty"),
+        iri(OWL, "someValuesFrom"),
+        iri(OWL, "allValuesFrom"),
+        iri(OWL, "inverseOf"),
+        iri(OWL, "propertyChainAxiom"),
+    ]
+    .contains(p)
+}
+/// Translate one supported axiom using a fresh caller-owned blank-node scope.
+///
+/// The scope MUST be unique for this invocation relative to the destination graph
+/// and anonymous individuals. The capped working set is discarded on any error;
+/// no partial result is returned. RDF graph semantics erase duplicate annotation
+/// occurrences; lists preserve property order and repetitions. This is not an
+/// ontology parser, type-inference engine or full OWL RDF mapping.
+pub fn map_axiom(
+    axiom: &Axiom,
+    scope: Iri<String>,
+    limits: &Limits,
+    cancellation: &CancellationToken,
+) -> Result<MappedAxiom, MappingError> {
+    crate::preflight::validate(axiom, &scope, limits, cancellation)?;
+    let mut encoder = Encoder {
+        budget: Budget::new(limits, cancellation)?,
+        scope,
+        next: 0,
+        triples: Vec::new(),
+    };
+    if encoder.scope.as_str().len() > limits.max_term_bytes {
+        return Err(MappingError::Limit("term bytes"));
+    }
+    let root = match axiom {
+        Axiom::SubClassOf {
+            sub_class,
+            super_class,
+            ..
+        } => {
+            let sub = encoder.expression(sub_class, 1)?;
+            let sup = encoder.expression(super_class, 1)?;
+            Triple::new(subject(&sub)?, iri(RDFS, "subClassOf"), sup)
+        }
+        Axiom::SubObjectPropertyOf {
+            sub_property: SubObjectPropertyExpression::Chain(chain),
+            super_property,
+            ..
+        } => {
+            let sup = encoder.property(super_property, 1)?;
+            let list = encoder.chain(chain.as_slice())?;
+            Triple::new(subject(&sup)?, iri(OWL, "propertyChainAxiom"), list)
+        }
+        Axiom::Declaration { entity, .. } => {
+            map_named_axiom(
+                &Axiom::<owl_structural_model::OwlLiteral>::declaration(entity.clone()),
+                (),
+            )
+            .map_err(|_| MappingError::Unsupported("declaration"))?
+            .triple
+        }
+        _ => {
+            return Err(MappingError::Unsupported(
+                "axiom outside declaration/subclass/property-chain slice",
+            ));
+        }
+    };
+    encoder.push(root.clone())?;
+    if !axiom.annotations().is_empty() {
+        let node = encoder.reify(&root, "Axiom", 1)?;
+        encoder.annotations(&node, axiom.annotations().as_slice(), 1)?;
+    }
+    Ok(MappedAxiom {
+        root,
+        triples: encoder.triples,
+    })
+}
+/// Validate and map before emitting, then await every destination write.
+/// Destination failure/cancellation can leave an emitted prefix; transactionality
+/// belongs to the sink. Successful return means the complete axiom was accepted.
+pub async fn emit_axiom<S: TripleSink>(
+    axiom: &Axiom,
+    scope: Iri<String>,
+    limits: &Limits,
+    cancellation: &CancellationToken,
+    sink: &mut S,
+) -> Result<Triple, ReadError<S::Error>> {
+    let mapped = map_axiom(axiom, scope, limits, cancellation)?;
+    for triple in mapped.triples {
+        if cancellation.is_cancelled() {
+            return Err(MappingError::Cancelled.into());
+        }
+        sink.emit(triple).await.map_err(ReadError::Access)?;
+        if cancellation.is_cancelled() {
+            return Err(MappingError::Cancelled.into());
+        }
+    }
+    Ok(mapped.root)
+}

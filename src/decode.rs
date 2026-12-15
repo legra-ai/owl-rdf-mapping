@@ -1,0 +1,289 @@
+//! Rooted, graph-scoped reverse mapping with explicit object-property typing.
+use crate::bounded::Budget;
+use crate::encode::{OWL, RDF, RDFS, iri, subject, term};
+use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
+use iri_rfc3987::Iri;
+use owl_structural_model::{
+    Axiom, ClassExpression, Entity, EntityKind, ObjectPropertyChain, ObjectPropertyExpression,
+    SubObjectPropertyExpression, VocabularyTerm,
+};
+use rdf_structural_model::{Subject, Term, Triple};
+
+pub(crate) struct Decoder<'a, R: RdfRead> {
+    pub main: &'a Triple,
+    pub reader: &'a R,
+    pub budget: Budget<'a>,
+}
+impl<R: RdfRead> Decoder<'_, R> {
+    pub async fn rows(&mut self, pattern: Pattern) -> Result<Vec<Triple>, ReadError<R::Error>> {
+        self.budget.query()?;
+        let mut cursor = self
+            .reader
+            .query(pattern.clone(), self.budget.limits.max_term_bytes)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        // bounded: every retained row is charged to the per-call triple/byte budget.
+        let mut rows = Vec::new();
+        loop {
+            self.budget.check(0)?;
+            let next = cursor.next().await.map_err(ReadError::Access)?;
+            self.budget.check(0)?;
+            let Some(row) = next else { break };
+            self.budget.triple(&row)?;
+            if !pattern.matches(&row) {
+                return Err(MappingError::Malformed("backend returned nonmatching row").into());
+            }
+            // RDF is a set: identical repeated triples are not distinct-value ambiguity.
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+    pub async fn outgoing(&mut self, node: &Subject) -> Result<Vec<Triple>, ReadError<R::Error>> {
+        let mut rows = self
+            .rows(Pattern {
+                subject: Some(node.clone()),
+                ..Pattern::default()
+            })
+            .await?;
+        rows.retain(|row| row != self.main);
+        Ok(rows)
+    }
+    async fn object_property(&mut self, property: &Iri<String>) -> Result<(), ReadError<R::Error>> {
+        let types = self
+            .rows(Pattern {
+                subject: Some(Subject::Iri(property.clone())),
+                predicate: Some(iri(RDF, "type")),
+                object: None,
+            })
+            .await?;
+        let object = types
+            .iter()
+            .any(|t| t.object() == &Term::Iri(iri(OWL, "ObjectProperty")));
+        let data = types
+            .iter()
+            .any(|t| t.object() == &Term::Iri(iri(OWL, "DatatypeProperty")));
+        let annotation = types
+            .iter()
+            .any(|t| t.object() == &Term::Iri(iri(OWL, "AnnotationProperty")));
+        if !object || data || annotation {
+            return Err(MappingError::PropertyTyping(property.to_string()).into());
+        }
+        Ok(())
+    }
+    pub async fn property(
+        &mut self,
+        value: &Term,
+        depth: usize,
+    ) -> Result<ObjectPropertyExpression, ReadError<R::Error>> {
+        self.budget.node(depth)?;
+        match value {
+            Term::Iri(p) => {
+                self.object_property(p).await?;
+                Ok(ObjectPropertyExpression::named(p.clone()))
+            }
+            Term::BlankNode(_) => {
+                let rows = self.outgoing(&subject(value)?).await?;
+                allowed(&rows, &[(OWL, "inverseOf")])?;
+                let Term::Iri(p) = one(&rows, OWL, "inverseOf")? else {
+                    return Err(
+                        MappingError::Malformed("inverse must name an object property").into(),
+                    );
+                };
+                self.object_property(p).await?;
+                Ok(ObjectPropertyExpression::inverse_of(p.clone()))
+            }
+            _ => Err(MappingError::Malformed("object property resource required").into()),
+        }
+    }
+    fn expression<'a>(
+        &'a mut self,
+        value: Term,
+        depth: usize,
+        path: &'a mut Vec<Subject>,
+    ) -> crate::bounded::ReadFuture<'a, ClassExpression, R::Error> {
+        Box::pin(async move {
+            self.budget.node(depth)?;
+            if let Term::Iri(v) = value {
+                let types = self
+                    .rows(Pattern {
+                        subject: Some(Subject::Iri(v.clone())),
+                        predicate: Some(iri(RDF, "type")),
+                        object: None,
+                    })
+                    .await?;
+                if v == iri(RDFS, "Literal")
+                    || owl_structural_model::OwlDatatype::from_iri(&v).is_some()
+                    || types
+                        .iter()
+                        .any(|t| t.object() == &Term::Iri(iri(RDFS, "Datatype")))
+                {
+                    return Err(MappingError::Malformed("datatype used as class expression").into());
+                }
+                return Ok(ClassExpression::named(v));
+            }
+            let node = subject(&value)?;
+            if path.contains(&node) {
+                return Err(MappingError::Cycle.into());
+            }
+            path.push(node.clone());
+            let rows = self.outgoing(&node).await?;
+            allowed(
+                &rows,
+                &[
+                    (RDF, "type"),
+                    (OWL, "onProperty"),
+                    (OWL, "someValuesFrom"),
+                    (OWL, "allValuesFrom"),
+                ],
+            )?;
+            if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
+                return Err(MappingError::Malformed("restriction type required").into());
+            }
+            let property = self
+                .property(one(&rows, OWL, "onProperty")?, depth + 1)
+                .await?;
+            let some = optional(&rows, OWL, "someValuesFrom")?;
+            let all = optional(&rows, OWL, "allValuesFrom")?;
+            let (filler, is_some) = match (some, all) {
+                (Some(v), None) => (v.clone(), true),
+                (None, Some(v)) => (v.clone(), false),
+                _ => {
+                    return Err(MappingError::Malformed(
+                        "exactly one restriction operator required",
+                    )
+                    .into());
+                }
+            };
+            let filler = self.expression(filler, depth + 1, path).await?;
+            path.pop();
+            Ok(if is_some {
+                ClassExpression::object_some_values_from(property, filler)
+            } else {
+                ClassExpression::object_all_values_from(property, filler)
+            })
+        })
+    }
+    async fn chain(&mut self, head: &Term) -> Result<ObjectPropertyChain, ReadError<R::Error>> {
+        let mut tail = head.clone();
+        // bounded: list cells and resulting source occurrences consume the node budget.
+        let mut path = Vec::new();
+        let mut members = Vec::new();
+        while tail != Term::Iri(iri(RDF, "nil")) {
+            self.budget.node(1)?;
+            let node = subject(&tail)?;
+            if path.contains(&node) {
+                return Err(MappingError::Cycle.into());
+            }
+            path.push(node.clone());
+            let rows = self.outgoing(&node).await?;
+            allowed(&rows, &[(RDF, "first"), (RDF, "rest")])?;
+            members.push(self.property(one(&rows, RDF, "first")?, 1).await?);
+            tail = one(&rows, RDF, "rest")?.clone();
+        }
+        ObjectPropertyChain::try_new(members).map_err(|_| {
+            MappingError::Malformed("property chain requires at least two members").into()
+        })
+    }
+}
+pub(crate) fn optional<'a>(
+    rows: &'a [Triple],
+    ns: &str,
+    p: &str,
+) -> Result<Option<&'a Term>, MappingError> {
+    let predicate = iri(ns, p);
+    let mut found = None;
+    for row in rows.iter().filter(|t| t.predicate() == &predicate) {
+        if found.is_some_and(|v| v != row.object()) {
+            return Err(MappingError::Malformed("multiple distinct values"));
+        }
+        found = Some(row.object());
+    }
+    Ok(found)
+}
+pub(crate) fn one<'a>(rows: &'a [Triple], ns: &str, p: &str) -> Result<&'a Term, MappingError> {
+    optional(rows, ns, p)?.ok_or(MappingError::Malformed("required mapping triple missing"))
+}
+pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<(), MappingError> {
+    for row in rows {
+        if !predicates
+            .iter()
+            .any(|(ns, p)| row.predicate() == &iri(ns, p))
+        {
+            return Err(MappingError::Unsupported("predicate on structural node"));
+        }
+    }
+    Ok(())
+}
+/// Reverse one explicit main triple from a selected RDF graph.
+///
+/// This is an axiom-local supported subset, not the W3C ontology-loading phases.
+/// Restrictions/chains require explicit owl:ObjectProperty declarations for named
+/// properties and refuse missing/conflicting data-property typing. Supply such
+/// context separately: forward expression mapping does not invent declarations.
+/// The root must actually occur in the graph. No duplicate unannotated axiom is
+/// emitted when a matching owl:Axiom descriptor exists. Multiple matching
+/// descriptors are ambiguous and rejected. Only object some/all expressions,
+/// declarations, property chains and their recursively nested annotations map.
+pub async fn read_axiom<R: RdfRead>(
+    root: &Triple,
+    graph: &R,
+    limits: &Limits,
+    cancellation: &CancellationToken,
+) -> Result<Axiom, ReadError<R::Error>> {
+    let mut decoder = Decoder {
+        main: root,
+        reader: graph,
+        budget: Budget::new(limits, cancellation)?,
+    };
+    decoder.budget.triple(root)?;
+    let exists = decoder
+        .rows(Pattern {
+            subject: Some(root.subject().clone()),
+            predicate: Some(root.predicate().clone()),
+            object: Some(root.object().clone()),
+        })
+        .await?;
+    if exists.is_empty() {
+        return Err(MappingError::Malformed("main triple missing from graph").into());
+    }
+    let axiom = if root.predicate() == &iri(RDFS, "subClassOf") {
+        let sub = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let sup = decoder
+            .expression(root.object().clone(), 1, &mut Vec::new())
+            .await?;
+        Axiom::sub_class_of(sub, sup)
+    } else if root.predicate() == &iri(OWL, "propertyChainAxiom") {
+        let sup = decoder.property(&term(root.subject()), 1).await?;
+        let chain = decoder.chain(root.object()).await?;
+        Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
+    } else if root.predicate() == &iri(RDF, "type") {
+        let Subject::Iri(name) = root.subject() else {
+            return Err(MappingError::Malformed("declaration requires named entity").into());
+        };
+        let kinds = [
+            (EntityKind::Class, OWL, "Class"),
+            (EntityKind::ObjectProperty, OWL, "ObjectProperty"),
+            (EntityKind::DataProperty, OWL, "DatatypeProperty"),
+            (EntityKind::AnnotationProperty, OWL, "AnnotationProperty"),
+            (EntityKind::NamedIndividual, OWL, "NamedIndividual"),
+            (EntityKind::Datatype, RDFS, "Datatype"),
+        ];
+        let kind = kinds
+            .into_iter()
+            .find(|(_, ns, p)| root.object() == &Term::Iri(iri(ns, p)))
+            .map(|v| v.0)
+            .ok_or(MappingError::Unsupported("declaration type"))?;
+        Axiom::declaration(Entity::new(kind, name.clone()))
+    } else {
+        return Err(MappingError::Unsupported("main triple predicate").into());
+    };
+    let annotations = decoder
+        .annotations(root, "Axiom", 1, &mut Vec::new())
+        .await?;
+    Ok(axiom.with_annotations(annotations))
+}
