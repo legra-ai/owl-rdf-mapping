@@ -3,7 +3,8 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, Axiom, ClassExpression, ObjectPropertyExpression, SubObjectPropertyExpression,
+    Annotation, Axiom, ClassExpression, Individual, ObjectPropertyExpression,
+    SubObjectPropertyExpression,
 };
 use rdf_structural_model::{Literal, LiteralFacets};
 struct Input<'a> {
@@ -45,8 +46,22 @@ impl Input<'_> {
                 self.property(property, depth + 1)?;
                 self.expression(filler, depth + 1)
             }
+            ClassExpression::ObjectHasValue {
+                property,
+                individual,
+            } => {
+                let Individual::Named(individual) = individual else {
+                    return Err(MappingError::Unsupported(
+                        "anonymous object value individual",
+                    ));
+                };
+                self.property(property, depth + 1)?;
+                self.budget.node(depth + 1)?;
+                self.iri(individual)
+            }
+            ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
             _ => Err(MappingError::Unsupported(
-                "class expression outside object some/all slice",
+                "class expression outside supported object restriction slice",
             )),
         }
     }

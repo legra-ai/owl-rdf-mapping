@@ -3,13 +3,14 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationValue, Axiom, ClassExpression, ObjectPropertyExpression,
+    Annotation, AnnotationValue, Axiom, ClassExpression, Individual, ObjectPropertyExpression,
     SubObjectPropertyExpression,
 };
-use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
 pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 pub(crate) const OWL: &str = "http://www.w3.org/2002/07/owl#";
+pub(crate) const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 pub(crate) const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
 pub(crate) fn iri(namespace: &str, local: &str) -> Iri<String> {
     Iri::parse_owned(format!("{namespace}{local}")).expect("constant absolute RDF vocabulary")
@@ -81,16 +82,25 @@ impl Encoder<'_> {
             }
         }
     }
+    fn restriction_node(
+        &mut self,
+        property: &ObjectPropertyExpression,
+        depth: usize,
+    ) -> Result<Subject, MappingError> {
+        let node = self.blank(depth)?;
+        self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Restriction")))?;
+        let property = self.property(property, depth + 1)?;
+        self.edge(&node, OWL, "onProperty", property)?;
+        Ok(node)
+    }
+
     fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<Term, MappingError> {
         self.budget.node(depth)?;
         match e {
             ClassExpression::Named(v) => Ok(Term::Iri(v.clone())),
             ClassExpression::ObjectSomeValuesFrom { property, filler }
             | ClassExpression::ObjectAllValuesFrom { property, filler } => {
-                let node = self.blank(depth)?;
-                self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Restriction")))?;
-                let property = self.property(property, depth + 1)?;
-                self.edge(&node, OWL, "onProperty", property)?;
+                let node = self.restriction_node(property, depth)?;
                 let filler = self.expression(filler, depth + 1)?;
                 self.edge(
                     &node,
@@ -104,8 +114,29 @@ impl Encoder<'_> {
                 )?;
                 Ok(term(&node))
             }
+            ClassExpression::ObjectHasValue {
+                property,
+                individual,
+            } => {
+                let Individual::Named(individual) = individual else {
+                    return Err(MappingError::Unsupported(
+                        "anonymous object value individual",
+                    ));
+                };
+                let node = self.restriction_node(property, depth)?;
+                self.budget.node(depth + 1)?;
+                self.edge(&node, OWL, "hasValue", Term::Iri(individual.clone()))?;
+                Ok(term(&node))
+            }
+            ClassExpression::ObjectHasSelf { property } => {
+                let node = self.restriction_node(property, depth)?;
+                let boolean = Literal::typed("true", crate::vocabulary(XSD_BOOLEAN))
+                    .expect("canonical boolean literal");
+                self.edge(&node, OWL, "hasSelf", Term::Literal(boolean))?;
+                Ok(term(&node))
+            }
             _ => Err(MappingError::Unsupported(
-                "class expression outside object some/all slice",
+                "class expression outside supported object restriction slice",
             )),
         }
     }
@@ -192,6 +223,8 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "onProperty"),
         iri(OWL, "someValuesFrom"),
         iri(OWL, "allValuesFrom"),
+        iri(OWL, "hasValue"),
+        iri(OWL, "hasSelf"),
         iri(OWL, "inverseOf"),
         iri(OWL, "propertyChainAxiom"),
     ]

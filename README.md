@@ -9,8 +9,9 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 ## Supported mapping
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
-operands are named classes or nested object `someValuesFrom`/`allValuesFrom`
-restrictions, and ordered subobject-property chains. Named and inverse object
+operands are named classes or nested object `someValuesFrom`,
+`allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
+ordered subobject-property chains. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
