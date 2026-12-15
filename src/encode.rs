@@ -282,6 +282,44 @@ pub fn map_axiom(
             let class = encoder.expression(class, 1)?;
             Triple::new(subject(&property)?, iri(RDFS, local), class)
         }
+        Axiom::ClassAssertion {
+            class, individual, ..
+        } => {
+            let class = encoder.expression(class, 1)?;
+            Triple::new(
+                Subject::Iri(crate::assertions::named_individual(individual)?.clone()),
+                iri(RDF, "type"),
+                class,
+            )
+        }
+        Axiom::ObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => {
+            let source = crate::assertions::named_individual(source)?;
+            let target = crate::assertions::named_individual(target)?;
+            let (source, property, target) = match property {
+                ObjectPropertyExpression::Named(v) => (source, v, target),
+                ObjectPropertyExpression::InverseOf(v) => (target, v, source),
+            };
+            Triple::new(
+                Subject::Iri(source.clone()),
+                property.clone(),
+                Term::Iri(target.clone()),
+            )
+        }
+        Axiom::DataPropertyAssertion {
+            property,
+            source,
+            value: target,
+            ..
+        } => Triple::new(
+            Subject::Iri(crate::assertions::named_individual(source)?.clone()),
+            property.clone(),
+            Term::Literal(target.clone()),
+        ),
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,

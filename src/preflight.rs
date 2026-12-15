@@ -165,6 +165,49 @@ pub(crate) fn validate(
             input.property(property, 1)?;
             input.expression(class, 1)?;
         }
+        Axiom::ClassAssertion {
+            class, individual, ..
+        } => {
+            if let ClassExpression::Named(value) = class
+                && crate::assertions::ambiguous_class(value)
+            {
+                return Err(MappingError::Unsupported(
+                    "class assertion collides with reserved RDF mapping type",
+                ));
+            }
+            input.expression(class, 1)?;
+            input.budget.node(1)?;
+            input.iri(crate::assertions::named_individual(individual)?)?;
+        }
+        Axiom::ObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => {
+            let (ObjectPropertyExpression::Named(predicate)
+            | ObjectPropertyExpression::InverseOf(predicate)) = property;
+            crate::assertions::assertion_predicate(predicate)?;
+            input.property(property, 1)?;
+            for value in [source, target] {
+                input.budget.node(1)?;
+                input.iri(crate::assertions::named_individual(value)?)?;
+            }
+        }
+        Axiom::DataPropertyAssertion {
+            property,
+            source,
+            value: target,
+            ..
+        } => {
+            crate::assertions::assertion_predicate(property)?;
+            input.budget.node(1)?;
+            input.iri(property)?;
+            input.budget.node(1)?;
+            input.iri(crate::assertions::named_individual(source)?)?;
+            input.budget.node(1)?;
+            input.literal(target)?;
+        }
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,

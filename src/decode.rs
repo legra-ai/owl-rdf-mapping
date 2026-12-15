@@ -4,8 +4,8 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, Entity, EntityKind, Individual, ObjectPropertyChain,
-    ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
+    Axiom, ClassExpression, Entity, Individual, ObjectPropertyChain, ObjectPropertyExpression,
+    SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -52,26 +52,14 @@ impl<R: RdfRead> Decoder<'_, R> {
         Ok(rows)
     }
     async fn object_property(&mut self, property: &Iri<String>) -> Result<(), ReadError<R::Error>> {
-        let types = self
-            .rows(Pattern {
-                subject: Some(Subject::Iri(property.clone())),
-                predicate: Some(iri(RDF, "type")),
-                object: None,
-            })
-            .await?;
-        let object = types
-            .iter()
-            .any(|t| t.object() == &Term::Iri(iri(OWL, "ObjectProperty")));
-        let data = types
-            .iter()
-            .any(|t| t.object() == &Term::Iri(iri(OWL, "DatatypeProperty")));
-        let annotation = types
-            .iter()
-            .any(|t| t.object() == &Term::Iri(iri(OWL, "AnnotationProperty")));
-        if !object || data || annotation {
-            return Err(MappingError::PropertyTyping(property.to_string()).into());
+        if matches!(
+            self.property_kind(property).await?,
+            crate::assertions::PropertyKind::Object
+        ) {
+            Ok(())
+        } else {
+            Err(MappingError::PropertyTyping(property.to_string()).into())
         }
-        Ok(())
     }
     pub async fn property(
         &mut self,
@@ -98,7 +86,7 @@ impl<R: RdfRead> Decoder<'_, R> {
             _ => Err(MappingError::Malformed("object property resource required").into()),
         }
     }
-    fn expression<'a>(
+    pub(crate) fn expression<'a>(
         &'a mut self,
         value: Term,
         depth: usize,
@@ -294,22 +282,18 @@ pub async fn read_axiom<R: RdfRead>(
         let Subject::Iri(name) = root.subject() else {
             return Err(MappingError::Malformed("declaration requires named entity").into());
         };
-        let kinds = [
-            (EntityKind::Class, OWL, "Class"),
-            (EntityKind::ObjectProperty, OWL, "ObjectProperty"),
-            (EntityKind::DataProperty, OWL, "DatatypeProperty"),
-            (EntityKind::AnnotationProperty, OWL, "AnnotationProperty"),
-            (EntityKind::NamedIndividual, OWL, "NamedIndividual"),
-            (EntityKind::Datatype, RDFS, "Datatype"),
-        ];
-        let kind = kinds
-            .into_iter()
-            .find(|(_, ns, p)| root.object() == &Term::Iri(iri(ns, p)))
-            .map(|v| v.0)
-            .ok_or(MappingError::Unsupported("declaration type"))?;
-        Axiom::declaration(Entity::new(kind, name.clone()))
+        let kind = if let Term::Iri(value) = root.object() {
+            crate::assertions::declaration_kind(value)
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            Axiom::declaration(Entity::new(kind, name.clone()))
+        } else {
+            decoder.positive_assertion(root).await?
+        }
     } else {
-        return Err(MappingError::Unsupported("main triple predicate").into());
+        decoder.positive_assertion(root).await?
     };
     let annotations = decoder
         .annotations(root, "Axiom", 1, &mut Vec::new())
