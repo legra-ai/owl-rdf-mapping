@@ -22,3 +22,8 @@ streams its RDF list through the N-Triples writer. The published `owlrl-turbo`
 runtime must derive the goal for each syntax and leave it absent when any one
 link is removed. The fixture uses named properties, which the reasoner's chain
 rule accepts. Codec tests exercise inverse operands separately.
+
+The same command maps named object property domain and range axioms in both
+OWL syntaxes. It verifies that the published reasoner types the subject and
+object of a matching property edge. Reversed endpoint types and types from
+an unrelated predicate must stay absent.

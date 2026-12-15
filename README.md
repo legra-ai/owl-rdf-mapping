@@ -11,8 +11,10 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes or nested object `someValuesFrom`,
 `allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
-ordered subobject-property chains. Named and inverse object
-property expressions are supported. Chains retain positions and repetitions.
+ordered subobject-property chains. Restrictions and property chains support
+named and inverse object properties. Chains retain positions and repetitions.
+The forward mapper also emits `rdfs:domain` and `rdfs:range` triples for
+object property axioms with a named property and a named class.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
 individuals or directly represented literals. Sibling annotations sharing a
@@ -130,8 +132,9 @@ pinned in the integration harness. Ontology/prefix metadata is handled separatel
 there; this is not a complex OWL/XML or whole-ontology round-trip claim.
 
 The [property chain fixture](integration-tests/owl-xml/README.md#property-chains-through-owl-2-rl)
-also verifies one chain from OWL Functional Syntax and OWL/XML through the
-bounded mapper, the N-Triples writer and the published OWL 2 RL runtime.
+verifies a chain and named property domain and range axioms from OWL
+Functional Syntax and OWL/XML through the bounded mapper, the N-Triples
+writer and the published OWL 2 RL runtime.
 
 Header annotations, import resolution, declaration inference, other class/data
 expressions and axiom families, datatype evaluation, global OWL DL/profile
