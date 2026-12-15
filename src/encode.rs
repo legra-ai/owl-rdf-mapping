@@ -339,7 +339,7 @@ pub fn map_axiom(
         }
         _ => {
             return Err(MappingError::Unsupported(
-                "axiom outside bounded forward mapping slice",
+                "axiom outside supported mapping slice",
             ));
         }
     };

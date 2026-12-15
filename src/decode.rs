@@ -242,8 +242,12 @@ pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<()
 /// context separately: forward expression mapping does not invent declarations.
 /// The root must actually occur in the graph. No duplicate unannotated axiom is
 /// emitted when a matching owl:Axiom descriptor exists. Multiple matching
-/// descriptors are ambiguous and rejected. Only object some/all expressions,
-/// declarations, property chains and their recursively nested annotations map.
+/// descriptors are ambiguous and rejected. Positive class/object/data assertions
+/// on named individuals require explicit unconflicted class/property typing.
+/// Inverse object assertion syntax maps back to a canonical named assertion with
+/// swapped endpoints, since RDF erases that syntactic distinction. Declaration
+/// type objects remain declarations. Supported restrictions, property chains and
+/// recursively nested annotations share the same bounds.
 pub async fn read_axiom<R: RdfRead>(
     root: &Triple,
     graph: &R,
