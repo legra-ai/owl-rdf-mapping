@@ -76,14 +76,21 @@ pub(crate) fn annotation_value(term: &Term) -> Result<AnnotationValue, MappingEr
     })
 }
 
-pub(crate) fn named_individual(value: &Individual) -> Result<&Iri<String>, MappingError> {
+pub(crate) fn individual_subject(value: &Individual) -> Subject {
     match value {
-        Individual::Named(v) => Ok(v),
-        Individual::Anonymous(_) => {
-            Err(MappingError::Unsupported("anonymous assertion individual"))
-        }
+        Individual::Named(iri) => Subject::Iri(iri.clone()),
+        Individual::Anonymous(blank) => Subject::BlankNode(blank.clone()),
     }
 }
+
+fn source_individual(subject: &Subject) -> Individual {
+    match subject {
+        Subject::Iri(iri) => Individual::Named(iri.clone()),
+        Subject::BlankNode(blank) => Individual::Anonymous(blank.clone()),
+        Subject::Extension(value) => match *value {},
+    }
+}
+
 pub(crate) fn individual_term(value: &Individual) -> Term {
     match value {
         Individual::Named(iri) => Term::Iri(iri.clone()),
@@ -91,13 +98,11 @@ pub(crate) fn individual_term(value: &Individual) -> Term {
     }
 }
 
-fn individual(value: &Term) -> Result<Individual, MappingError> {
+pub(crate) fn individual(value: &Term) -> Result<Individual, MappingError> {
     match value {
         Term::Iri(iri) => Ok(Individual::Named(iri.clone())),
         Term::BlankNode(blank) => Ok(Individual::Anonymous(blank.clone())),
-        _ => Err(MappingError::Malformed(
-            "negative assertion requires an individual",
-        )),
+        _ => Err(MappingError::Malformed("individual resource required")),
     }
 }
 
@@ -300,36 +305,28 @@ impl<R: RdfRead> Decoder<'_, R> {
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
         if root.predicate() == &iri(RDF, "type") {
-            let source = named_source(root.subject())?;
+            let source = source_individual(root.subject());
             if let Term::Iri(value) = root.object() {
                 self.assertion_class(value).await?;
             }
             let class = self
                 .expression(root.object().clone(), 1, &mut Vec::new())
                 .await?;
-            return Ok(Axiom::class_assertion(
-                class,
-                Individual::named(source.clone()),
-            ));
+            return Ok(Axiom::class_assertion(class, source));
         }
         match self.property_kind(root.predicate()).await? {
             PropertyKind::Object => {
-                let source = named_source(root.subject())?;
-                let Term::Iri(target) = root.object() else {
-                    return Err(MappingError::Malformed(
-                        "object assertion requires named resource target",
-                    )
-                    .into());
-                };
+                let source = source_individual(root.subject());
+                let target = individual(root.object())?;
                 self.budget.node(1)?;
                 Ok(Axiom::object_property_assertion(
                     ObjectPropertyExpression::named(root.predicate().clone()),
-                    Individual::named(source.clone()),
-                    Individual::named(target.clone()),
+                    source,
+                    target,
                 ))
             }
             PropertyKind::Data => {
-                let source = named_source(root.subject())?;
+                let source = source_individual(root.subject());
                 let Term::Literal(value) = root.object() else {
                     return Err(
                         MappingError::Malformed("data assertion requires literal target").into(),
@@ -339,7 +336,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 self.budget.node(1)?;
                 Ok(Axiom::data_property_assertion(
                     root.predicate().clone(),
-                    Individual::named(source.clone()),
+                    source,
                     value.clone(),
                 ))
             }
@@ -359,12 +356,5 @@ impl<R: RdfRead> Decoder<'_, R> {
                 })
             }
         }
-    }
-}
-
-fn named_source(subject: &Subject) -> Result<&Iri<String>, MappingError> {
-    match subject {
-        Subject::Iri(v) => Ok(v),
-        _ => Err(MappingError::Unsupported("anonymous assertion individual")),
     }
 }

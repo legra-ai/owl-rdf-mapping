@@ -141,14 +141,14 @@ impl Encoder<'_> {
                 property,
                 individual,
             } => {
-                let Individual::Named(individual) = individual else {
-                    return Err(MappingError::Unsupported(
-                        "anonymous object value individual",
-                    ));
-                };
                 let node = self.restriction_node(property, depth)?;
                 self.budget.node(depth + 1)?;
-                self.edge(&node, OWL, "hasValue", Term::Iri(individual.clone()))?;
+                self.edge(
+                    &node,
+                    OWL,
+                    "hasValue",
+                    crate::assertions::individual_term(individual),
+                )?;
                 Ok(term(&node))
             }
             ClassExpression::ObjectHasSelf { property } => {
@@ -387,7 +387,7 @@ pub fn map_axiom(
         } => {
             let class = encoder.expression(class, 1)?;
             Triple::new(
-                Subject::Iri(crate::assertions::named_individual(individual)?.clone()),
+                crate::assertions::individual_subject(individual),
                 iri(RDF, "type"),
                 class,
             )
@@ -398,16 +398,14 @@ pub fn map_axiom(
             target,
             ..
         } => {
-            let source = crate::assertions::named_individual(source)?;
-            let target = crate::assertions::named_individual(target)?;
             let (source, property, target) = match property {
                 ObjectPropertyExpression::Named(v) => (source, v, target),
                 ObjectPropertyExpression::InverseOf(v) => (target, v, source),
             };
             Triple::new(
-                Subject::Iri(source.clone()),
+                crate::assertions::individual_subject(source),
                 property.clone(),
-                Term::Iri(target.clone()),
+                crate::assertions::individual_term(target),
             )
         }
         Axiom::DataPropertyAssertion {
@@ -416,7 +414,7 @@ pub fn map_axiom(
             value: target,
             ..
         } => Triple::new(
-            Subject::Iri(crate::assertions::named_individual(source)?.clone()),
+            crate::assertions::individual_subject(source),
             property.clone(),
             Term::Literal(target.clone()),
         ),

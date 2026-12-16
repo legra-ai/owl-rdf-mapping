@@ -272,19 +272,46 @@ fn assertion_predicates_that_collide_with_main_mapping_rules_are_refused() {
     }
 }
 #[test]
-fn anonymous_assertion_individuals_are_explicitly_unsupported() {
+fn anonymous_assertion_individuals_keep_scoped_identity_and_inverse_endpoints() {
     let blank = BlankNodeId::try_new(iri("urn:doc"), "a".to_owned()).unwrap();
-    let a: Axiom = Axiom::class_assertion(
-        ClassExpression::named(iri("urn:C")),
-        Individual::anonymous(blank),
+    let other = BlankNodeId::try_new(iri("urn:other"), "a".to_owned()).unwrap();
+    let person = Individual::anonymous(blank.clone());
+    let target = Individual::anonymous(other.clone());
+    let class = Axiom::class_assertion(ClassExpression::named(iri("urn:C")), person.clone());
+    let data =
+        Axiom::data_property_assertion(iri("urn:d"), person.clone(), Literal::string("value"));
+    for axiom in [class, data] {
+        let (root, rows) = mapped(&axiom);
+        assert_eq!(root.subject(), &Subject::BlankNode(blank.clone()));
+        assert_eq!(decode(&root, rows).unwrap(), axiom);
+    }
+
+    let annotations = AxiomAnnotations::new(vec![Annotation::new(
+        iri("urn:note"),
+        AnnotationValue::Iri(iri("urn:evidence")),
+    )]);
+    let inverse = Axiom::object_property_assertion(
+        ObjectPropertyExpression::inverse_of(iri("urn:p")),
+        person.clone(),
+        target.clone(),
+    )
+    .with_annotations(annotations.clone());
+    let (root, rows) = mapped(&inverse);
+    assert_eq!(
+        root,
+        Triple::new(
+            Subject::BlankNode(other),
+            iri("urn:p"),
+            Term::BlankNode(blank)
+        )
     );
-    assert!(matches!(
-        map_axiom(
-            &a,
-            iri("urn:s"),
-            &Limits::default(),
-            &CancellationToken::default()
-        ),
-        Err(MappingError::Unsupported(_))
-    ));
+    assert_eq!(
+        decode(&root, rows).unwrap(),
+        Axiom::object_property_assertion(
+            ObjectPropertyExpression::named(iri("urn:p")),
+            target,
+            person,
+        )
+        .with_annotations(annotations)
+    );
 }

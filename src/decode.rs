@@ -4,7 +4,7 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, Entity, Individual, KeyProperties, ObjectPropertyChain,
+    Axiom, ClassExpression, DataRange, Entity, KeyProperties, ObjectPropertyChain,
     ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
@@ -262,16 +262,10 @@ impl<R: RdfRead> Decoder<'_, R> {
                     self.expression(v.clone(), depth + 1, path).await?,
                 ),
                 (None, None, Some(value), None) => {
-                    let Term::Iri(individual) = value else {
-                        return Err(MappingError::Malformed(
-                            "named owl:hasValue individual required",
-                        )
-                        .into());
-                    };
                     self.budget.node(depth + 1)?;
                     ClassExpression::object_has_value(
                         property,
-                        Individual::named(individual.clone()),
+                        crate::assertions::individual(value)?,
                     )
                 }
                 (None, None, None, Some(value)) => {
@@ -413,7 +407,7 @@ pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<()
 /// The root must actually occur in the graph. No duplicate unannotated axiom is
 /// emitted when a matching owl:Axiom descriptor exists. Multiple matching
 /// descriptors are ambiguous and rejected. Positive class/object/data assertions
-/// on named individuals require explicit unconflicted class/property typing.
+/// on named or anonymous individuals require explicit unconflicted class/property typing.
 /// Inverse object assertion syntax maps back to a canonical named assertion with
 /// swapped endpoints, since RDF erases that syntactic distinction. Declaration
 /// type objects remain declarations. Supported restrictions, property chains and
@@ -500,12 +494,12 @@ pub async fn read_axiom<R: RdfRead>(
                 crate::assertions::object_property_characteristic(property, class)?
             }
         } else {
-            let Subject::Iri(name) = root.subject() else {
-                return Err(MappingError::Malformed("declaration requires named entity").into());
-            };
             if let Term::Iri(value) = root.object()
                 && let Some(kind) = crate::assertions::declaration_kind(value)
             {
+                let Subject::Iri(name) = root.subject() else {
+                    return Err(MappingError::Malformed("declaration requires named entity").into());
+                };
                 Axiom::declaration(Entity::new(kind, name.clone()))
             } else {
                 decoder.positive_assertion(root).await?

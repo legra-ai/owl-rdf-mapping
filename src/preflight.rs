@@ -57,14 +57,8 @@ impl Input<'_> {
                 property,
                 individual,
             } => {
-                let Individual::Named(individual) = individual else {
-                    return Err(MappingError::Unsupported(
-                        "anonymous object value individual",
-                    ));
-                };
                 self.property(property, depth + 1)?;
-                self.budget.node(depth + 1)?;
-                self.iri(individual)
+                self.individual(individual, depth + 1)
             }
             ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
             _ => Err(MappingError::Unsupported(
@@ -227,8 +221,7 @@ pub(crate) fn validate(
                 ));
             }
             input.expression(class, 1)?;
-            input.budget.node(1)?;
-            input.iri(crate::assertions::named_individual(individual)?)?;
+            input.individual(individual, 1)?;
         }
         Axiom::ObjectPropertyAssertion {
             property,
@@ -241,8 +234,7 @@ pub(crate) fn validate(
             crate::assertions::assertion_predicate(predicate)?;
             input.property(property, 1)?;
             for value in [source, target] {
-                input.budget.node(1)?;
-                input.iri(crate::assertions::named_individual(value)?)?;
+                input.individual(value, 1)?;
             }
         }
         Axiom::DataPropertyAssertion {
@@ -254,8 +246,7 @@ pub(crate) fn validate(
             crate::assertions::assertion_predicate(property)?;
             input.budget.node(1)?;
             input.iri(property)?;
-            input.budget.node(1)?;
-            input.iri(crate::assertions::named_individual(source)?)?;
+            input.individual(source, 1)?;
             input.budget.node(1)?;
             input.literal(target)?;
         }
