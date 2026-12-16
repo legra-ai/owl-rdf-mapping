@@ -9,7 +9,7 @@ license = "Apache-2.0"
 exclude = ["integration-tests/"]
 
 [dependencies]
-iri-rfc3987 = "0.3.21"
+iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.28"
 rdf-structural-model = "0.7.31"
 thiserror = "2"
