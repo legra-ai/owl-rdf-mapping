@@ -18,9 +18,12 @@ def main() -> None:
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=root,
     ))
-    package = metadata["packages"][0]
+    package = next(
+        candidate for candidate in metadata["packages"]
+        if Path(candidate["manifest_path"]).resolve() == root / "Cargo.toml"
+    )
     name = f"{package['name']}-{package['version']}"
-    run("cargo", "package", "--locked", cwd=root)
+    run("cargo", "package", "--locked", "--package", package["name"], cwd=root)
     archive = Path(metadata["target_directory"]) / "package" / f"{name}.crate"
     expected = {f"{name}/{p.relative_to(root).as_posix()}" for p in (root / "tests").rglob("*.rs")}
     if not expected:
@@ -28,7 +31,10 @@ def main() -> None:
     env = os.environ.copy()
     env["RUSTUP_TOOLCHAIN"] = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     with tarfile.open(archive) as bundle:
-        missing = expected - set(bundle.getnames())
+        members = set(bundle.getnames())
+        if any(path.startswith(f"{name}/integration-tests/") for path in members):
+            raise RuntimeError("the mapper package includes the unpublished integration crate")
+        missing = expected - members
         if missing:
             raise RuntimeError(f"package omits mapper regressions: {sorted(missing)}")
         with tempfile.TemporaryDirectory(prefix="owl-rdf-package-") as temporary:

@@ -142,10 +142,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "memchr"
+version = "2.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "owl-functional-codec"
+version = "0.0.0"
+source = "git+https://github.com/legra-ai/owl-functional-codec#f220c2edbb35d0365af258f7c9654a98bd6cfead"
+dependencies = [
+ "iri-rfc3987",
+ "owl-structural-model",
+ "rdf-winnow",
+ "tokio",
+]
 
 [[package]]
 name = "owl-rdf-mapping"
@@ -155,6 +172,20 @@ dependencies = [
  "owl-structural-model",
  "rdf-structural-model",
  "thiserror",
+]
+
+[[package]]
+name = "owl-rdf-mapping-xml-integration"
+version = "0.0.0"
+dependencies = [
+ "iri-rfc3987",
+ "owl-functional-codec",
+ "owl-rdf-mapping",
+ "owl-structural-model",
+ "owl-xml-codec",
+ "rdf-line-codec",
+ "rdf-structural-model",
+ "tokio",
 ]
 
 [[package]]
@@ -168,6 +199,19 @@ dependencies = [
  "rhusky",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "owl-xml-codec"
+version = "0.0.0"
+source = "git+https://github.com/legra-ai/owl-xml-codec?rev=1834e25648188cc7ac44e8de827a7eb9bb22cca0#1834e25648188cc7ac44e8de827a7eb9bb22cca0"
+dependencies = [
+ "iri-rfc3987",
+ "owl-structural-model",
+ "quick-xml",
+ "rdf-structural-model",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -186,6 +230,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+ "tokio",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -201,6 +255,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
+name = "rdf-line-codec"
+version = "0.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "678c991768b85bc0b08605d35736e33e95faf21628c1f03607d07585a9791c43"
+dependencies = [
+ "iri-rfc3987",
+ "rdf-structural-model",
+ "rdf-winnow",
+ "thiserror",
+ "tokio",
+ "winnow",
+]
+
+[[package]]
 name = "rdf-structural-model"
 version = "0.7.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -211,6 +279,16 @@ dependencies = [
  "rhusky",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "rdf-winnow"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a21184bf01044d39868055cfe869e0f865f4266acacb3239093309630ef52c0d"
+dependencies = [
+ "rhusky",
+ "winnow",
 ]
 
 [[package]]
@@ -460,4 +538,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
 ]

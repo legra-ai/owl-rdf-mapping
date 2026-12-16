@@ -13,8 +13,11 @@ Minor and major releases require explicit owner approval of the exact version
 and scope; do not request them for ordinary alpha maintenance.
 
 Preparation is read-only outside main. On main, the release writer selects the
-revision and Cargo version; CI checks that revision, including the separately
-locked XML consumer, OWL RL pipeline, and freshly extracted Cargo package.
+revision and Cargo version; CI checks that revision, including the XML consumer, OWL RL pipeline, and freshly extracted Cargo
+package. The unpublished integration workspace member uses the root
+`Cargo.lock` so the release writer updates the mapper version for both checks
+in the same commit. The mapper is the default workspace member and the only
+crate selected for packaging and publication.
 Only after those checks pass may the publisher tag that same revision and
 publish the same crate version. The GitHub release remains a draft until
 registry publication succeeds. No manual tagging or direct Cargo publishing

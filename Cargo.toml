@@ -13,3 +13,8 @@ iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.29"
 rdf-structural-model = "0.7.31"
 thiserror = "2"
+
+[workspace]
+members = ["integration-tests/owl-xml"]
+default-members = ["."]
+resolver = "3"
