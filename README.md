@@ -16,9 +16,11 @@ axioms map in both directions. Positive class, object-property and data-property
 assertions on named individuals map in both directions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
-Named object-property domains and ranges map in both directions. Reverse
-mapping requires an explicit object-property declaration and a named
-class IRI with no datatype interpretation.
+Named object and data property domains and ranges map in both directions.
+Reverse mapping requires an unambiguous property declaration and named
+operands. Domains and object ranges require a class without datatype
+interpretation. Data ranges require a built-in or explicitly declared
+datatype without class typing.
 Named object-property characteristics and functional named data properties
 round-trip, including axiom annotations.
 Axiom annotations and recursively annotated annotations use the standard

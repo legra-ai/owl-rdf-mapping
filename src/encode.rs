@@ -282,6 +282,24 @@ pub fn map_axiom(
             let class = encoder.expression(class, 1)?;
             Triple::new(subject(&property)?, iri(RDFS, local), class)
         }
+        Axiom::DataPropertyDomain {
+            property,
+            domain: ClassExpression::Named(class),
+            ..
+        } => Triple::new(
+            Subject::Iri(property.clone()),
+            iri(RDFS, "domain"),
+            Term::Iri(class.clone()),
+        ),
+        Axiom::DataPropertyRange {
+            property,
+            range: owl_structural_model::DataRange::Datatype(datatype),
+            ..
+        } => Triple::new(
+            Subject::Iri(property.clone()),
+            iri(RDFS, "range"),
+            Term::Iri(datatype.clone()),
+        ),
         Axiom::ClassAssertion {
             class, individual, ..
         } => {
