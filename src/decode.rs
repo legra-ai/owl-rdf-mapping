@@ -4,8 +4,8 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, Entity, KeyProperties, ObjectPropertyChain,
-    ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
+    Axiom, ClassExpression, DataRange, Entity, FacetRestriction, KeyProperties,
+    ObjectPropertyChain, ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -104,12 +104,25 @@ impl<R: RdfRead> Decoder<'_, R> {
     async fn named_property_domain_or_range(
         &mut self,
         property: &Iri<String>,
-        target: &Iri<String>,
+        target: &Term,
         is_domain: bool,
     ) -> Result<Axiom, ReadError<R::Error>> {
         use crate::assertions::PropertyKind;
         self.budget.node(1)?;
         let kind = self.property_kind(property).await?;
+        if matches!(kind, PropertyKind::Data) && !is_domain {
+            let range = self.data_range(target, 1, &mut Vec::new()).await?;
+            return Ok(Axiom::DataPropertyRange {
+                property: property.clone(),
+                range,
+                annotations: Default::default(),
+            });
+        }
+        let Term::Iri(target) = target else {
+            return Err(
+                MappingError::Unsupported("domain or range requires a named target").into(),
+            );
+        };
         if matches!(kind, PropertyKind::Annotation) {
             self.budget.node(1)?;
             return Ok(if is_domain {
@@ -124,14 +137,6 @@ impl<R: RdfRead> Decoder<'_, R> {
                     range: target.clone(),
                     annotations: Default::default(),
                 }
-            });
-        }
-        if matches!(kind, PropertyKind::Data) && !is_domain {
-            let range = self.named_data_range(&Term::Iri(target.clone()), 1).await?;
-            return Ok(Axiom::DataPropertyRange {
-                property: property.clone(),
-                range,
-                annotations: Default::default(),
             });
         }
         let class = self
@@ -152,11 +157,11 @@ impl<R: RdfRead> Decoder<'_, R> {
         })
     }
 
-    async fn named_data_range(
+    async fn named_datatype(
         &mut self,
         value: &Term,
         depth: usize,
-    ) -> Result<DataRange, ReadError<R::Error>> {
+    ) -> Result<Iri<String>, ReadError<R::Error>> {
         self.budget.node(depth)?;
         let Term::Iri(datatype) = value else {
             return Err(
@@ -185,7 +190,148 @@ impl<R: RdfRead> Decoder<'_, R> {
             )
             .into());
         }
-        Ok(DataRange::Datatype(datatype.clone()))
+        Ok(datatype.clone())
+    }
+
+    fn data_range<'a>(
+        &'a mut self,
+        value: &'a Term,
+        depth: usize,
+        path: &'a mut Vec<Subject>,
+    ) -> crate::bounded::ReadFuture<'a, DataRange, R::Error> {
+        Box::pin(async move {
+            if matches!(value, Term::Iri(_)) {
+                return self
+                    .named_datatype(value, depth)
+                    .await
+                    .map(DataRange::Datatype);
+            }
+            self.budget.node(depth)?;
+            let Term::BlankNode(blank) = value else {
+                return Err(
+                    MappingError::Malformed("data range requires a datatype resource").into(),
+                );
+            };
+            let node = Subject::BlankNode(blank.clone());
+            if path.contains(&node) {
+                return Err(MappingError::Cycle.into());
+            }
+            path.push(node.clone());
+            let rows = self.outgoing(&node).await?;
+            allowed(
+                &rows,
+                &[
+                    (RDF, "type"),
+                    (OWL, "intersectionOf"),
+                    (OWL, "unionOf"),
+                    (OWL, "datatypeComplementOf"),
+                    (OWL, "oneOf"),
+                    (OWL, "onDatatype"),
+                    (OWL, "withRestrictions"),
+                ],
+            )?;
+            if one(&rows, RDF, "type")? != &Term::Iri(iri(RDFS, "Datatype")) {
+                return Err(
+                    MappingError::Malformed("compound range requires rdfs:Datatype").into(),
+                );
+            }
+            let intersection = optional(&rows, OWL, "intersectionOf")?;
+            let union = optional(&rows, OWL, "unionOf")?;
+            let complement = optional(&rows, OWL, "datatypeComplementOf")?;
+            let enumeration = optional(&rows, OWL, "oneOf")?;
+            let datatype = optional(&rows, OWL, "onDatatype")?;
+            let facets = optional(&rows, OWL, "withRestrictions")?;
+            let range = match (
+                intersection,
+                union,
+                complement,
+                enumeration,
+                datatype,
+                facets,
+            ) {
+                (Some(list), None, None, None, None, None)
+                | (None, Some(list), None, None, None, None) => {
+                    let mut tail = list.clone();
+                    let mut visited = Vec::new();
+                    let mut members = Vec::new();
+                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+                        members.push(self.data_range(&member, depth + 1, path).await?);
+                    }
+                    let build = if intersection.is_some() {
+                        DataRange::data_intersection_of
+                    } else {
+                        DataRange::data_union_of
+                    };
+                    build(members).map_err(|_| {
+                        MappingError::Malformed("data range requires at least two operands")
+                    })?
+                }
+                (None, None, Some(inner), None, None, None) => {
+                    DataRange::data_complement_of(self.data_range(inner, depth + 1, path).await?)
+                }
+                (None, None, None, Some(list), None, None) => {
+                    let mut tail = list.clone();
+                    let mut visited = Vec::new();
+                    let mut values = Vec::new();
+                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+                        self.budget.node(depth + 1)?;
+                        let Term::Literal(literal) = member else {
+                            return Err(MappingError::Malformed(
+                                "data enumeration member must be literal",
+                            )
+                            .into());
+                        };
+                        crate::preflight::check_literal(&literal)?;
+                        values.push(literal);
+                    }
+                    DataRange::data_one_of(values).map_err(|_| {
+                        MappingError::Malformed("data enumeration requires at least one literal")
+                    })?
+                }
+                (None, None, None, None, Some(base), Some(list)) => {
+                    let datatype = self.named_datatype(base, depth + 1).await?;
+                    let mut tail = list.clone();
+                    let mut visited = Vec::new();
+                    let mut restrictions = Vec::new();
+                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+                        self.budget.node(depth + 1)?;
+                        let Term::BlankNode(facet) = member else {
+                            return Err(
+                                MappingError::Malformed("facet descriptor must be blank").into()
+                            );
+                        };
+                        let rows = self.outgoing(&Subject::BlankNode(facet)).await?;
+                        let [statement] = rows.as_slice() else {
+                            return Err(MappingError::Malformed(
+                                "facet descriptor requires one statement",
+                            )
+                            .into());
+                        };
+                        let Term::Literal(value) = statement.object() else {
+                            return Err(
+                                MappingError::Malformed("facet value must be literal").into()
+                            );
+                        };
+                        crate::preflight::check_literal(value)?;
+                        restrictions.push(FacetRestriction::new(
+                            statement.predicate().clone(),
+                            value.clone(),
+                        ));
+                    }
+                    DataRange::datatype_restriction(datatype, restrictions).map_err(|_| {
+                        MappingError::Malformed("datatype restriction requires at least one facet")
+                    })?
+                }
+                _ => {
+                    return Err(MappingError::Malformed(
+                        "exactly one data range operator required",
+                    )
+                    .into());
+                }
+            };
+            path.pop();
+            Ok(range)
+        })
     }
 
     async fn data_quantifier(
@@ -195,7 +341,7 @@ impl<R: RdfRead> Decoder<'_, R> {
         some: bool,
         depth: usize,
     ) -> Result<ClassExpression, ReadError<R::Error>> {
-        let range = self.named_data_range(value, depth).await?;
+        let range = self.data_range(value, depth, &mut Vec::new()).await?;
         let build = if some {
             ClassExpression::data_some_values_from
         } else {
@@ -599,17 +745,17 @@ pub async fn read_axiom<R: RdfRead>(
             annotations: Default::default(),
         }
     } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
-        let Term::Iri(target) = root.object() else {
-            return Err(
-                MappingError::Unsupported("domain or range requires a named target").into(),
-            );
-        };
         let is_domain = root.predicate() == &iri(RDFS, "domain");
         if let Subject::Iri(property) = root.subject() {
             decoder
-                .named_property_domain_or_range(property, target, is_domain)
+                .named_property_domain_or_range(property, root.object(), is_domain)
                 .await?
         } else {
+            let Term::Iri(target) = root.object() else {
+                return Err(
+                    MappingError::Unsupported("domain or range requires a named target").into(),
+                );
+            };
             let property = decoder.property(&term(root.subject()), 1).await?;
             let class = decoder
                 .expression(Term::Iri(target.clone()), 1, &mut Vec::new())

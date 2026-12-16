@@ -3,7 +3,7 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, Individual,
+    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, DataRange, Individual,
     ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
@@ -122,6 +122,64 @@ impl Encoder<'_> {
         Ok(node)
     }
 
+    fn data_range(&mut self, range: &DataRange, depth: usize) -> Result<Term, MappingError> {
+        self.budget.check(depth)?;
+        if let DataRange::Datatype(datatype) = range {
+            return Ok(Term::Iri(datatype.clone()));
+        }
+        let node = self.blank(depth)?;
+        self.edge(&node, RDF, "type", Term::Iri(iri(RDFS, "Datatype")))?;
+        match range {
+            DataRange::Datatype(_) => {
+                unreachable!("named ranges return before descriptor allocation")
+            }
+            DataRange::DataIntersectionOf(members) | DataRange::DataUnionOf(members) => {
+                let mut list = Term::Iri(iri(RDF, "nil"));
+                for member in members.as_slice().iter().rev() {
+                    let cell = self.blank(depth + 1)?;
+                    let item = self.data_range(member, depth + 1)?;
+                    list = self.list_cell(&cell, item, list)?;
+                }
+                let predicate = if matches!(range, DataRange::DataIntersectionOf(_)) {
+                    "intersectionOf"
+                } else {
+                    "unionOf"
+                };
+                self.edge(&node, OWL, predicate, list)?;
+            }
+            DataRange::DataComplementOf(inner) => {
+                let inner = self.data_range(inner, depth + 1)?;
+                self.edge(&node, OWL, "datatypeComplementOf", inner)?;
+            }
+            DataRange::DataOneOf(values) => {
+                let mut list = Term::Iri(iri(RDF, "nil"));
+                for value in values.as_slice().iter().rev() {
+                    let cell = self.blank(depth + 1)?;
+                    list = self.list_cell(&cell, Term::Literal(value.clone()), list)?;
+                }
+                self.edge(&node, OWL, "oneOf", list)?;
+            }
+            DataRange::DatatypeRestriction {
+                datatype,
+                restrictions,
+            } => {
+                self.edge(&node, OWL, "onDatatype", Term::Iri(datatype.clone()))?;
+                let mut list = Term::Iri(iri(RDF, "nil"));
+                for restriction in restrictions.as_slice().iter().rev() {
+                    let cell = self.blank(depth + 1)?;
+                    let facet = self.blank(depth + 1)?;
+                    self.push(Triple::new(
+                        facet.clone(),
+                        restriction.facet().clone(),
+                        Term::Literal(restriction.value().clone()),
+                    ))?;
+                    list = self.list_cell(&cell, term(&facet), list)?;
+                }
+                self.edge(&node, OWL, "withRestrictions", list)?;
+            }
+        }
+        Ok(term(&node))
+    }
     fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<Term, MappingError> {
         self.budget.node(depth)?;
         match e {
@@ -156,14 +214,8 @@ impl Encoder<'_> {
                 )?;
                 Ok(term(&node))
             }
-            ClassExpression::DataSomeValuesFrom {
-                properties,
-                range: owl_structural_model::DataRange::Datatype(datatype),
-            }
-            | ClassExpression::DataAllValuesFrom {
-                properties,
-                range: owl_structural_model::DataRange::Datatype(datatype),
-            } => {
+            ClassExpression::DataSomeValuesFrom { properties, range }
+            | ClassExpression::DataAllValuesFrom { properties, range } => {
                 let node = self.restriction_subject(depth)?;
                 if let [property] = properties.as_slice() {
                     self.edge(&node, OWL, "onProperty", Term::Iri(property.clone()))?;
@@ -176,7 +228,8 @@ impl Encoder<'_> {
                 } else {
                     "allValuesFrom"
                 };
-                self.edge(&node, OWL, predicate, Term::Iri(datatype.clone()))?;
+                let range = self.data_range(range, depth + 1)?;
+                self.edge(&node, OWL, predicate, range)?;
                 Ok(term(&node))
             }
             ClassExpression::DataHasValue { property, value } => {
@@ -319,6 +372,12 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "annotatedTarget"),
         iri(OWL, "onProperty"),
         iri(OWL, "onProperties"),
+        iri(OWL, "intersectionOf"),
+        iri(OWL, "unionOf"),
+        iri(OWL, "datatypeComplementOf"),
+        iri(OWL, "oneOf"),
+        iri(OWL, "onDatatype"),
+        iri(OWL, "withRestrictions"),
         iri(OWL, "someValuesFrom"),
         iri(OWL, "allValuesFrom"),
         iri(OWL, "hasValue"),
@@ -391,13 +450,11 @@ pub fn map_axiom(
             Term::Iri(class.clone()),
         ),
         Axiom::DataPropertyRange {
-            property,
-            range: owl_structural_model::DataRange::Datatype(datatype),
-            ..
+            property, range, ..
         } => Triple::new(
             Subject::Iri(property.clone()),
             iri(RDFS, "range"),
-            Term::Iri(datatype.clone()),
+            encoder.data_range(range, 1)?,
         ),
         Axiom::AnnotationPropertyDomain {
             property,
