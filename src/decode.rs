@@ -4,7 +4,7 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, Entity, FacetRestriction, KeyProperties,
+    Axiom, AxiomAnnotations, ClassExpression, DataRange, Entity, FacetRestriction, KeyProperties,
     ObjectPropertyChain, ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
@@ -428,12 +428,7 @@ impl<R: RdfRead> Decoder<'_, R> {
         let enumeration = optional(rows, OWL, "oneOf")?;
         match (intersection, union, complement, enumeration) {
             (Some(list), None, None, None) | (None, Some(list), None, None) => {
-                let mut tail = list.clone();
-                let mut visited = Vec::new();
-                let mut members = Vec::new();
-                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                    members.push(self.expression(member, depth + 1, path).await?);
-                }
+                let members = self.class_list(list, depth + 1, path).await?;
                 let build = if intersection.is_some() {
                     ClassExpression::object_intersection_of
                 } else {
@@ -651,6 +646,53 @@ impl<R: RdfRead> Decoder<'_, R> {
         Ok(Some(member))
     }
 
+    async fn class_list(
+        &mut self,
+        list: &Term,
+        depth: usize,
+        path: &mut Vec<Subject>,
+    ) -> Result<Vec<ClassExpression>, ReadError<R::Error>> {
+        let mut tail = list.clone();
+        let mut visited = Vec::new();
+        let mut members = Vec::new();
+        while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+            members.push(self.expression(member, depth, path).await?);
+        }
+        Ok(members)
+    }
+
+    async fn all_disjoint_classes(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+        let node = self.main.subject();
+        if !matches!(node, Subject::BlankNode(_)) {
+            return Err(
+                MappingError::Malformed("AllDisjointClasses requires a blank descriptor").into(),
+            );
+        }
+        self.budget.node(1)?;
+        let rows = self
+            .rows(Pattern {
+                subject: Some(node.clone()),
+                ..Pattern::default()
+            })
+            .await?;
+        if one(&rows, RDF, "type")? != self.main.object() {
+            return Err(MappingError::Malformed("wrong AllDisjointClasses descriptor type").into());
+        }
+        let members = self
+            .class_list(one(&rows, OWL, "members")?, 2, &mut vec![node.clone()])
+            .await?;
+        let axiom = Axiom::disjoint_classes(members)
+            .map_err(|_| MappingError::Malformed("class list requires at least two operands"))?;
+        let mut path = vec![node.clone()];
+        let mut annotations = Vec::new();
+        for row in rows {
+            if row.predicate() != &iri(RDF, "type") && row.predicate() != &iri(OWL, "members") {
+                annotations.push(self.attached_annotation(&row, 1, &mut path).await?);
+            }
+        }
+        Ok(axiom.with_annotations(AxiomAnnotations::new(annotations)))
+    }
+
     async fn chain(&mut self, head: &Term) -> Result<ObjectPropertyChain, ReadError<R::Error>> {
         let mut tail = head.clone();
         // bounded: list cells and resulting source occurrences consume the node budget.
@@ -780,7 +822,33 @@ pub async fn read_axiom<R: RdfRead>(
     {
         return decoder.negative_assertion().await;
     }
-    let axiom = if root.predicate() == &iri(RDFS, "subClassOf") {
+    if root.predicate() == &iri(RDF, "type")
+        && root.object() == &Term::Iri(iri(OWL, "AllDisjointClasses"))
+    {
+        return decoder.all_disjoint_classes().await;
+    }
+    let axiom = if root.predicate() == &iri(OWL, "disjointWith") {
+        let left = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let right = decoder
+            .expression(root.object().clone(), 1, &mut Vec::new())
+            .await?;
+        Axiom::disjoint_classes(vec![left, right])
+            .map_err(|_| MappingError::Malformed("disjointWith requires distinct classes"))?
+    } else if root.predicate() == &iri(OWL, "disjointUnionOf") {
+        let Subject::Iri(class) = root.subject() else {
+            return Err(MappingError::Malformed("disjointUnionOf requires a named class").into());
+        };
+        decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let members = decoder
+            .class_list(root.object(), 1, &mut Vec::new())
+            .await?;
+        Axiom::disjoint_union(class.clone(), members)
+            .map_err(|_| MappingError::Malformed("class list requires at least two operands"))?
+    } else if root.predicate() == &iri(RDFS, "subClassOf") {
         let sub = decoder
             .expression(term(root.subject()), 1, &mut Vec::new())
             .await?;

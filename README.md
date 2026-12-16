@@ -16,8 +16,13 @@ with literal `hasValue` or a data range in `someValuesFrom` and
 `allValuesFrom`. Data quantifiers use `owl:onProperty` for one property and
 an ordered `owl:onProperties` list for two or more positions. Reverse mapping
 checks each property kind and named datatype in the selected graph. The
-mapper also supports
-ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
+mapper also supports binary and n-ary class disjointness and named disjoint
+unions. Binary disjointness uses `owl:disjointWith`, n-ary disjointness uses a
+blank `owl:AllDisjointClasses` descriptor with `owl:members`, and disjoint
+unions use `owl:disjointUnionOf`. The n-ary descriptor carries its axiom
+annotations directly. Binary disjointness and disjoint unions use
+`owl:Axiom` reification. Nested annotations are supported in all three forms.
+The mapper also supports ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
 assertions on named and scoped anonymous individuals map in both directions.
 `HasKey` also maps in both directions for supported class expressions. The
 forward RDF list puts object properties before data properties. Reverse

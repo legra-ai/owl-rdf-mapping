@@ -211,6 +211,18 @@ pub(crate) fn validate(
             input.expression(sub_class, 1)?;
             input.expression(super_class, 1)?;
         }
+        Axiom::DisjointClasses { classes, .. } => {
+            let operand_depth = if classes.as_slice().len() == 2 { 1 } else { 2 };
+            for class in classes.as_slice() {
+                input.expression(class, operand_depth)?;
+            }
+        }
+        Axiom::DisjointUnion { class, classes, .. } => {
+            input.iri(class)?;
+            for operand in classes.as_slice() {
+                input.expression(operand, 1)?;
+            }
+        }
         Axiom::ObjectPropertyDomain {
             property,
             domain: class,
