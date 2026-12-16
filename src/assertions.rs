@@ -58,6 +58,7 @@ pub(crate) fn named_individual(value: &Individual) -> Result<&Iri<String>, Mappi
 pub(crate) enum PropertyKind {
     Object,
     Data,
+    Annotation,
 }
 pub(crate) fn characteristic_type(value: &Iri<String>) -> Option<&str> {
     match value.as_str().strip_prefix(OWL)? {
@@ -103,7 +104,9 @@ impl<R: RdfRead> Decoder<'_, R> {
             PropertyKind::Data if class == "FunctionalProperty" => {
                 Ok(Axiom::functional_data_property(property.clone()))
             }
-            PropertyKind::Data => Err(MappingError::PropertyTyping(property.to_string()).into()),
+            PropertyKind::Data | PropertyKind::Annotation => {
+                Err(MappingError::PropertyTyping(property.to_string()).into())
+            }
         }
     }
 
@@ -130,6 +133,7 @@ impl<R: RdfRead> Decoder<'_, R> {
         ) {
             (true, false, false) => Ok(PropertyKind::Object),
             (false, true, false) => Ok(PropertyKind::Data),
+            (false, false, true) => Ok(PropertyKind::Annotation),
             _ => Err(MappingError::PropertyTyping(property.to_string()).into()),
         }
     }
@@ -212,6 +216,9 @@ impl<R: RdfRead> Decoder<'_, R> {
                     Individual::named(source.clone()),
                     value.clone(),
                 ))
+            }
+            PropertyKind::Annotation => {
+                Err(MappingError::PropertyTyping(root.predicate().to_string()).into())
             }
         }
     }

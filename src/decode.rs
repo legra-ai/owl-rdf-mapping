@@ -90,6 +90,13 @@ impl<R: RdfRead> Decoder<'_, R> {
                 super_property: sup.clone(),
                 annotations: Default::default(),
             }),
+            (PropertyKind::Annotation, PropertyKind::Annotation) => {
+                Ok(Axiom::SubAnnotationPropertyOf {
+                    sub_property: sub.clone(),
+                    super_property: sup.clone(),
+                    annotations: Default::default(),
+                })
+            }
             _ => Err(MappingError::PropertyTyping(sup.to_string()).into()),
         }
     }
@@ -103,6 +110,22 @@ impl<R: RdfRead> Decoder<'_, R> {
         use crate::assertions::PropertyKind;
         self.budget.node(1)?;
         let kind = self.property_kind(property).await?;
+        if matches!(kind, PropertyKind::Annotation) {
+            self.budget.node(1)?;
+            return Ok(if is_domain {
+                Axiom::AnnotationPropertyDomain {
+                    property: property.clone(),
+                    domain: target.clone(),
+                    annotations: Default::default(),
+                }
+            } else {
+                Axiom::AnnotationPropertyRange {
+                    property: property.clone(),
+                    range: target.clone(),
+                    annotations: Default::default(),
+                }
+            });
+        }
         if matches!(kind, PropertyKind::Data) && !is_domain {
             self.budget.node(1)?;
             let types = self
@@ -136,17 +159,18 @@ impl<R: RdfRead> Decoder<'_, R> {
         let class = self
             .expression(Term::Iri(target.clone()), 1, &mut Vec::new())
             .await?;
-        Ok(match kind {
-            PropertyKind::Data => Axiom::DataPropertyDomain {
+        Ok(if matches!(kind, PropertyKind::Data) {
+            Axiom::DataPropertyDomain {
                 property: property.clone(),
                 domain: class,
                 annotations: Default::default(),
-            },
-            PropertyKind::Object => object_property_schema(
+            }
+        } else {
+            object_property_schema(
                 ObjectPropertyExpression::named(property.clone()),
                 class,
                 is_domain,
-            ),
+            )
         })
     }
 
@@ -319,6 +343,9 @@ impl<R: RdfRead> Decoder<'_, R> {
                 match self.property_kind(&property).await? {
                     PropertyKind::Object => object.push(ObjectPropertyExpression::named(property)),
                     PropertyKind::Data => data.push(property),
+                    PropertyKind::Annotation => {
+                        return Err(MappingError::PropertyTyping(property.to_string()).into());
+                    }
                 }
             } else {
                 object.push(self.property(&member, 1).await?);

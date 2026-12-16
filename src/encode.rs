@@ -325,6 +325,27 @@ pub fn map_axiom(
             iri(RDFS, "range"),
             Term::Iri(datatype.clone()),
         ),
+        Axiom::AnnotationPropertyDomain {
+            property,
+            domain: target,
+            ..
+        }
+        | Axiom::AnnotationPropertyRange {
+            property,
+            range: target,
+            ..
+        } => {
+            let predicate = if matches!(axiom, Axiom::AnnotationPropertyDomain { .. }) {
+                "domain"
+            } else {
+                "range"
+            };
+            Triple::new(
+                Subject::Iri(property.clone()),
+                iri(RDFS, predicate),
+                Term::Iri(target.clone()),
+            )
+        }
         Axiom::HasKey {
             class, properties, ..
         } => {
@@ -380,6 +401,11 @@ pub fn map_axiom(
             Triple::new(subject(&sub)?, iri(RDFS, "subPropertyOf"), sup)
         }
         Axiom::SubDataPropertyOf {
+            sub_property,
+            super_property,
+            ..
+        }
+        | Axiom::SubAnnotationPropertyOf {
             sub_property,
             super_property,
             ..

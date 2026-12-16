@@ -135,9 +135,9 @@ fn refuses_wrong_property_typing_and_datatype_classes() {
         "range",
         Term::Iri(iri("urn:class")),
     );
-    for kind in [None, Some("AnnotationProperty")] {
+    for types in [&[][..], &["AnnotationProperty", "ObjectProperty"][..]] {
         let mut rows = vec![root.clone()];
-        rows.extend(kind.map(|kind| declaration("urn:property", kind)));
+        rows.extend(types.iter().map(|kind| declaration("urn:property", kind)));
         let error = run(read_axiom(
             &root,
             &Graph::new(rows),
