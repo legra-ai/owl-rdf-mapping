@@ -321,6 +321,21 @@ pub fn map_axiom(
             Term::Literal(target.clone()),
         ),
         Axiom::SubObjectPropertyOf {
+            sub_property:
+                SubObjectPropertyExpression::Property(ObjectPropertyExpression::Named(sub_property)),
+            super_property: ObjectPropertyExpression::Named(super_property),
+            ..
+        }
+        | Axiom::SubDataPropertyOf {
+            sub_property,
+            super_property,
+            ..
+        } => Triple::new(
+            Subject::Iri(sub_property.clone()),
+            iri(RDFS, "subPropertyOf"),
+            Term::Iri(super_property.clone()),
+        ),
+        Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,
             ..

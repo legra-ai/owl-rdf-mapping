@@ -278,6 +278,27 @@ pub async fn read_axiom<R: RdfRead>(
             .expression(root.object().clone(), 1, &mut Vec::new())
             .await?;
         Axiom::sub_class_of(sub, sup)
+    } else if root.predicate() == &iri(RDFS, "subPropertyOf") {
+        use crate::assertions::PropertyKind;
+        let (Subject::Iri(sub), Term::Iri(sup)) = (root.subject(), root.object()) else {
+            return Err(MappingError::Unsupported("subproperty requires named operands").into());
+        };
+        decoder.budget.node(1)?;
+        let sub_kind = decoder.property_kind(sub).await?;
+        decoder.budget.node(1)?;
+        let super_kind = decoder.property_kind(sup).await?;
+        match (sub_kind, super_kind) {
+            (PropertyKind::Object, PropertyKind::Object) => Axiom::sub_object_property_of(
+                SubObjectPropertyExpression::Property(ObjectPropertyExpression::named(sub.clone())),
+                ObjectPropertyExpression::named(sup.clone()),
+            ),
+            (PropertyKind::Data, PropertyKind::Data) => Axiom::SubDataPropertyOf {
+                sub_property: sub.clone(),
+                super_property: sup.clone(),
+                annotations: Default::default(),
+            },
+            _ => return Err(MappingError::PropertyTyping(sup.to_string()).into()),
+        }
     } else if root.predicate() == &iri(OWL, "propertyChainAxiom") {
         let sup = decoder.property(&term(root.subject()), 1).await?;
         let chain = decoder.chain(root.object()).await?;

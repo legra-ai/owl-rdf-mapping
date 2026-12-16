@@ -209,6 +209,22 @@ pub(crate) fn validate(
             input.literal(target)?;
         }
         Axiom::SubObjectPropertyOf {
+            sub_property:
+                SubObjectPropertyExpression::Property(ObjectPropertyExpression::Named(sub_property)),
+            super_property: ObjectPropertyExpression::Named(super_property),
+            ..
+        }
+        | Axiom::SubDataPropertyOf {
+            sub_property,
+            super_property,
+            ..
+        } => {
+            for operand in [sub_property, super_property] {
+                input.budget.node(1)?;
+                input.iri(operand)?;
+            }
+        }
+        Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Chain(chain),
             super_property,
             ..
