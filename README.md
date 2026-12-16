@@ -10,9 +10,9 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes or nested object `someValuesFrom`,
-`allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
+`allValuesFrom`, `hasValue` or `hasSelf` restrictions, and
 ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
-assertions on named individuals map in both directions.
+assertions on named and scoped anonymous individuals map in both directions.
 `HasKey` also maps in both directions for supported class expressions. The
 forward RDF list puts object properties before data properties. Reverse
 mapping partitions list entries using their explicit graph-local property
@@ -121,8 +121,7 @@ Negative object and data assertions use a blank `owl:NegativePropertyAssertion`
 descriptor with explicit source, property, and target fields. Inverse object
 properties retain their structural expression. Axiom annotations attach directly
 to the descriptor, and anonymous endpoints retain their input scope. Reverse
-mapping checks the property kind in the selected graph. Anonymous individuals
-in positive class, object, and data assertions remain unsupported.
+mapping checks the property kind in the selected graph. Scoped anonymous individuals are also supported in object value restrictions.
 Simple subproperty axioms require matching exclusive property kinds.
 Object subproperty axioms can use inverse expressions on either side. Their
 blank expression nodes refer to named object properties in the selected

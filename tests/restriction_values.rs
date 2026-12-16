@@ -139,7 +139,7 @@ fn refuses_malformed_self_values_multiple_operators_and_data_property_typing() {
 }
 
 #[test]
-fn bounds_named_individuals_and_rejects_non_named_has_value_operands() {
+fn bounds_individual_terms_and_rejects_literal_object_has_value() {
     let axiom = sub_class(ClassExpression::object_has_value(
         named_property(),
         Individual::named(iri(&format!("urn:{}", "a".repeat(512)))),
@@ -166,31 +166,32 @@ fn bounds_named_individuals_and_rejects_non_named_has_value_operands() {
     assert!(matches!(
         decode(&root, &graph),
         Err(ReadError::Mapping(MappingError::Malformed(
-            "named owl:hasValue individual required"
+            "individual resource required"
         )))
     ));
+}
 
+#[test]
+fn has_value_preserves_scoped_anonymous_individuals() {
     let blank = BlankNodeId::try_new(iri("urn:source"), "person".to_owned()).unwrap();
     let (root, graph) = fixture("hasValue", Term::BlankNode(blank.clone()), "ObjectProperty");
-    assert!(matches!(
-        decode(&root, &graph),
-        Err(ReadError::Mapping(MappingError::Malformed(
-            "named owl:hasValue individual required"
-        )))
-    ));
     let axiom = sub_class(ClassExpression::object_has_value(
         named_property(),
-        Individual::anonymous(blank),
+        Individual::anonymous(blank.clone()),
     ));
-    assert!(matches!(
-        map_axiom(
-            &axiom,
-            iri("urn:fresh"),
-            &Limits::default(),
-            &CancellationToken::default()
-        ),
-        Err(MappingError::Unsupported(
-            "anonymous object value individual"
-        ))
-    ));
+    assert_eq!(decode(&root, &graph).unwrap(), axiom);
+    let output = map_axiom(
+        &axiom,
+        iri("urn:fresh"),
+        &Limits::default(),
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert!(
+        output
+            .triples
+            .iter()
+            .any(|row| row.predicate() == &vocab(OWL, "hasValue")
+                && row.object() == &Term::BlankNode(blank.clone()))
+    );
 }

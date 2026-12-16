@@ -316,3 +316,52 @@ async fn negative_assertions_round_trip_from_owl_xml_through_selected_rdf_graph(
     .unwrap();
     assert_eq!(count, 1);
 }
+
+#[tokio::test]
+async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
+    let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
+      <Declaration><Class IRI="urn:C"/></Declaration>
+      <Declaration><ObjectProperty IRI="urn:p"/></Declaration>
+      <ClassAssertion><Class IRI="urn:C"/><AnonymousIndividual nodeID="x"/></ClassAssertion>
+      <ObjectPropertyAssertion><ObjectProperty IRI="urn:p"/><AnonymousIndividual nodeID="x"/><AnonymousIndividual nodeID="x"/></ObjectPropertyAssertion>
+    </Ontology>"#;
+    let mut roots = Vec::new();
+    let mut graph = Graph(Vec::new());
+    let mut parsed = Vec::new();
+    let limits = Limits::default();
+    let cancel = CancellationToken::default();
+    read(
+        xml.as_slice(),
+        &config().with_blank_node_scope(iri("urn:input")),
+        async |event| {
+            if let OntologyEvent::Axiom(axiom) = event {
+                let mapped = map_axiom(
+                    &axiom,
+                    iri(&format!("urn:map:{}", roots.len())),
+                    &limits,
+                    &cancel,
+                )
+                .unwrap();
+                roots.push(mapped.root);
+                for row in mapped.triples {
+                    graph.insert(row);
+                }
+                parsed.push(*axiom);
+            }
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(roots.len(), 4);
+    assert!(
+        matches!(roots[2].subject(), Subject::BlankNode(id) if id.scope() == &iri("urn:input") && id.label() == "x")
+    );
+    assert_eq!(roots[2].subject(), roots[3].subject());
+    for (root, axiom) in roots.iter().zip(parsed) {
+        assert_eq!(
+            read_axiom(root, &graph, &limits, &cancel).await.unwrap(),
+            axiom
+        );
+    }
+}
