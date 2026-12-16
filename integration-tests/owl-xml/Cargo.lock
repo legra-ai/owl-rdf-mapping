@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "owl-rdf-mapping"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",
@@ -204,11 +204,12 @@ dependencies = [
 [[package]]
 name = "owl-xml-codec"
 version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-xml-codec#e8e1cfa637a1f9bf2e98d18c87e400902d5a7d38"
+source = "git+https://github.com/legra-ai/owl-xml-codec?rev=1834e25648188cc7ac44e8de827a7eb9bb22cca0#1834e25648188cc7ac44e8de827a7eb9bb22cca0"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",
  "quick-xml",
+ "rdf-structural-model",
  "thiserror",
  "tokio",
 ]

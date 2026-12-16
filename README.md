@@ -11,10 +11,11 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes or nested object `someValuesFrom`,
 `allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
-ordered subobject-property chains. Restrictions and property chains support
-named and inverse object properties. Chains retain positions and repetitions.
-The forward mapper also emits `rdfs:domain` and `rdfs:range` triples for
-object property axioms with a named property and a named class.
+ordered subobject-property chains. Positive class, object-property and data-property
+assertions on named individuals map in both directions. Class assertions accept
+the same supported class expressions. Named and inverse object
+property expressions are supported. Chains retain positions and repetitions.
+The forward mapper also supports named object-property domains and ranges.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
 individuals or directly represented literals. Sibling annotations sharing a
@@ -36,11 +37,15 @@ does not mint a globally unique scope or retain global allocation state.
 Sink errors and cancellation are terminal; an already emitted prefix is not
 rolled back. The sink owns transaction boundaries and provenance. Equal main
 triples from separate axiom occurrences may carry different caller-owned origins.
-The single-triple `map_named_axiom` API also supports positive class and
-object-property assertions on named individuals, named object-property
-characteristics, and functional named data properties. Inverse object-property
-assertions swap the named endpoints. These additional axiom families are
-forward-only and lie outside the bounded bidirectional slice.
+The single-triple `map_named_axiom` API retains its positive class/object
+assertions, named object-property characteristics and functional named data
+properties. Property characteristics remain forward-only in that API.
+
+An inverse object-property assertion swaps the RDF endpoints. Reverse mapping
+returns the canonical **named** property assertion on those swapped endpoints;
+it cannot recover the original inverse syntax. Thus an inverse assertion has a
+logically equivalent, rather than structurally identical, round trip. Annotation
+reification always refers to the actual swapped main-triple source and target.
 
 ```rust
 use iri_rfc3987::Iri;
@@ -84,6 +89,23 @@ named IRIs, but built-in datatypes and explicit `rdfs:Datatype` declarations are
 rejected as class expressions. The forward mapping does not invent declarations:
 provide the separate declaration context when reading its output.
 
+Positive assertions use explicit context rather than guessing from the RDF
+object position. Named assertion classes require an unconflicted `owl:Class`
+declaration, except the built-in `owl:Thing` and `owl:Nothing`; datatype conflicts
+are refused. A supported blank restriction node can be a class assertion target.
+Object/data assertion predicates require exclusive `owl:ObjectProperty` or
+`owl:DatatypeProperty` typing, respectively, without annotation-property conflicts.
+Object assertions require named resource endpoints; data assertions require a
+checked literal and preserve its exact lexical form, datatype and language.
+Anonymous assertion individuals and negative assertions remain unsupported.
+
+Declaration-type `rdf:type` objects are interpreted as declarations. Forward
+class assertions using those reserved types or structural descriptor types are
+refused because their RDF would collide with another mapping rule. Similarly,
+assertion predicates that coincide with the main structural dispatch predicates
+(`rdf:type`, `rdfs:subClassOf`, `owl:propertyChainAxiom`) are refused. The forward
+mapper does not invent declaration context for assertions.
+
 Structural nodes are checked for missing, multiple distinct or unsupported
 predicates. Recursive paths detect cycles; repeated expansion of a shared DAG
 is charged to the same budgets. RDF lists must terminate at `rdf:nil` and
@@ -120,6 +142,10 @@ budget exhaustion return errors, never a successful truncated result.
 `tests/reverse.rs` checks independent W3C restriction edges, nested restrictions,
 inverse/repeated chains, shared annotation targets, recursive annotations,
 typing conflicts, malformed lists/descriptors, cycles and cancellation.
+`tests/assertion_roundtrip.rs` and `tests/assertion_boundaries.rs` check independent
+positive assertion triples, typing conflicts, reserved mapping collisions,
+complex assertion classes, annotations, inverse normalization, literal metadata,
+resource boundaries and cancellation before output.
 `tests/bounds.rs` checks exact successful budgets and one-less failures, oversized
 payloads, native backend errors, pending-cursor cleanup and partial-write
 cancellation. These are engineering regressions, not an official conformance suite.
@@ -140,7 +166,7 @@ Header annotations, import resolution, declaration inference, other class/data
 expressions and axiom families, datatype evaluation, global OWL DL/profile
 validation, graph syntax parsing/rendering and RDF/XML interchange certification
 remain outside the implemented slice. Graph syntax and ontology management belong
-to their respective projects. The crate currently remains unpublished.
+to their respective projects. The first release is prepared as Cargo version 0.0.1. The tested-main workflow publishes only after its prepared revision passes all checks.
 
 ## Related projects
 
@@ -151,3 +177,5 @@ to their respective projects. The crate currently remains unpublished.
 - [OWL profile validator](https://github.com/legra-ai/owl-profile-validator)
 
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).
+
+The locked OWL/XML integration harness also checks a complete document through the model, RDF mapping, reverse mapping and XML writer, preserving nested annotations, all four supported restriction forms, ordered repeated chains and ontology identity.
