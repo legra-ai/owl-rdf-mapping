@@ -178,6 +178,21 @@ pub(crate) fn validate(
                 input.iri(operand)?;
             }
         }
+        Axiom::AnnotationPropertyDomain {
+            property,
+            domain: target,
+            ..
+        }
+        | Axiom::AnnotationPropertyRange {
+            property,
+            range: target,
+            ..
+        } => {
+            for operand in [property, target] {
+                input.budget.node(1)?;
+                input.iri(operand)?;
+            }
+        }
         Axiom::HasKey {
             class, properties, ..
         } => {
@@ -242,6 +257,11 @@ pub(crate) fn validate(
             input.property(super_property, 1)?;
         }
         Axiom::SubDataPropertyOf {
+            sub_property,
+            super_property,
+            ..
+        }
+        | Axiom::SubAnnotationPropertyOf {
             sub_property,
             super_property,
             ..

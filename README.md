@@ -26,6 +26,10 @@ interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
 Object-property characteristics with named or inverse operands and functional named data properties
 round-trip, including axiom annotations.
+Annotation-property subproperty, domain, and range axioms also round-trip.
+Reverse mapping uses explicit annotation-property typing. Annotation domains
+and ranges preserve the target IRI without class or datatype interpretation.
+Standalone annotation assertions remain outside this mapping slice.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
 individuals or directly represented literals. Sibling annotations sharing a
