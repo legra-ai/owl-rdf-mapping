@@ -11,8 +11,7 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes or nested object `someValuesFrom`,
 `allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
-ordered subobject-property chains. Simple named object and data subproperty
-axioms map in both directions. Positive class, object-property and data-property
+ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
 assertions on named individuals map in both directions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
@@ -106,9 +105,10 @@ Object/data assertion predicates require exclusive `owl:ObjectProperty` or
 Object assertions require named resource endpoints; data assertions require a
 checked literal and preserve its exact lexical form, datatype and language.
 Anonymous assertion individuals and negative assertions remain unsupported.
-Simple subproperty axioms require both named operands to have the same
-exclusive property kind in the selected graph. Inverse subproperty operands
-and annotation subproperties remain outside this mapping slice.
+Simple subproperty axioms require matching exclusive property kinds.
+Object subproperty axioms can use inverse expressions on either side. Their
+blank expression nodes refer to named object properties in the selected
+graph. Annotation subproperties remain outside this mapping slice.
 Property characteristics also require exclusive property typing. In particular,
 `owl:FunctionalProperty` is shared by the object and data mappings, and the
 declaration determines the reconstructed axiom. The mapper represents inverse characteristic operands as fresh blank nodes
