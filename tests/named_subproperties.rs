@@ -112,3 +112,59 @@ fn rejects_subproperty_predicate_in_assertion_position() {
         ))
     ));
 }
+
+#[test]
+fn inverse_simple_subproperty_operands_preserve_order_and_annotations() {
+    for (left_inverse, right_inverse) in [(true, false), (false, true), (true, true)] {
+        let make_property = |inverse, name| {
+            if inverse {
+                ObjectPropertyExpression::inverse_of(iri(name))
+            } else {
+                ObjectPropertyExpression::named(iri(name))
+            }
+        };
+        let axiom = Axiom::sub_object_property_of(
+            SubObjectPropertyExpression::Property(make_property(left_inverse, "urn:sub")),
+            make_property(right_inverse, "urn:super"),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("urn:note"),
+            AnnotationValue::Iri(iri("urn:meaning")),
+        )]));
+        let limits = Limits::default();
+        let cancel = CancellationToken::default();
+        let mapped = map_axiom(&axiom, iri("urn:scope"), &limits, &cancel).unwrap();
+        assert_eq!(
+            mapped.root.predicate().as_str(),
+            format!("{RDFS}subPropertyOf")
+        );
+        assert_eq!(
+            matches!(mapped.root.subject(), Subject::BlankNode(_)),
+            left_inverse
+        );
+        assert_eq!(
+            matches!(mapped.root.object(), Term::BlankNode(_)),
+            right_inverse
+        );
+        let mut rows = mapped.triples;
+        rows.extend([
+            declaration("urn:sub", "ObjectProperty"),
+            declaration("urn:super", "ObjectProperty"),
+        ]);
+        assert_eq!(
+            run(read_axiom(
+                &mapped.root,
+                &Graph::new(rows.clone()),
+                &limits,
+                &cancel
+            ))
+            .unwrap(),
+            axiom
+        );
+        rows.push(declaration("urn:super", "DatatypeProperty"));
+        assert!(matches!(
+            run(read_axiom(&mapped.root, &Graph::new(rows), &limits, &cancel)),
+            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:super"
+        ));
+    }
+}

@@ -61,6 +61,39 @@ impl<R: RdfRead> Decoder<'_, R> {
             Err(MappingError::PropertyTyping(property.to_string()).into())
         }
     }
+    async fn simple_subproperty(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+        if matches!(self.main.subject(), Subject::BlankNode(_))
+            || matches!(self.main.object(), Term::BlankNode(_))
+        {
+            let sub = self.property(&term(self.main.subject()), 1).await?;
+            let sup = self.property(self.main.object(), 1).await?;
+            return Ok(Axiom::sub_object_property_of(
+                SubObjectPropertyExpression::Property(sub),
+                sup,
+            ));
+        }
+        use crate::assertions::PropertyKind;
+        let (Subject::Iri(sub), Term::Iri(sup)) = (self.main.subject(), self.main.object()) else {
+            return Err(MappingError::Unsupported("subproperty requires named operands").into());
+        };
+        self.budget.node(1)?;
+        let sub_kind = self.property_kind(sub).await?;
+        self.budget.node(1)?;
+        let super_kind = self.property_kind(sup).await?;
+        match (sub_kind, super_kind) {
+            (PropertyKind::Object, PropertyKind::Object) => Ok(Axiom::sub_object_property_of(
+                SubObjectPropertyExpression::Property(ObjectPropertyExpression::named(sub.clone())),
+                ObjectPropertyExpression::named(sup.clone()),
+            )),
+            (PropertyKind::Data, PropertyKind::Data) => Ok(Axiom::SubDataPropertyOf {
+                sub_property: sub.clone(),
+                super_property: sup.clone(),
+                annotations: Default::default(),
+            }),
+            _ => Err(MappingError::PropertyTyping(sup.to_string()).into()),
+        }
+    }
+
     async fn named_property_domain_or_range(
         &mut self,
         property: &Iri<String>,
@@ -340,26 +373,7 @@ pub async fn read_axiom<R: RdfRead>(
             .await?;
         Axiom::sub_class_of(sub, sup)
     } else if root.predicate() == &iri(RDFS, "subPropertyOf") {
-        use crate::assertions::PropertyKind;
-        let (Subject::Iri(sub), Term::Iri(sup)) = (root.subject(), root.object()) else {
-            return Err(MappingError::Unsupported("subproperty requires named operands").into());
-        };
-        decoder.budget.node(1)?;
-        let sub_kind = decoder.property_kind(sub).await?;
-        decoder.budget.node(1)?;
-        let super_kind = decoder.property_kind(sup).await?;
-        match (sub_kind, super_kind) {
-            (PropertyKind::Object, PropertyKind::Object) => Axiom::sub_object_property_of(
-                SubObjectPropertyExpression::Property(ObjectPropertyExpression::named(sub.clone())),
-                ObjectPropertyExpression::named(sup.clone()),
-            ),
-            (PropertyKind::Data, PropertyKind::Data) => Axiom::SubDataPropertyOf {
-                sub_property: sub.clone(),
-                super_property: sup.clone(),
-                annotations: Default::default(),
-            },
-            _ => return Err(MappingError::PropertyTyping(sup.to_string()).into()),
-        }
+        decoder.simple_subproperty().await?
     } else if root.predicate() == &iri(OWL, "propertyChainAxiom") {
         let sup = decoder.property(&term(root.subject()), 1).await?;
         let chain = decoder.chain(root.object()).await?;

@@ -339,12 +339,15 @@ pub fn map_axiom(
             Term::Literal(target.clone()),
         ),
         Axiom::SubObjectPropertyOf {
-            sub_property:
-                SubObjectPropertyExpression::Property(ObjectPropertyExpression::Named(sub_property)),
-            super_property: ObjectPropertyExpression::Named(super_property),
+            sub_property: SubObjectPropertyExpression::Property(sub_property),
+            super_property,
             ..
+        } => {
+            let sub = encoder.property(sub_property, 1)?;
+            let sup = encoder.property(super_property, 1)?;
+            Triple::new(subject(&sub)?, iri(RDFS, "subPropertyOf"), sup)
         }
-        | Axiom::SubDataPropertyOf {
+        Axiom::SubDataPropertyOf {
             sub_property,
             super_property,
             ..

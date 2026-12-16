@@ -224,12 +224,14 @@ pub(crate) fn validate(
             input.literal(target)?;
         }
         Axiom::SubObjectPropertyOf {
-            sub_property:
-                SubObjectPropertyExpression::Property(ObjectPropertyExpression::Named(sub_property)),
-            super_property: ObjectPropertyExpression::Named(super_property),
+            sub_property: SubObjectPropertyExpression::Property(sub_property),
+            super_property,
             ..
+        } => {
+            input.property(sub_property, 1)?;
+            input.property(super_property, 1)?;
         }
-        | Axiom::SubDataPropertyOf {
+        Axiom::SubDataPropertyOf {
             sub_property,
             super_property,
             ..
