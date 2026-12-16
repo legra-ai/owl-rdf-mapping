@@ -157,3 +157,64 @@ fn nested_data_ranges_share_the_existing_depth_budget() {
         Err(ReadError::Mapping(MappingError::Limit("depth")))
     ));
 }
+
+#[test]
+fn datatype_definition_round_trips_with_its_named_head_and_annotations() {
+    use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations};
+    let datatype = iri("urn:defined");
+    let expected = Axiom::datatype_definition(datatype.clone(), range()).with_annotations(
+        AxiomAnnotations::new(vec![Annotation::new(
+            iri("urn:note"),
+            AnnotationValue::Literal(OwlLiteral::string("derived")),
+        )]),
+    );
+    let limits = Limits::default();
+    let cancellation = CancellationToken::default();
+    let mapped = map_axiom(&expected, iri("urn:generated"), &limits, &cancellation).unwrap();
+    assert_eq!(mapped.root.subject(), &Subject::Iri(datatype.clone()));
+    assert_eq!(mapped.root.predicate(), &vocab(OWL, "equivalentClass"));
+    assert!(matches!(mapped.root.object(), Term::BlankNode(_)));
+    assert!(
+        mapped
+            .triples
+            .iter()
+            .any(|row| row.predicate() == &vocab(OWL, "annotatedTarget")
+                && row.object() == mapped.root.object())
+    );
+    assert!(matches!(
+        run(read_axiom(
+            &mapped.root,
+            &Graph::new(mapped.triples.clone()),
+            &limits,
+            &cancellation
+        )),
+        Err(ReadError::Mapping(MappingError::Malformed(_)))
+    ));
+    let mut rows = mapped.triples;
+    rows.push(triple(
+        Subject::Iri(datatype),
+        RDF,
+        "type",
+        Term::Iri(vocab(RDFS, "Datatype")),
+    ));
+    assert_eq!(
+        run(read_axiom(
+            &mapped.root,
+            &Graph::new(rows.clone()),
+            &limits,
+            &cancellation
+        ))
+        .unwrap(),
+        expected
+    );
+    rows.push(declaration("urn:defined", "Class"));
+    assert!(matches!(
+        run(read_axiom(
+            &mapped.root,
+            &Graph::new(rows),
+            &limits,
+            &cancellation
+        )),
+        Err(ReadError::Mapping(MappingError::Malformed(_)))
+    ));
+}

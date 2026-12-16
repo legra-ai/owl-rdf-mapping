@@ -227,6 +227,11 @@ pub(crate) fn validate(
         }
         Axiom::DataPropertyRange {
             property, range, ..
+        }
+        | Axiom::DatatypeDefinition {
+            datatype: property,
+            range,
+            ..
         } => {
             input.budget.node(1)?;
             input.iri(property)?;

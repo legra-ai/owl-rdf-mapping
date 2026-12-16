@@ -370,6 +370,12 @@ async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
 async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf() {
     let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
       <Declaration><DataProperty IRI="urn:code"/></Declaration>
+      <Declaration><Datatype IRI="urn:code-range"/></Declaration>
+      <DatatypeDefinition>
+        <Annotation><AnnotationProperty IRI="urn:note"/><Literal>range</Literal></Annotation>
+        <Datatype IRI="urn:code-range"/>
+        <DataOneOf><Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#integer">001</Literal></DataOneOf>
+      </DatatypeDefinition>
       <SubClassOf><Class IRI="urn:C"/><DataHasValue><DataProperty IRI="urn:code"/>
         <Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#integer">001</Literal>
       </DataHasValue></SubClassOf>
@@ -406,7 +412,7 @@ async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf()
     })
     .await
     .unwrap();
-    assert_eq!(roots.len(), 3);
+    assert_eq!(roots.len(), 5);
     assert!(graph.0.iter().any(|row| row.predicate().as_str()
         == "http://www.w3.org/2002/07/owl#hasValue"
         && matches!(row.object(), Term::Literal(value) if value.lexical() == "001")));

@@ -27,7 +27,10 @@ property expressions are supported. Chains retain positions and repetitions.
 Object property domains and ranges and data property domains accept named classes.
 Data property ranges accept named datatypes, intersections, unions, complements,
 literal enumerations and facet restrictions. The same data-range mapper serves
-data quantifiers. Object properties can be named or inverse expressions. Reverse
+data quantifiers and datatype definitions. A datatype definition uses
+`owl:equivalentClass` with a named datatype head. Reverse mapping checks the
+head and range in the selected graph. Class equivalence axioms remain outside
+the supported mapping slice. Object properties can be named or inverse expressions. Reverse
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.

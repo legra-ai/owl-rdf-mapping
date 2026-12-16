@@ -385,6 +385,7 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "inverseOf"),
         iri(OWL, "propertyChainAxiom"),
         iri(OWL, "hasKey"),
+        iri(OWL, "equivalentClass"),
     ]
     .contains(p)
 }
@@ -448,6 +449,13 @@ pub fn map_axiom(
             Subject::Iri(property.clone()),
             iri(RDFS, "domain"),
             Term::Iri(class.clone()),
+        ),
+        Axiom::DatatypeDefinition {
+            datatype, range, ..
+        } => Triple::new(
+            Subject::Iri(datatype.clone()),
+            iri(OWL, "equivalentClass"),
+            encoder.data_range(range, 1)?,
         ),
         Axiom::DataPropertyRange {
             property, range, ..
