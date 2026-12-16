@@ -186,6 +186,20 @@ impl Encoder<'_> {
         Ok(node)
     }
 
+    fn class_list(
+        &mut self,
+        classes: &[ClassExpression],
+        depth: usize,
+    ) -> Result<Term, MappingError> {
+        let mut list = Term::Iri(iri(RDF, "nil"));
+        for class in classes.iter().rev() {
+            let cell = self.blank(depth)?;
+            let member = self.expression(class, depth)?;
+            list = self.list_cell(&cell, member, list)?;
+        }
+        Ok(list)
+    }
+
     fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<Term, MappingError> {
         self.budget.node(depth)?;
         match e {
@@ -193,12 +207,7 @@ impl Encoder<'_> {
             ClassExpression::ObjectIntersectionOf(operands)
             | ClassExpression::ObjectUnionOf(operands) => {
                 let node = self.class_descriptor(depth)?;
-                let mut list = Term::Iri(iri(RDF, "nil"));
-                for operand in operands.as_slice().iter().rev() {
-                    let cell = self.blank(depth + 1)?;
-                    let member = self.expression(operand, depth + 1)?;
-                    list = self.list_cell(&cell, member, list)?;
-                }
+                let list = self.class_list(operands.as_slice(), depth + 1)?;
                 let predicate = if matches!(e, ClassExpression::ObjectIntersectionOf(_)) {
                     "intersectionOf"
                 } else {
@@ -430,6 +439,9 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "propertyChainAxiom"),
         iri(OWL, "hasKey"),
         iri(OWL, "equivalentClass"),
+        iri(OWL, "disjointWith"),
+        iri(OWL, "disjointUnionOf"),
+        iri(OWL, "members"),
     ]
     .contains(p)
 }
@@ -466,6 +478,28 @@ pub fn map_axiom(
             let sup = encoder.expression(super_class, 1)?;
             Triple::new(subject(&sub)?, iri(RDFS, "subClassOf"), sup)
         }
+        Axiom::DisjointClasses { classes, .. } => match classes.as_slice() {
+            [left, right] => {
+                let left = encoder.expression(left, 1)?;
+                let right = encoder.expression(right, 1)?;
+                Triple::new(subject(&left)?, iri(OWL, "disjointWith"), right)
+            }
+            operands => {
+                let node = encoder.blank(1)?;
+                let list = encoder.class_list(operands, 2)?;
+                encoder.edge(&node, OWL, "members", list)?;
+                Triple::new(
+                    node,
+                    iri(RDF, "type"),
+                    Term::Iri(iri(OWL, "AllDisjointClasses")),
+                )
+            }
+        },
+        Axiom::DisjointUnion { class, classes, .. } => Triple::new(
+            Subject::Iri(class.clone()),
+            iri(OWL, "disjointUnionOf"),
+            encoder.class_list(classes.as_slice(), 1)?,
+        ),
         Axiom::ObjectPropertyDomain {
             property,
             domain: class,
@@ -667,7 +701,8 @@ pub fn map_axiom(
             axiom,
             Axiom::NegativeObjectPropertyAssertion { .. }
                 | Axiom::NegativeDataPropertyAssertion { .. }
-        ) {
+        ) || matches!(axiom, Axiom::DisjointClasses { classes, .. } if classes.as_slice().len() > 2)
+        {
             root.subject().clone()
         } else {
             encoder.reify(&root, "Axiom", 1)?

@@ -31,6 +31,7 @@ pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
             "Annotation",
             "Ontology",
             "NegativePropertyAssertion",
+            "AllDisjointClasses",
         ]
         .iter()
         .any(|v| value == &iri(OWL, v))
@@ -46,6 +47,8 @@ pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingErro
         iri(OWL, "propertyChainAxiom"),
         iri(OWL, "hasKey"),
         iri(OWL, "equivalentClass"),
+        iri(OWL, "disjointWith"),
+        iri(OWL, "disjointUnionOf"),
     ]
     .contains(value)
     {
