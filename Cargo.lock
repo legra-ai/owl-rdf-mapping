@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "owl-rdf-mapping"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "iri-rfc3987",
  "owl-structural-model",
