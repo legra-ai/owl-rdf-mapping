@@ -219,9 +219,11 @@ pub(crate) fn validate(
             }
         }
         _ => {
-            return Err(MappingError::Unsupported(
-                "axiom outside supported mapping slice",
-            ));
+            let (property, _) = crate::named_characteristic(axiom).ok_or(
+                MappingError::Unsupported("axiom outside supported mapping slice"),
+            )?;
+            input.budget.node(1)?;
+            input.iri(property)?;
         }
     }
     input.annotation_list(axiom.annotations().as_slice(), 1)

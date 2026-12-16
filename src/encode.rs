@@ -338,9 +338,10 @@ pub fn map_axiom(
             .triple
         }
         _ => {
-            return Err(MappingError::Unsupported(
-                "axiom outside supported mapping slice",
-            ));
+            let (property, class) = crate::named_characteristic(axiom).ok_or(
+                MappingError::Unsupported("axiom outside supported mapping slice"),
+            )?;
+            crate::characteristic_triple(property, class)
         }
     };
     encoder.push(root.clone())?;

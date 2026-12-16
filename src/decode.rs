@@ -286,13 +286,14 @@ pub async fn read_axiom<R: RdfRead>(
         let Subject::Iri(name) = root.subject() else {
             return Err(MappingError::Malformed("declaration requires named entity").into());
         };
-        let kind = if let Term::Iri(value) = root.object() {
-            crate::assertions::declaration_kind(value)
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
-            Axiom::declaration(Entity::new(kind, name.clone()))
+        if let Term::Iri(value) = root.object() {
+            if let Some(kind) = crate::assertions::declaration_kind(value) {
+                Axiom::declaration(Entity::new(kind, name.clone()))
+            } else if let Some(class) = crate::assertions::characteristic_type(value) {
+                decoder.named_property_characteristic(name, class).await?
+            } else {
+                decoder.positive_assertion(root).await?
+            }
         } else {
             decoder.positive_assertion(root).await?
         }
