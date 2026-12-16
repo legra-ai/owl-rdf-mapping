@@ -37,6 +37,7 @@ pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingErro
         iri(RDFS, "domain"),
         iri(RDFS, "range"),
         iri(OWL, "propertyChainAxiom"),
+        iri(OWL, "hasKey"),
     ]
     .contains(value)
     {

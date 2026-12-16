@@ -12,7 +12,11 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 operands are named classes or nested object `someValuesFrom`,
 `allValuesFrom`, named-individual `hasValue` or `hasSelf` restrictions, and
 ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
-assertions on named individuals map in both directions. Class assertions accept
+assertions on named individuals map in both directions.
+`HasKey` also maps in both directions for supported class expressions. The
+forward RDF list puts object properties before data properties. Reverse
+mapping partitions list entries using their explicit graph-local property
+declarations, including named base declarations for inverse expressions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
 Object and data property domains and ranges with named targets map in both
@@ -119,7 +123,8 @@ Declaration-type `rdf:type` objects are interpreted as declarations. Forward
 class assertions using those reserved types or structural descriptor types are
 refused because their RDF would collide with another mapping rule. Similarly,
 assertion predicates that coincide with the main structural dispatch predicates
-(`rdf:type`, `rdfs:subClassOf`, `rdfs:subPropertyOf`, `rdfs:domain`, `rdfs:range`, `owl:propertyChainAxiom`) are refused. The forward
+(`rdf:type`, `rdfs:subClassOf`, `rdfs:subPropertyOf`, `rdfs:domain`, `rdfs:range`, `owl:propertyChainAxiom`,
+`owl:hasKey`) are refused. The forward
 mapper does not invent declaration context for assertions.
 
 Structural nodes are checked for missing, multiple distinct or unsupported

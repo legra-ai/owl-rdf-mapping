@@ -4,7 +4,7 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, Entity, Individual, ObjectPropertyChain,
+    Axiom, ClassExpression, DataRange, Entity, Individual, KeyProperties, ObjectPropertyChain,
     ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
@@ -272,26 +272,60 @@ impl<R: RdfRead> Decoder<'_, R> {
             Ok(expression)
         })
     }
+    async fn next_list_member(
+        &mut self,
+        tail: &mut Term,
+        visited: &mut Vec<Subject>,
+    ) -> Result<Option<Term>, ReadError<R::Error>> {
+        if *tail == Term::Iri(iri(RDF, "nil")) {
+            return Ok(None);
+        }
+        self.budget.node(1)?;
+        let node = subject(tail)?;
+        if visited.contains(&node) {
+            return Err(MappingError::Cycle.into());
+        }
+        visited.push(node.clone());
+        let rows = self.outgoing(&node).await?;
+        allowed(&rows, &[(RDF, "first"), (RDF, "rest")])?;
+        let member = one(&rows, RDF, "first")?.clone();
+        *tail = one(&rows, RDF, "rest")?.clone();
+        Ok(Some(member))
+    }
+
     async fn chain(&mut self, head: &Term) -> Result<ObjectPropertyChain, ReadError<R::Error>> {
         let mut tail = head.clone();
         // bounded: list cells and resulting source occurrences consume the node budget.
         let mut path = Vec::new();
         let mut members = Vec::new();
-        while tail != Term::Iri(iri(RDF, "nil")) {
-            self.budget.node(1)?;
-            let node = subject(&tail)?;
-            if path.contains(&node) {
-                return Err(MappingError::Cycle.into());
-            }
-            path.push(node.clone());
-            let rows = self.outgoing(&node).await?;
-            allowed(&rows, &[(RDF, "first"), (RDF, "rest")])?;
-            members.push(self.property(one(&rows, RDF, "first")?, 1).await?);
-            tail = one(&rows, RDF, "rest")?.clone();
+        while let Some(member) = self.next_list_member(&mut tail, &mut path).await? {
+            members.push(self.property(&member, 1).await?);
         }
         ObjectPropertyChain::try_new(members).map_err(|_| {
             MappingError::Malformed("property chain requires at least two members").into()
         })
+    }
+
+    async fn key(&mut self, head: &Term) -> Result<KeyProperties, ReadError<R::Error>> {
+        use crate::assertions::PropertyKind;
+        let mut tail = head.clone();
+        // bounded: the shared list reader charges each cell and each operand is charged below.
+        let mut path = Vec::new();
+        let mut object = Vec::new();
+        let mut data = Vec::new();
+        while let Some(member) = self.next_list_member(&mut tail, &mut path).await? {
+            if let Term::Iri(property) = member {
+                self.budget.node(1)?;
+                match self.property_kind(&property).await? {
+                    PropertyKind::Object => object.push(ObjectPropertyExpression::named(property)),
+                    PropertyKind::Data => data.push(property),
+                }
+            } else {
+                object.push(self.property(&member, 1).await?);
+            }
+        }
+        KeyProperties::try_new(object, data)
+            .map_err(|_| MappingError::Malformed("key requires at least one property").into())
     }
 }
 fn object_property_schema(
@@ -393,6 +427,16 @@ pub async fn read_axiom<R: RdfRead>(
         let sup = decoder.property(&term(root.subject()), 1).await?;
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
+    } else if root.predicate() == &iri(OWL, "hasKey") {
+        let class = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let properties = decoder.key(root.object()).await?;
+        Axiom::HasKey {
+            class,
+            properties,
+            annotations: Default::default(),
+        }
     } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
         let Term::Iri(target) = root.object() else {
             return Err(
