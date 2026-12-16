@@ -61,8 +61,14 @@ impl Input<'_> {
                 self.individual(individual, depth + 1)
             }
             ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
+            ClassExpression::DataHasValue { property, value } => {
+                self.budget.node(depth + 1)?;
+                self.iri(property)?;
+                self.budget.node(depth + 1)?;
+                self.literal(value)
+            }
             _ => Err(MappingError::Unsupported(
-                "class expression outside supported object restriction slice",
+                "class expression outside supported restriction slice",
             )),
         }
     }

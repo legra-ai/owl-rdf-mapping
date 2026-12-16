@@ -245,13 +245,37 @@ impl<R: RdfRead> Decoder<'_, R> {
             if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
                 return Err(MappingError::Malformed("restriction type required").into());
             }
-            let property = self
-                .property(one(&rows, OWL, "onProperty")?, depth + 1)
-                .await?;
+            let property = one(&rows, OWL, "onProperty")?;
             let some = optional(&rows, OWL, "someValuesFrom")?;
             let all = optional(&rows, OWL, "allValuesFrom")?;
             let value = optional(&rows, OWL, "hasValue")?;
             let has_self = optional(&rows, OWL, "hasSelf")?;
+            if let (None, None, Some(Term::Literal(value)), None) = (some, all, value, has_self) {
+                use crate::assertions::PropertyKind;
+                self.budget.node(depth + 1)?;
+                let Term::Iri(property) = property else {
+                    return Err(
+                        MappingError::Malformed("data restriction property must be IRI").into(),
+                    );
+                };
+                match self.property_kind(property).await? {
+                    PropertyKind::Data => {}
+                    PropertyKind::Object => {
+                        return Err(MappingError::Malformed("individual resource required").into());
+                    }
+                    PropertyKind::Annotation => {
+                        return Err(MappingError::PropertyTyping(property.to_string()).into());
+                    }
+                }
+                self.budget.node(depth + 1)?;
+                crate::preflight::check_literal(value)?;
+                path.pop();
+                return Ok(ClassExpression::data_has_value(
+                    property.clone(),
+                    value.clone(),
+                ));
+            }
+            let property = self.property(property, depth + 1).await?;
             let expression = match (some, all, value, has_self) {
                 (Some(v), None, None, None) => ClassExpression::object_some_values_from(
                     property,
@@ -401,9 +425,10 @@ pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<()
 /// Reverse one explicit main triple from a selected RDF graph.
 ///
 /// This is an axiom-local supported subset, not the W3C ontology-loading phases.
-/// Restrictions/chains require explicit owl:ObjectProperty declarations for named
+/// Object restrictions and chains require explicit owl:ObjectProperty declarations for named
 /// properties and refuse missing/conflicting data-property typing. Supply such
 /// context separately: forward expression mapping does not invent declarations.
+/// Literal-valued restrictions require an explicit owl:DatatypeProperty declaration.
 /// The root must actually occur in the graph. No duplicate unannotated axiom is
 /// emitted when a matching owl:Axiom descriptor exists. Multiple matching
 /// descriptors are ambiguous and rejected. Positive class/object/data assertions
