@@ -71,31 +71,23 @@ fn observes_the_input_byte_budget_for_named_domain_and_range_operands() {
 }
 
 #[test]
-fn reports_inverse_properties_and_complex_classes_as_unsupported() {
-    for axiom in [
-        axiom(
-            true,
-            ObjectPropertyExpression::inverse_of(iri("urn:property")),
-            ClassExpression::named(iri("urn:class")),
+fn reports_complex_classes_as_unsupported() {
+    let axiom = axiom(
+        false,
+        ObjectPropertyExpression::inverse_of(iri("urn:property")),
+        ClassExpression::ObjectComplementOf(Box::new(ClassExpression::named(iri("urn:class")))),
+    );
+    assert!(matches!(
+        map_axiom(
+            &axiom,
+            iri("urn:fixture"),
+            &Limits::default(),
+            &CancellationToken::default(),
         ),
-        axiom(
-            false,
-            ObjectPropertyExpression::named(iri("urn:property")),
-            ClassExpression::ObjectComplementOf(Box::new(ClassExpression::named(iri("urn:class")))),
-        ),
-    ] {
-        assert!(matches!(
-            map_axiom(
-                &axiom,
-                iri("urn:fixture"),
-                &Limits::default(),
-                &CancellationToken::default(),
-            ),
-            Err(MappingError::Unsupported(
-                "domain or range requires a named property and class"
-            ))
-        ));
-    }
+        Err(MappingError::Unsupported(
+            "object domain or range requires a named class"
+        ))
+    ));
 }
 
 #[test]
@@ -200,6 +192,53 @@ fn rejects_assertions_whose_predicates_collide_with_domain_range_mapping() {
             Err(MappingError::Unsupported(
                 "assertion predicate collides with a structural mapping rule"
             ))
+        ));
+    }
+}
+
+#[test]
+fn inverse_object_property_schema_round_trips_the_operand_and_annotations() {
+    use owl_rdf_mapping::{ReadError, read_axiom};
+    use owl_structural_model::{Annotation, AnnotationValue};
+    use support::{Graph, OWL, declaration, run};
+
+    for (is_domain, local) in [(true, "domain"), (false, "range")] {
+        let axiom = axiom(
+            is_domain,
+            ObjectPropertyExpression::inverse_of(iri("urn:property")),
+            ClassExpression::named(iri("urn:class")),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("urn:note"),
+            AnnotationValue::Iri(iri("urn:description")),
+        )]));
+        let limits = Limits::default();
+        let cancel = CancellationToken::default();
+        let mapped = map_axiom(&axiom, iri("urn:scope"), &limits, &cancel).unwrap();
+        assert!(matches!(mapped.root.subject(), Subject::BlankNode(_)));
+        assert_eq!(mapped.root.predicate().as_str(), format!("{RDFS}{local}"));
+        assert!(mapped.triples.contains(&triple(
+            mapped.root.subject().clone(),
+            OWL,
+            "inverseOf",
+            Term::Iri(iri("urn:property")),
+        )));
+        let mut rows = mapped.triples;
+        rows.push(declaration("urn:property", "ObjectProperty"));
+        assert_eq!(
+            run(read_axiom(
+                &mapped.root,
+                &Graph::new(rows.clone()),
+                &limits,
+                &cancel
+            ))
+            .unwrap(),
+            axiom
+        );
+        rows.push(declaration("urn:property", "DatatypeProperty"));
+        assert!(matches!(
+            run(read_axiom(&mapped.root, &Graph::new(rows), &limits, &cancel)),
+            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:property"
         ));
     }
 }

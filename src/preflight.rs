@@ -155,11 +155,9 @@ pub(crate) fn validate(
             range: class,
             ..
         } => {
-            if !matches!(property, ObjectPropertyExpression::Named(_))
-                || !matches!(class, ClassExpression::Named(_))
-            {
+            if !matches!(class, ClassExpression::Named(_)) {
                 return Err(MappingError::Unsupported(
-                    "domain or range requires a named property and class",
+                    "object domain or range requires a named class",
                 ));
             }
             input.property(property, 1)?;

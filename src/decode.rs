@@ -142,16 +142,11 @@ impl<R: RdfRead> Decoder<'_, R> {
                 domain: class,
                 annotations: Default::default(),
             },
-            PropertyKind::Object if is_domain => Axiom::ObjectPropertyDomain {
-                property: ObjectPropertyExpression::named(property.clone()),
-                domain: class,
-                annotations: Default::default(),
-            },
-            PropertyKind::Object => Axiom::ObjectPropertyRange {
-                property: ObjectPropertyExpression::named(property.clone()),
-                range: class,
-                annotations: Default::default(),
-            },
+            PropertyKind::Object => object_property_schema(
+                ObjectPropertyExpression::named(property.clone()),
+                class,
+                is_domain,
+            ),
         })
     }
 
@@ -299,6 +294,26 @@ impl<R: RdfRead> Decoder<'_, R> {
         })
     }
 }
+fn object_property_schema(
+    property: ObjectPropertyExpression,
+    class: ClassExpression,
+    is_domain: bool,
+) -> Axiom {
+    if is_domain {
+        Axiom::ObjectPropertyDomain {
+            property,
+            domain: class,
+            annotations: Default::default(),
+        }
+    } else {
+        Axiom::ObjectPropertyRange {
+            property,
+            range: class,
+            annotations: Default::default(),
+        }
+    }
+}
+
 pub(crate) fn optional<'a>(
     rows: &'a [Triple],
     ns: &str,
@@ -379,18 +394,23 @@ pub async fn read_axiom<R: RdfRead>(
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
     } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
-        let (Subject::Iri(property), Term::Iri(target)) = (root.subject(), root.object()) else {
+        let Term::Iri(target) = root.object() else {
             return Err(
-                MappingError::Unsupported("domain or range requires named operands").into(),
+                MappingError::Unsupported("domain or range requires a named target").into(),
             );
         };
-        decoder
-            .named_property_domain_or_range(
-                property,
-                target,
-                root.predicate() == &iri(RDFS, "domain"),
-            )
-            .await?
+        let is_domain = root.predicate() == &iri(RDFS, "domain");
+        if let Subject::Iri(property) = root.subject() {
+            decoder
+                .named_property_domain_or_range(property, target, is_domain)
+                .await?
+        } else {
+            let property = decoder.property(&term(root.subject()), 1).await?;
+            let class = decoder
+                .expression(Term::Iri(target.clone()), 1, &mut Vec::new())
+                .await?;
+            object_property_schema(property, class, is_domain)
+        }
     } else if root.predicate() == &iri(RDF, "type") {
         let class = match root.object() {
             Term::Iri(value) => crate::assertions::characteristic_type(value),
