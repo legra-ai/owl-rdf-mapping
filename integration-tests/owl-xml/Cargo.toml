@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 owl-rdf-mapping = { path = "../.." }
-owl-xml-codec = { git = "https://github.com/legra-ai/owl-xml-codec", rev = "1834e25648188cc7ac44e8de827a7eb9bb22cca0" }
+owl-xml-codec = { git = "https://github.com/legra-ai/owl-xml-codec", rev = "b105da7a4bec521ae5397d882d3b22215b788502" }
 iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.29"
 rdf-structural-model = "0.7.32"
