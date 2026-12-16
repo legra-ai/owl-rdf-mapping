@@ -374,7 +374,12 @@ async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf()
         <Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#integer">001</Literal>
       </DataHasValue></SubClassOf>
       <SubClassOf><Class IRI="urn:C"/><DataSomeValuesFrom><DataProperty IRI="urn:code"/>
-        <Datatype IRI="http://www.w3.org/2001/XMLSchema#integer"/>
+        <DataIntersectionOf>
+          <Datatype IRI="http://www.w3.org/2001/XMLSchema#integer"/>
+          <DataComplementOf><DataOneOf>
+            <Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#integer">000</Literal>
+          </DataOneOf></DataComplementOf>
+        </DataIntersectionOf>
       </DataSomeValuesFrom></SubClassOf>
     </Ontology>"#;
     let mut roots = Vec::new();

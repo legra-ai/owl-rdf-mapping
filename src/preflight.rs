@@ -3,7 +3,7 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, Individual,
+    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, DataRange, Individual,
     ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets};
@@ -44,6 +44,39 @@ impl Input<'_> {
             }
         }
     }
+    fn data_range(&mut self, range: &DataRange, depth: usize) -> Result<(), MappingError> {
+        self.budget.node(depth)?;
+        match range {
+            DataRange::Datatype(iri) => self.iri(iri),
+            DataRange::DataIntersectionOf(members) | DataRange::DataUnionOf(members) => {
+                for member in members.as_slice() {
+                    self.data_range(member, depth + 1)?;
+                }
+                Ok(())
+            }
+            DataRange::DataComplementOf(range) => self.data_range(range, depth + 1),
+            DataRange::DataOneOf(values) => {
+                for value in values.as_slice() {
+                    self.budget.node(depth + 1)?;
+                    self.literal(value)?;
+                }
+                Ok(())
+            }
+            DataRange::DatatypeRestriction {
+                datatype,
+                restrictions,
+            } => {
+                self.budget.node(depth + 1)?;
+                self.iri(datatype)?;
+                for facet in restrictions.as_slice() {
+                    self.budget.node(depth + 1)?;
+                    self.iri(facet.facet())?;
+                    self.literal(facet.value())?;
+                }
+                Ok(())
+            }
+        }
+    }
     fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<(), MappingError> {
         self.budget.node(depth)?;
         match e {
@@ -61,20 +94,13 @@ impl Input<'_> {
                 self.individual(individual, depth + 1)
             }
             ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
-            ClassExpression::DataSomeValuesFrom {
-                properties,
-                range: owl_structural_model::DataRange::Datatype(datatype),
-            }
-            | ClassExpression::DataAllValuesFrom {
-                properties,
-                range: owl_structural_model::DataRange::Datatype(datatype),
-            } => {
+            ClassExpression::DataSomeValuesFrom { properties, range }
+            | ClassExpression::DataAllValuesFrom { properties, range } => {
                 for property in properties.as_slice() {
                     self.budget.node(depth + 1)?;
                     self.iri(property)?;
                 }
-                self.budget.node(depth + 1)?;
-                self.iri(datatype)
+                self.data_range(range, depth + 1)
             }
             ClassExpression::DataHasValue { property, value } => {
                 self.budget.node(depth + 1)?;
@@ -193,16 +219,18 @@ pub(crate) fn validate(
             property,
             domain: ClassExpression::Named(target),
             ..
-        }
-        | Axiom::DataPropertyRange {
-            property,
-            range: owl_structural_model::DataRange::Datatype(target),
-            ..
         } => {
             for operand in [property, target] {
                 input.budget.node(1)?;
                 input.iri(operand)?;
             }
+        }
+        Axiom::DataPropertyRange {
+            property, range, ..
+        } => {
+            input.budget.node(1)?;
+            input.iri(property)?;
+            input.data_range(range, 1)?;
         }
         Axiom::AnnotationPropertyDomain {
             property,
