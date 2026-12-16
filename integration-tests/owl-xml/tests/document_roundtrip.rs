@@ -367,12 +367,15 @@ async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
 }
 
 #[tokio::test]
-async fn data_value_restriction_preserves_lexical_literal_through_rdf() {
+async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf() {
     let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
       <Declaration><DataProperty IRI="urn:code"/></Declaration>
       <SubClassOf><Class IRI="urn:C"/><DataHasValue><DataProperty IRI="urn:code"/>
         <Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#integer">001</Literal>
       </DataHasValue></SubClassOf>
+      <SubClassOf><Class IRI="urn:C"/><DataSomeValuesFrom><DataProperty IRI="urn:code"/>
+        <Datatype IRI="http://www.w3.org/2001/XMLSchema#integer"/>
+      </DataSomeValuesFrom></SubClassOf>
     </Ontology>"#;
     let mut roots = Vec::new();
     let mut graph = Graph(Vec::new());
@@ -398,7 +401,7 @@ async fn data_value_restriction_preserves_lexical_literal_through_rdf() {
     })
     .await
     .unwrap();
-    assert_eq!(roots.len(), 2);
+    assert_eq!(roots.len(), 3);
     assert!(graph.0.iter().any(|row| row.predicate().as_str()
         == "http://www.w3.org/2002/07/owl#hasValue"
         && matches!(row.object(), Term::Literal(value) if value.lexical() == "001")));

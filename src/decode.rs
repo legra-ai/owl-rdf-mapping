@@ -127,32 +127,10 @@ impl<R: RdfRead> Decoder<'_, R> {
             });
         }
         if matches!(kind, PropertyKind::Data) && !is_domain {
-            self.budget.node(1)?;
-            let types = self
-                .rows(Pattern {
-                    subject: Some(Subject::Iri(target.clone())),
-                    predicate: Some(iri(RDF, "type")),
-                    object: None,
-                })
-                .await?;
-            let datatype = target == &iri(RDFS, "Literal")
-                || owl_structural_model::OwlDatatype::from_iri(target).is_some()
-                || types
-                    .iter()
-                    .any(|row| row.object() == &Term::Iri(iri(RDFS, "Datatype")));
-            if !datatype
-                || types
-                    .iter()
-                    .any(|row| row.object() == &Term::Iri(iri(OWL, "Class")))
-            {
-                return Err(MappingError::Malformed(
-                    "data range requires an unambiguous named datatype",
-                )
-                .into());
-            }
+            let range = self.named_data_range(&Term::Iri(target.clone()), 1).await?;
             return Ok(Axiom::DataPropertyRange {
                 property: property.clone(),
-                range: DataRange::Datatype(target.clone()),
+                range,
                 annotations: Default::default(),
             });
         }
@@ -172,6 +150,91 @@ impl<R: RdfRead> Decoder<'_, R> {
                 is_domain,
             )
         })
+    }
+
+    async fn named_data_range(
+        &mut self,
+        value: &Term,
+        depth: usize,
+    ) -> Result<DataRange, ReadError<R::Error>> {
+        self.budget.node(depth)?;
+        let Term::Iri(datatype) = value else {
+            return Err(
+                MappingError::Unsupported("data restriction requires a named datatype").into(),
+            );
+        };
+        let types = self
+            .rows(Pattern {
+                subject: Some(Subject::Iri(datatype.clone())),
+                predicate: Some(iri(RDF, "type")),
+                object: None,
+            })
+            .await?;
+        let known = datatype == &iri(RDFS, "Literal")
+            || owl_structural_model::OwlDatatype::from_iri(datatype).is_some()
+            || types
+                .iter()
+                .any(|row| row.object() == &Term::Iri(iri(RDFS, "Datatype")));
+        if !known
+            || types
+                .iter()
+                .any(|row| row.object() == &Term::Iri(iri(OWL, "Class")))
+        {
+            return Err(MappingError::Malformed(
+                "data range requires an unambiguous named datatype",
+            )
+            .into());
+        }
+        Ok(DataRange::Datatype(datatype.clone()))
+    }
+
+    async fn data_quantifier(
+        &mut self,
+        properties: Vec<Iri<String>>,
+        value: &Term,
+        some: bool,
+        depth: usize,
+    ) -> Result<ClassExpression, ReadError<R::Error>> {
+        let range = self.named_data_range(value, depth).await?;
+        let build = if some {
+            ClassExpression::data_some_values_from
+        } else {
+            ClassExpression::data_all_values_from
+        };
+        build(properties, range).map_err(|_| {
+            MappingError::Malformed("data restriction requires at least one property").into()
+        })
+    }
+
+    async fn data_properties(
+        &mut self,
+        head: &Term,
+        depth: usize,
+    ) -> Result<Vec<Iri<String>>, ReadError<R::Error>> {
+        let mut tail = head.clone();
+        let mut visited = Vec::new();
+        let mut properties = Vec::new();
+        while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+            self.budget.node(depth)?;
+            let Term::Iri(property) = member else {
+                return Err(
+                    MappingError::Malformed("data property list member must be IRI").into(),
+                );
+            };
+            if !matches!(
+                self.property_kind(&property).await?,
+                crate::assertions::PropertyKind::Data
+            ) {
+                return Err(MappingError::PropertyTyping(property.to_string()).into());
+            }
+            properties.push(property);
+        }
+        if properties.is_empty() {
+            return Err(
+                MappingError::Malformed("data restriction requires at least one property").into(),
+            );
+        }
+        Ok(properties)
     }
 
     pub async fn property(
@@ -236,6 +299,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 &[
                     (RDF, "type"),
                     (OWL, "onProperty"),
+                    (OWL, "onProperties"),
                     (OWL, "someValuesFrom"),
                     (OWL, "allValuesFrom"),
                     (OWL, "hasValue"),
@@ -245,11 +309,54 @@ impl<R: RdfRead> Decoder<'_, R> {
             if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
                 return Err(MappingError::Malformed("restriction type required").into());
             }
-            let property = one(&rows, OWL, "onProperty")?;
+            let property = optional(&rows, OWL, "onProperty")?;
+            let properties = optional(&rows, OWL, "onProperties")?;
             let some = optional(&rows, OWL, "someValuesFrom")?;
             let all = optional(&rows, OWL, "allValuesFrom")?;
             let value = optional(&rows, OWL, "hasValue")?;
             let has_self = optional(&rows, OWL, "hasSelf")?;
+            let quantifier = match (some, all, value, has_self) {
+                (Some(filler), None, None, None) => Some((filler, true)),
+                (None, Some(filler), None, None) => Some((filler, false)),
+                _ => None,
+            };
+            if let Some(list) = properties {
+                let Some((filler, existential)) = quantifier.filter(|_| property.is_none()) else {
+                    return Err(MappingError::Malformed(
+                        "onProperties requires a single data quantifier and no onProperty",
+                    )
+                    .into());
+                };
+                let members = self.data_properties(list, depth + 1).await?;
+                let expression = self
+                    .data_quantifier(members, filler, existential, depth + 1)
+                    .await?;
+                path.pop();
+                return Ok(expression);
+            }
+            let property =
+                property.ok_or(MappingError::Malformed("required mapping triple missing"))?;
+            let typed_property =
+                if let (Some((filler, existential)), Term::Iri(name)) = (quantifier, property) {
+                    self.budget.node(depth + 1)?;
+                    match self.property_kind(name).await? {
+                        crate::assertions::PropertyKind::Data => {
+                            let expression = self
+                                .data_quantifier(vec![name.clone()], filler, existential, depth + 1)
+                                .await?;
+                            path.pop();
+                            return Ok(expression);
+                        }
+                        crate::assertions::PropertyKind::Object => {
+                            Some(ObjectPropertyExpression::named(name.clone()))
+                        }
+                        crate::assertions::PropertyKind::Annotation => {
+                            return Err(MappingError::PropertyTyping(name.to_string()).into());
+                        }
+                    }
+                } else {
+                    None
+                };
             if let (None, None, Some(Term::Literal(value)), None) = (some, all, value, has_self) {
                 use crate::assertions::PropertyKind;
                 self.budget.node(depth + 1)?;
@@ -275,7 +382,10 @@ impl<R: RdfRead> Decoder<'_, R> {
                     value.clone(),
                 ));
             }
-            let property = self.property(property, depth + 1).await?;
+            let property = match typed_property {
+                Some(property) => property,
+                None => self.property(property, depth + 1).await?,
+            };
             let expression = match (some, all, value, has_self) {
                 (Some(v), None, None, None) => ClassExpression::object_some_values_from(
                     property,

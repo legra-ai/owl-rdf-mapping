@@ -61,6 +61,21 @@ impl Input<'_> {
                 self.individual(individual, depth + 1)
             }
             ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
+            ClassExpression::DataSomeValuesFrom {
+                properties,
+                range: owl_structural_model::DataRange::Datatype(datatype),
+            }
+            | ClassExpression::DataAllValuesFrom {
+                properties,
+                range: owl_structural_model::DataRange::Datatype(datatype),
+            } => {
+                for property in properties.as_slice() {
+                    self.budget.node(depth + 1)?;
+                    self.iri(property)?;
+                }
+                self.budget.node(depth + 1)?;
+                self.iri(datatype)
+            }
             ClassExpression::DataHasValue { property, value } => {
                 self.budget.node(depth + 1)?;
                 self.iri(property)?;
