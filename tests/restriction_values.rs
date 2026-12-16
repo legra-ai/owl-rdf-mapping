@@ -195,3 +195,40 @@ fn has_value_preserves_scoped_anonymous_individuals() {
                 && row.object() == &Term::BlankNode(blank.clone()))
     );
 }
+
+#[test]
+fn data_has_value_preserves_literal_identity_and_requires_local_data_property_type() {
+    let value = Literal::typed("001", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap();
+    let expected = sub_class(ClassExpression::data_has_value(iri("urn:p"), value.clone()));
+    let (root, graph) = fixture("hasValue", Term::Literal(value.clone()), "DatatypeProperty");
+    assert_eq!(decode(&root, &graph).unwrap(), expected);
+
+    let mapped = map_axiom(
+        &expected,
+        iri("urn:fresh"),
+        &Limits::default(),
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert!(mapped.triples.contains(&triple(
+        Subject::try_from(mapped.root.object().clone()).unwrap(),
+        OWL,
+        "hasValue",
+        Term::Literal(value),
+    )));
+    let mut rows = mapped.triples;
+    assert!(matches!(
+        decode(&mapped.root, &Graph::new(rows.clone())),
+        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+    ));
+    rows.push(declaration("urn:p", "DatatypeProperty"));
+    assert_eq!(
+        decode(&mapped.root, &Graph::new(rows.clone())).unwrap(),
+        expected
+    );
+    rows.push(declaration("urn:p", "ObjectProperty"));
+    assert!(matches!(
+        decode(&mapped.root, &Graph::new(rows)),
+        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+    ));
+}

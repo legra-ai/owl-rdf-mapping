@@ -105,13 +105,18 @@ impl Encoder<'_> {
         ))
     }
 
+    fn restriction_subject(&mut self, depth: usize) -> Result<Subject, MappingError> {
+        let node = self.blank(depth)?;
+        self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Restriction")))?;
+        Ok(node)
+    }
+
     fn restriction_node(
         &mut self,
         property: &ObjectPropertyExpression,
         depth: usize,
     ) -> Result<Subject, MappingError> {
-        let node = self.blank(depth)?;
-        self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Restriction")))?;
+        let node = self.restriction_subject(depth)?;
         let property = self.property(property, depth + 1)?;
         self.edge(&node, OWL, "onProperty", property)?;
         Ok(node)
@@ -151,6 +156,14 @@ impl Encoder<'_> {
                 )?;
                 Ok(term(&node))
             }
+            ClassExpression::DataHasValue { property, value } => {
+                let node = self.restriction_subject(depth)?;
+                self.budget.check(depth + 1)?;
+                self.edge(&node, OWL, "onProperty", Term::Iri(property.clone()))?;
+                self.budget.node(depth + 1)?;
+                self.edge(&node, OWL, "hasValue", Term::Literal(value.clone()))?;
+                Ok(term(&node))
+            }
             ClassExpression::ObjectHasSelf { property } => {
                 let node = self.restriction_node(property, depth)?;
                 let boolean = Literal::typed("true", crate::vocabulary(XSD_BOOLEAN))
@@ -159,7 +172,7 @@ impl Encoder<'_> {
                 Ok(term(&node))
             }
             _ => Err(MappingError::Unsupported(
-                "class expression outside supported object restriction slice",
+                "class expression outside supported restriction slice",
             )),
         }
     }

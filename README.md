@@ -9,8 +9,9 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 ## Supported mapping
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
-operands are named classes or nested object `someValuesFrom`,
-`allValuesFrom`, `hasValue` or `hasSelf` restrictions, and
+operands are named classes, nested object `someValuesFrom`,
+`allValuesFrom`, `hasValue` or `hasSelf` restrictions, or literal data
+`hasValue` restrictions. The mapper also supports
 ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
 assertions on named and scoped anonymous individuals map in both directions.
 `HasKey` also maps in both directions for supported class expressions. The
@@ -101,7 +102,8 @@ owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
 resources when a pending future/cursor is dropped. Implementing `query` by first
 collecting a whole graph violates this contract.
 
-Object/data restrictions have overlapping RDF shapes. Reverse restrictions and
+Object/data restrictions have overlapping RDF shapes. A literal `owl:hasValue`
+requires an unambiguous data-property declaration in the selected graph. Reverse object restrictions and
 chains therefore require an explicit `rdf:type owl:ObjectProperty` declaration
 for each named property; missing, data-property, or conflicting annotation-property
 typing is refused. Class position supplies contextual class interpretation for
