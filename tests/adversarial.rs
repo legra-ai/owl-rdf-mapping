@@ -1,8 +1,8 @@
 //! Independent acceptance oracles for the bounded W3C mapping slice.
+mod support;
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, map_axiom,
-    read_axiom,
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, read_axiom,
 };
 use owl_structural_model::{
     Axiom, ClassExpression, ObjectPropertyChain, ObjectPropertyExpression,
@@ -11,6 +11,7 @@ use owl_structural_model::{
 use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
+use support::map_axiom;
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const OWL: &str = "http://www.w3.org/2002/07/owl#";
 const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";

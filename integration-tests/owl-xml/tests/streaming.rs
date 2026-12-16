@@ -1,6 +1,7 @@
 //! Exercise the public mapper at a real streaming OWL/XML consumer boundary.
 use iri_rfc3987::Iri;
-use owl_rdf_mapping::{CancellationToken, Limits, TripleSink, emit_axiom, map_axiom};
+mod support;
+use owl_rdf_mapping::{CancellationToken, Limits, TripleSink, emit_axiom};
 use owl_xml_codec::{Config, OntologyEvent, read};
 use rdf_structural_model::{Subject, Term, Triple};
 use std::{
@@ -11,6 +12,7 @@ use std::{
     pin::{Pin, pin},
     task::{Context, Poll, Waker},
 };
+use support::map_axiom;
 use tokio::io::{AsyncRead, ReadBuf};
 
 fn iri(value: &str) -> Iri<String> {
@@ -41,7 +43,9 @@ async fn xml_axioms_map_to_shared_rdf_values_without_collecting_the_ontology() {
                 // Each occurrence owns a fresh blank-node scope, including equal axioms.
                 occurrence += 1;
                 let scope = iri(&format!("urn:test:xml-mapping:{occurrence}"));
-                let mapped = map_axiom(&axiom, scope, &limits, &cancellation).unwrap();
+                let mapped = map_axiom(&axiom, scope, &limits, &cancellation)
+                    .await
+                    .unwrap();
                 // Only the test destination collects; mapping retains one axiom at a time.
                 observed.extend(mapped.triples);
             }
@@ -191,8 +195,9 @@ async fn chunked_xml_preserves_partial_progress_on_a_late_error() {
     let ingestion = async {
         read(input, &config(), async |event| {
             if let OntologyEvent::Axiom(axiom) = event {
-                let mapped =
-                    map_axiom(&axiom, iri("urn:test:chunked"), &limits, &cancellation).unwrap();
+                let mapped = map_axiom(&axiom, iri("urn:test:chunked"), &limits, &cancellation)
+                    .await
+                    .unwrap();
                 accepted.extend(mapped.triples);
             }
             Ok::<_, Infallible>(())
@@ -216,7 +221,7 @@ async fn cancelled_mapping_propagates_as_a_typed_consumer_error() {
     let result = read(xml.as_slice(), &config(), async |event| {
         if let OntologyEvent::Axiom(axiom) = event {
             axioms += 1;
-            map_axiom(&axiom, iri("urn:test:cancelled"), &limits, &cancellation)?;
+            map_axiom(&axiom, iri("urn:test:cancelled"), &limits, &cancellation).await?;
         }
         Ok::<_, owl_rdf_mapping::MappingError>(())
     })

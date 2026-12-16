@@ -1,8 +1,9 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, read_axiom};
 use owl_structural_model::{Axiom, Cardinality, ClassExpression, ObjectPropertyExpression};
 use rdf_structural_model::{Literal, Subject, Term};
+use support::map_axiom;
 use support::{Graph, OWL, iri, run, vocab};
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";

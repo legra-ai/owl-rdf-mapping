@@ -1,8 +1,9 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, map_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError};
 use owl_structural_model::{Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term};
+use support::map_axiom;
 use support::{RDFS, iri, triple};
 
 fn axiom(domain: bool, property: ObjectPropertyExpression, class: ClassExpression) -> Axiom {

@@ -67,6 +67,24 @@ impl<R: RdfRead> Decoder<'_, R> {
         }
         Ok(rows)
     }
+    /// Pull rows only until the first match; the cursor is dropped unread after it.
+    pub async fn contains(&mut self, pattern: Pattern) -> Result<bool, ReadError<R::Error>> {
+        self.budget.query()?;
+        let mut cursor = self
+            .reader
+            .query(pattern.clone(), self.budget.limits.max_term_bytes)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        let next = cursor.next().await.map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        let Some(row) = next else { return Ok(false) };
+        self.budget.triple(&row)?;
+        if !pattern.matches(&row) {
+            return Err(MappingError::Malformed("backend returned nonmatching row").into());
+        }
+        Ok(true)
+    }
     pub async fn outgoing(&mut self, node: &Subject) -> Result<Vec<Triple>, ReadError<R::Error>> {
         let mut rows = self
             .rows(Pattern {
@@ -951,13 +969,13 @@ pub async fn read_axiom<R: RdfRead>(
     };
     decoder.budget.triple(root)?;
     let exists = decoder
-        .rows(Pattern {
+        .contains(Pattern {
             subject: Some(root.subject().clone()),
             predicate: Some(root.predicate().clone()),
             object: Some(root.object().clone()),
         })
         .await?;
-    if exists.is_empty() {
+    if !exists {
         return Err(MappingError::Malformed("main triple missing from graph").into());
     }
     if root.predicate() == &iri(RDF, "type")

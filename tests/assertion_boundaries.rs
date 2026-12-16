@@ -1,14 +1,14 @@
 //! Literal identity and bounded work apply to the positive assertion paths.
 mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, ReadError, TripleSink, emit_axiom, map_axiom,
-    read_axiom,
+    CancellationToken, Limits, MappingError, ReadError, TripleSink, emit_axiom, read_axiom,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, Individual,
     ObjectPropertyExpression,
 };
 use rdf_structural_model::{BaseDirection, LanguageTag, Literal, Term, Triple};
+use support::map_axiom;
 use support::*;
 fn data(value: Literal) -> Axiom {
     Axiom::data_property_assertion(iri("urn:d"), Individual::named(iri("urn:a")), value)

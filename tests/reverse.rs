@@ -1,11 +1,12 @@
 //! Rooted subset of W3C Tables 1, 6 and 13, with independent RDF fixtures.
 mod support;
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyChain,
     ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use support::map_axiom;
 use support::*;
 fn some() -> Axiom {
     Axiom::sub_class_of(

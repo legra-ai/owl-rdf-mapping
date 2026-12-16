@@ -200,7 +200,7 @@ pub use bounded::{
     CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
 };
 pub use decode::read_axiom;
-pub use encode::{MappedAxiom, emit_axiom, map_axiom};
+pub use encode::emit_axiom;
 
 mod decode_annotations;
 

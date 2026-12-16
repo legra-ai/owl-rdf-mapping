@@ -1,10 +1,11 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, DataRange,
 };
 use rdf_structural_model::{Subject, Term, Triple};
+use support::map_axiom;
 use support::*;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";

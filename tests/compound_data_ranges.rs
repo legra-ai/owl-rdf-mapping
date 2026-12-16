@@ -1,8 +1,9 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{Axiom, ClassExpression, DataRange, FacetRestriction, OwlLiteral};
 use rdf_structural_model::{Subject, Term};
+use support::map_axiom;
 use support::*;
 
 fn range() -> DataRange {
