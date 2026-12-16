@@ -29,6 +29,13 @@ impl Input<'_> {
     fn iri(&mut self, value: &Iri<String>) -> Result<(), MappingError> {
         self.text(value.as_str())
     }
+    fn individual(&mut self, value: &Individual, depth: usize) -> Result<(), MappingError> {
+        self.budget.node(depth)?;
+        match value {
+            Individual::Named(iri) => self.iri(iri),
+            Individual::Anonymous(blank) => self.blank(blank),
+        }
+    }
     fn property(&mut self, p: &ObjectPropertyExpression, depth: usize) -> Result<(), MappingError> {
         self.budget.node(depth)?;
         match p {
@@ -252,6 +259,28 @@ pub(crate) fn validate(
             input.budget.node(1)?;
             input.literal(target)?;
         }
+        Axiom::NegativeObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => {
+            input.property(property, 2)?;
+            input.individual(source, 2)?;
+            input.individual(target, 2)?;
+        }
+        Axiom::NegativeDataPropertyAssertion {
+            property,
+            source,
+            value,
+            ..
+        } => {
+            input.budget.node(2)?;
+            input.iri(property)?;
+            input.individual(source, 2)?;
+            input.budget.node(2)?;
+            input.literal(value)?;
+        }
         Axiom::AnnotationAssertion {
             property,
             subject,
@@ -314,7 +343,21 @@ pub(crate) fn validate(
             }
         }
     }
-    input.annotation_list(axiom.annotations().as_slice(), 1)
+    input.annotation_list(axiom.annotations().as_slice(), 1)?;
+    if matches!(
+        axiom,
+        Axiom::NegativeObjectPropertyAssertion { .. } | Axiom::NegativeDataPropertyAssertion { .. }
+    ) && axiom
+        .annotations()
+        .as_slice()
+        .iter()
+        .any(|annotation| crate::assertions::negative_field(annotation.property()))
+    {
+        return Err(MappingError::Unsupported(
+            "annotation property collides with negative assertion field",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn check_literal(value: &Literal) -> Result<(), MappingError> {

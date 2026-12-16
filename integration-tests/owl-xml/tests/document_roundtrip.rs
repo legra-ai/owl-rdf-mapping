@@ -273,7 +273,7 @@ async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys(
 }
 
 #[tokio::test]
-async fn codec_support_does_not_turn_negative_assertions_into_rdf_axioms() {
+async fn negative_assertions_round_trip_from_owl_xml_through_selected_rdf_graph() {
     let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
       <NegativeObjectPropertyAssertion>
         <ObjectProperty IRI="urn:p"/>
@@ -288,15 +288,26 @@ async fn codec_support_does_not_turn_negative_assertions_into_rdf_axioms() {
                 *axiom,
                 Axiom::NegativeObjectPropertyAssertion { .. }
             ));
+            let limits = Limits::default();
+            let cancel = CancellationToken::default();
+            let mapped = map_axiom(&axiom, iri("urn:negative"), &limits, &cancel).unwrap();
+            let mut graph = Graph(mapped.triples);
+            let typed = Triple::new(
+                Subject::Iri(iri("urn:p")),
+                iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+                Term::Iri(iri("http://www.w3.org/2002/07/owl#ObjectProperty")),
+            );
             assert!(matches!(
-                map_axiom(
-                    &axiom,
-                    iri("urn:negative"),
-                    &Limits::default(),
-                    &CancellationToken::default()
-                ),
-                Err(MappingError::Unsupported(_))
+                read_axiom(&mapped.root, &graph, &limits, &cancel).await,
+                Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
             ));
+            graph.insert(typed);
+            assert_eq!(
+                read_axiom(&mapped.root, &graph, &limits, &cancel)
+                    .await
+                    .unwrap(),
+                *axiom
+            );
             count += 1;
         }
         Ok::<_, Infallible>(())

@@ -82,6 +82,29 @@ impl Encoder<'_> {
             }
         }
     }
+    fn negative_assertion(
+        &mut self,
+        source: &Individual,
+        property: Term,
+        target_field: &str,
+        target: Term,
+    ) -> Result<Triple, MappingError> {
+        let node = self.blank(1)?;
+        self.edge(
+            &node,
+            OWL,
+            "sourceIndividual",
+            crate::assertions::individual_term(source),
+        )?;
+        self.edge(&node, OWL, "assertionProperty", property)?;
+        self.edge(&node, OWL, target_field, target)?;
+        Ok(Triple::new(
+            node,
+            iri(RDF, "type"),
+            Term::Iri(iri(OWL, "NegativePropertyAssertion")),
+        ))
+    }
+
     fn restriction_node(
         &mut self,
         property: &ObjectPropertyExpression,
@@ -397,6 +420,31 @@ pub fn map_axiom(
             property.clone(),
             Term::Literal(target.clone()),
         ),
+        Axiom::NegativeObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => {
+            let property = encoder.property(property, 2)?;
+            encoder.negative_assertion(
+                source,
+                property,
+                "targetIndividual",
+                crate::assertions::individual_term(target),
+            )?
+        }
+        Axiom::NegativeDataPropertyAssertion {
+            property,
+            source,
+            value,
+            ..
+        } => encoder.negative_assertion(
+            source,
+            Term::Iri(property.clone()),
+            "targetValue",
+            Term::Literal(value.clone()),
+        )?,
         Axiom::AnnotationAssertion {
             property,
             subject,
@@ -465,7 +513,15 @@ pub fn map_axiom(
     };
     encoder.push(root.clone())?;
     if !axiom.annotations().is_empty() {
-        let node = encoder.reify(&root, "Axiom", 1)?;
+        let node = if matches!(
+            axiom,
+            Axiom::NegativeObjectPropertyAssertion { .. }
+                | Axiom::NegativeDataPropertyAssertion { .. }
+        ) {
+            root.subject().clone()
+        } else {
+            encoder.reify(&root, "Axiom", 1)?
+        };
         encoder.annotations(&node, axiom.annotations().as_slice(), 1)?;
     }
     Ok(MappedAxiom {

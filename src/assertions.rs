@@ -1,11 +1,11 @@
 //! Positive assertion typing and the non-injective RDF inverse normalization.
-use crate::decode::Decoder;
+use crate::decode::{Decoder, one, optional};
 use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    AnnotationSubject, AnnotationValue, Axiom, EntityKind, Individual, ObjectPropertyExpression,
-    VocabularyTerm,
+    AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, EntityKind, Individual,
+    ObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -25,9 +25,15 @@ pub(crate) fn declaration_kind(value: &Iri<String>) -> Option<EntityKind> {
 pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
     declaration_kind(value).is_some()
         || characteristic_type(value).is_some()
-        || ["Restriction", "Axiom", "Annotation", "Ontology"]
-            .iter()
-            .any(|v| value == &iri(OWL, v))
+        || [
+            "Restriction",
+            "Axiom",
+            "Annotation",
+            "Ontology",
+            "NegativePropertyAssertion",
+        ]
+        .iter()
+        .any(|v| value == &iri(OWL, v))
         || value == &iri(RDF, "List")
 }
 pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingError> {
@@ -78,6 +84,37 @@ pub(crate) fn named_individual(value: &Individual) -> Result<&Iri<String>, Mappi
         }
     }
 }
+pub(crate) fn individual_term(value: &Individual) -> Term {
+    match value {
+        Individual::Named(iri) => Term::Iri(iri.clone()),
+        Individual::Anonymous(blank) => Term::BlankNode(blank.clone()),
+    }
+}
+
+fn individual(value: &Term) -> Result<Individual, MappingError> {
+    match value {
+        Term::Iri(iri) => Ok(Individual::Named(iri.clone())),
+        Term::BlankNode(blank) => Ok(Individual::Anonymous(blank.clone())),
+        _ => Err(MappingError::Malformed(
+            "negative assertion requires an individual",
+        )),
+    }
+}
+
+pub(crate) const NEGATIVE_FIELDS: [&str; 4] = [
+    "sourceIndividual",
+    "assertionProperty",
+    "targetIndividual",
+    "targetValue",
+];
+
+pub(crate) fn negative_field(predicate: &Iri<String>) -> bool {
+    predicate
+        .as_str()
+        .strip_prefix(OWL)
+        .is_some_and(|name| NEGATIVE_FIELDS.contains(&name))
+}
+
 pub(crate) enum PropertyKind {
     Object,
     Data,
@@ -113,6 +150,72 @@ pub(crate) fn object_property_characteristic(
 }
 
 impl<R: RdfRead> Decoder<'_, R> {
+    pub(crate) async fn negative_assertion(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+        let node = self.main.subject();
+        if !matches!(node, Subject::BlankNode(_)) {
+            return Err(
+                MappingError::Malformed("negative assertion descriptor must be blank").into(),
+            );
+        }
+        self.budget.node(1)?;
+        let rows = self
+            .rows(Pattern {
+                subject: Some(node.clone()),
+                ..Pattern::default()
+            })
+            .await?;
+        if one(&rows, RDF, "type")? != self.main.object() {
+            return Err(MappingError::Malformed("wrong negative assertion descriptor type").into());
+        }
+        self.budget.node(2)?;
+        let source = individual(one(&rows, OWL, "sourceIndividual")?)?;
+        let property = one(&rows, OWL, "assertionProperty")?;
+        self.budget.node(2)?;
+        let axiom = match (
+            optional(&rows, OWL, "targetIndividual")?,
+            optional(&rows, OWL, "targetValue")?,
+        ) {
+            (Some(target), None) => {
+                let target = individual(target)?;
+                let property = self.property(property, 2).await?;
+                Axiom::negative_object_property_assertion(property, source, target)
+            }
+            (None, Some(Term::Literal(value))) => {
+                let Term::Iri(property) = property else {
+                    return Err(MappingError::Malformed(
+                        "negative data assertion property must be IRI",
+                    )
+                    .into());
+                };
+                self.budget.node(2)?;
+                if !matches!(self.property_kind(property).await?, PropertyKind::Data) {
+                    return Err(MappingError::PropertyTyping(property.to_string()).into());
+                }
+                crate::preflight::check_literal(value)?;
+                Axiom::NegativeDataPropertyAssertion {
+                    property: property.clone(),
+                    source,
+                    value: value.clone(),
+                    annotations: AxiomAnnotations::empty(),
+                }
+            }
+            _ => {
+                return Err(MappingError::Malformed(
+                    "negative assertion requires exactly one well-typed target",
+                )
+                .into());
+            }
+        };
+        let mut path = vec![node.clone()];
+        let mut annotations = Vec::new();
+        for row in rows {
+            if row.predicate() != &iri(RDF, "type") && !negative_field(row.predicate()) {
+                annotations.push(self.attached_annotation(&row, 1, &mut path).await?);
+            }
+        }
+        Ok(axiom.with_annotations(AxiomAnnotations::new(annotations)))
+    }
+
     pub(crate) async fn named_property_characteristic(
         &mut self,
         property: &Iri<String>,

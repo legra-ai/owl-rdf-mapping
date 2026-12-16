@@ -1,7 +1,7 @@
 //! Checked OWL axiom and nested annotation reification.
 use crate::decode::{Decoder, one};
 use crate::encode::{OWL, RDF, iri, structural_predicate, term};
-use crate::{MappingError, Pattern, RdfRead};
+use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term, Triple};
 impl<R: RdfRead> Decoder<'_, R> {
@@ -74,19 +74,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 {
                     continue;
                 }
-                if structural_predicate(row.predicate()) {
-                    return Err(MappingError::Unsupported(
-                        "structural predicate on annotation descriptor",
-                    )
-                    .into());
-                }
-                self.budget.node(depth)?;
-                let value = crate::assertions::annotation_value(row.object())?;
-                let nested = self
-                    .annotations(&row, "Annotation", depth + 1, path)
-                    .await?;
-                annotations
-                    .push(Annotation::new(row.predicate().clone(), value).with_annotations(nested));
+                annotations.push(self.attached_annotation(&row, depth, path).await?);
             }
             path.pop();
             if annotations.is_empty() {
@@ -94,5 +82,21 @@ impl<R: RdfRead> Decoder<'_, R> {
             }
             Ok(AxiomAnnotations::new(annotations))
         })
+    }
+    pub(crate) async fn attached_annotation(
+        &mut self,
+        row: &Triple,
+        depth: usize,
+        path: &mut Vec<Subject>,
+    ) -> Result<Annotation, ReadError<R::Error>> {
+        if structural_predicate(row.predicate()) {
+            return Err(
+                MappingError::Unsupported("structural predicate on annotation descriptor").into(),
+            );
+        }
+        self.budget.node(depth)?;
+        let value = crate::assertions::annotation_value(row.object())?;
+        let nested = self.annotations(row, "Annotation", depth + 1, path).await?;
+        Ok(Annotation::new(row.predicate().clone(), value).with_annotations(nested))
     }
 }
