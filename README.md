@@ -15,7 +15,9 @@ ordered subobject-property chains. Positive class, object-property and data-prop
 assertions on named individuals map in both directions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
-The forward mapper also supports named object-property domains and ranges.
+Named object-property domains and ranges map in both directions. Reverse
+mapping requires an explicit object-property declaration and a named
+class IRI with no datatype interpretation.
 Named object-property characteristics and functional named data properties
 round-trip, including axiom annotations.
 Axiom annotations and recursively annotated annotations use the standard
@@ -110,7 +112,7 @@ Declaration-type `rdf:type` objects are interpreted as declarations. Forward
 class assertions using those reserved types or structural descriptor types are
 refused because their RDF would collide with another mapping rule. Similarly,
 assertion predicates that coincide with the main structural dispatch predicates
-(`rdf:type`, `rdfs:subClassOf`, `owl:propertyChainAxiom`) are refused. The forward
+(`rdf:type`, `rdfs:subClassOf`, `rdfs:domain`, `rdfs:range`, `owl:propertyChainAxiom`) are refused. The forward
 mapper does not invent declaration context for assertions.
 
 Structural nodes are checked for missing, multiple distinct or unsupported

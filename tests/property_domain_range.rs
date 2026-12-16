@@ -97,3 +97,109 @@ fn reports_inverse_properties_and_complex_classes_as_unsupported() {
         ));
     }
 }
+
+#[test]
+fn decodes_named_object_domains_and_ranges_with_annotations() {
+    use owl_rdf_mapping::read_axiom;
+    use owl_structural_model::{Annotation, AnnotationValue};
+    use support::{Graph, declaration, run};
+
+    for is_domain in [true, false] {
+        let axiom = axiom(
+            is_domain,
+            ObjectPropertyExpression::named(iri("urn:property")),
+            ClassExpression::named(iri("urn:class")),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("urn:annotation"),
+            AnnotationValue::Iri(iri("urn:note")),
+        )]));
+        let limits = Limits::default();
+        let cancel = CancellationToken::default();
+        let mapped = map_axiom(&axiom, iri("urn:scope"), &limits, &cancel).unwrap();
+        let mut rows = mapped.triples;
+        rows.push(declaration("urn:property", "ObjectProperty"));
+        assert_eq!(
+            run(read_axiom(
+                &mapped.root,
+                &Graph::new(rows),
+                &limits,
+                &cancel
+            ))
+            .unwrap(),
+            axiom
+        );
+    }
+}
+
+#[test]
+fn refuses_wrong_property_typing_and_datatype_classes() {
+    use owl_rdf_mapping::{ReadError, read_axiom};
+    use support::{Graph, declaration, run};
+
+    let root = triple(
+        Subject::Iri(iri("urn:property")),
+        RDFS,
+        "range",
+        Term::Iri(iri("urn:class")),
+    );
+    for kind in [None, Some("DatatypeProperty"), Some("AnnotationProperty")] {
+        let mut rows = vec![root.clone()];
+        rows.extend(kind.map(|kind| declaration("urn:property", kind)));
+        let error = run(read_axiom(
+            &root,
+            &Graph::new(rows),
+            &Limits::default(),
+            &CancellationToken::default(),
+        ))
+        .unwrap_err();
+        assert!(
+            matches!(error, ReadError::Mapping(MappingError::PropertyTyping(_))),
+            "{error:?}"
+        );
+    }
+    let rows = vec![
+        root.clone(),
+        declaration("urn:property", "ObjectProperty"),
+        triple(
+            Subject::Iri(iri("urn:class")),
+            support::RDF,
+            "type",
+            Term::Iri(iri(&format!("{RDFS}Datatype"))),
+        ),
+    ];
+    assert!(matches!(
+        run(read_axiom(
+            &root,
+            &Graph::new(rows),
+            &Limits::default(),
+            &CancellationToken::default()
+        )),
+        Err(ReadError::Mapping(MappingError::Malformed(
+            "datatype used as class expression"
+        )))
+    ));
+}
+
+#[test]
+fn rejects_assertions_whose_predicates_collide_with_domain_range_mapping() {
+    use owl_structural_model::Individual;
+    for local in ["domain", "range"] {
+        let axiom: Axiom = Axiom::object_property_assertion(
+            ObjectPropertyExpression::named(iri(&format!("{RDFS}{local}"))),
+            Individual::Named(iri("urn:p")),
+            Individual::Named(iri("urn:c")),
+        );
+        assert!(matches!(
+            map_axiom(
+                &axiom,
+                iri("urn:scope"),
+                &Limits::default(),
+                &CancellationToken::default()
+            ),
+            Err(MappingError::Unsupported(
+                "assertion predicate collides with a structural mapping rule"
+            ))
+        ));
+    }
+}

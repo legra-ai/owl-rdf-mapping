@@ -282,6 +282,32 @@ pub async fn read_axiom<R: RdfRead>(
         let sup = decoder.property(&term(root.subject()), 1).await?;
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
+    } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
+        let (Subject::Iri(property), Term::Iri(_)) = (root.subject(), root.object()) else {
+            return Err(MappingError::Unsupported(
+                "domain or range requires a named property and class",
+            )
+            .into());
+        };
+        decoder.budget.node(1)?;
+        decoder.object_property(property).await?;
+        let property = ObjectPropertyExpression::named(property.clone());
+        let class = decoder
+            .expression(root.object().clone(), 1, &mut Vec::new())
+            .await?;
+        if root.predicate() == &iri(RDFS, "domain") {
+            Axiom::ObjectPropertyDomain {
+                property,
+                domain: class,
+                annotations: Default::default(),
+            }
+        } else {
+            Axiom::ObjectPropertyRange {
+                property,
+                range: class,
+                annotations: Default::default(),
+            }
+        }
     } else if root.predicate() == &iri(RDF, "type") {
         let Subject::Iri(name) = root.subject() else {
             return Err(MappingError::Malformed("declaration requires named entity").into());
