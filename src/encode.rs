@@ -371,9 +371,15 @@ pub fn map_axiom(
             .triple
         }
         _ => {
-            let (property, class) = crate::named_characteristic(axiom).ok_or(
+            let (property, class) = crate::characteristic(axiom).ok_or(
                 MappingError::Unsupported("axiom outside supported mapping slice"),
             )?;
+            let property = match property {
+                crate::CharacteristicProperty::Object(property) => {
+                    subject(&encoder.property(property, 1)?)?
+                }
+                crate::CharacteristicProperty::Data(property) => Subject::Iri(property.clone()),
+            };
             crate::characteristic_triple(property, class)
         }
     };

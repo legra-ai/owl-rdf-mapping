@@ -378,19 +378,28 @@ pub async fn read_axiom<R: RdfRead>(
             )
             .await?
     } else if root.predicate() == &iri(RDF, "type") {
-        let Subject::Iri(name) = root.subject() else {
-            return Err(MappingError::Malformed("declaration requires named entity").into());
+        let class = match root.object() {
+            Term::Iri(value) => crate::assertions::characteristic_type(value),
+            _ => None,
         };
-        if let Term::Iri(value) = root.object() {
-            if let Some(kind) = crate::assertions::declaration_kind(value) {
-                Axiom::declaration(Entity::new(kind, name.clone()))
-            } else if let Some(class) = crate::assertions::characteristic_type(value) {
+        if let Some(class) = class {
+            if let Subject::Iri(name) = root.subject() {
                 decoder.named_property_characteristic(name, class).await?
+            } else {
+                let property = decoder.property(&term(root.subject()), 1).await?;
+                crate::assertions::object_property_characteristic(property, class)?
+            }
+        } else {
+            let Subject::Iri(name) = root.subject() else {
+                return Err(MappingError::Malformed("declaration requires named entity").into());
+            };
+            if let Term::Iri(value) = root.object()
+                && let Some(kind) = crate::assertions::declaration_kind(value)
+            {
+                Axiom::declaration(Entity::new(kind, name.clone()))
             } else {
                 decoder.positive_assertion(root).await?
             }
-        } else {
-            decoder.positive_assertion(root).await?
         }
     } else {
         decoder.positive_assertion(root).await?

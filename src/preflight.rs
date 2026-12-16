@@ -250,11 +250,16 @@ pub(crate) fn validate(
             }
         }
         _ => {
-            let (property, _) = crate::named_characteristic(axiom).ok_or(
-                MappingError::Unsupported("axiom outside supported mapping slice"),
-            )?;
-            input.budget.node(1)?;
-            input.iri(property)?;
+            let (property, _) = crate::characteristic(axiom).ok_or(MappingError::Unsupported(
+                "axiom outside supported mapping slice",
+            ))?;
+            match property {
+                crate::CharacteristicProperty::Object(property) => input.property(property, 1)?,
+                crate::CharacteristicProperty::Data(property) => {
+                    input.budget.node(1)?;
+                    input.iri(property)?;
+                }
+            }
         }
     }
     input.annotation_list(axiom.annotations().as_slice(), 1)
