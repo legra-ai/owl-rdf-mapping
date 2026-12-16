@@ -4,8 +4,8 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, Entity, Individual, ObjectPropertyChain, ObjectPropertyExpression,
-    SubObjectPropertyExpression, VocabularyTerm,
+    Axiom, ClassExpression, DataRange, Entity, Individual, ObjectPropertyChain,
+    ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -61,6 +61,67 @@ impl<R: RdfRead> Decoder<'_, R> {
             Err(MappingError::PropertyTyping(property.to_string()).into())
         }
     }
+    async fn named_property_domain_or_range(
+        &mut self,
+        property: &Iri<String>,
+        target: &Iri<String>,
+        is_domain: bool,
+    ) -> Result<Axiom, ReadError<R::Error>> {
+        use crate::assertions::PropertyKind;
+        self.budget.node(1)?;
+        let kind = self.property_kind(property).await?;
+        if matches!(kind, PropertyKind::Data) && !is_domain {
+            self.budget.node(1)?;
+            let types = self
+                .rows(Pattern {
+                    subject: Some(Subject::Iri(target.clone())),
+                    predicate: Some(iri(RDF, "type")),
+                    object: None,
+                })
+                .await?;
+            let datatype = target == &iri(RDFS, "Literal")
+                || owl_structural_model::OwlDatatype::from_iri(target).is_some()
+                || types
+                    .iter()
+                    .any(|row| row.object() == &Term::Iri(iri(RDFS, "Datatype")));
+            if !datatype
+                || types
+                    .iter()
+                    .any(|row| row.object() == &Term::Iri(iri(OWL, "Class")))
+            {
+                return Err(MappingError::Malformed(
+                    "data range requires an unambiguous named datatype",
+                )
+                .into());
+            }
+            return Ok(Axiom::DataPropertyRange {
+                property: property.clone(),
+                range: DataRange::Datatype(target.clone()),
+                annotations: Default::default(),
+            });
+        }
+        let class = self
+            .expression(Term::Iri(target.clone()), 1, &mut Vec::new())
+            .await?;
+        Ok(match kind {
+            PropertyKind::Data => Axiom::DataPropertyDomain {
+                property: property.clone(),
+                domain: class,
+                annotations: Default::default(),
+            },
+            PropertyKind::Object if is_domain => Axiom::ObjectPropertyDomain {
+                property: ObjectPropertyExpression::named(property.clone()),
+                domain: class,
+                annotations: Default::default(),
+            },
+            PropertyKind::Object => Axiom::ObjectPropertyRange {
+                property: ObjectPropertyExpression::named(property.clone()),
+                range: class,
+                annotations: Default::default(),
+            },
+        })
+    }
+
     pub async fn property(
         &mut self,
         value: &Term,
@@ -304,31 +365,18 @@ pub async fn read_axiom<R: RdfRead>(
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
     } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
-        let (Subject::Iri(property), Term::Iri(_)) = (root.subject(), root.object()) else {
-            return Err(MappingError::Unsupported(
-                "domain or range requires a named property and class",
-            )
-            .into());
+        let (Subject::Iri(property), Term::Iri(target)) = (root.subject(), root.object()) else {
+            return Err(
+                MappingError::Unsupported("domain or range requires named operands").into(),
+            );
         };
-        decoder.budget.node(1)?;
-        decoder.object_property(property).await?;
-        let property = ObjectPropertyExpression::named(property.clone());
-        let class = decoder
-            .expression(root.object().clone(), 1, &mut Vec::new())
-            .await?;
-        if root.predicate() == &iri(RDFS, "domain") {
-            Axiom::ObjectPropertyDomain {
+        decoder
+            .named_property_domain_or_range(
                 property,
-                domain: class,
-                annotations: Default::default(),
-            }
-        } else {
-            Axiom::ObjectPropertyRange {
-                property,
-                range: class,
-                annotations: Default::default(),
-            }
-        }
+                target,
+                root.predicate() == &iri(RDFS, "domain"),
+            )
+            .await?
     } else if root.predicate() == &iri(RDF, "type") {
         let Subject::Iri(name) = root.subject() else {
             return Err(MappingError::Malformed("declaration requires named entity").into());

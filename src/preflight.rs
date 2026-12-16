@@ -165,6 +165,21 @@ pub(crate) fn validate(
             input.property(property, 1)?;
             input.expression(class, 1)?;
         }
+        Axiom::DataPropertyDomain {
+            property,
+            domain: ClassExpression::Named(target),
+            ..
+        }
+        | Axiom::DataPropertyRange {
+            property,
+            range: owl_structural_model::DataRange::Datatype(target),
+            ..
+        } => {
+            for operand in [property, target] {
+                input.budget.node(1)?;
+                input.iri(operand)?;
+            }
+        }
         Axiom::ClassAssertion {
             class, individual, ..
         } => {

@@ -143,7 +143,7 @@ fn refuses_wrong_property_typing_and_datatype_classes() {
         "range",
         Term::Iri(iri("urn:class")),
     );
-    for kind in [None, Some("DatatypeProperty"), Some("AnnotationProperty")] {
+    for kind in [None, Some("AnnotationProperty")] {
         let mut rows = vec![root.clone()];
         rows.extend(kind.map(|kind| declaration("urn:property", kind)));
         let error = run(read_axiom(
