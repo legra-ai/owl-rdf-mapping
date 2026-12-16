@@ -108,6 +108,28 @@ impl Input<'_> {
                 self.individual(individual, depth + 1)
             }
             ClassExpression::ObjectHasSelf { property } => self.property(property, depth + 1),
+            ClassExpression::ObjectMinCardinality {
+                cardinality,
+                property,
+                filler,
+            }
+            | ClassExpression::ObjectMaxCardinality {
+                cardinality,
+                property,
+                filler,
+            }
+            | ClassExpression::ObjectExactCardinality {
+                cardinality,
+                property,
+                filler,
+            } => {
+                self.property(property, depth + 1)?;
+                self.text(cardinality.as_str())?;
+                if !crate::encode::is_owl_thing(filler) {
+                    self.expression(filler, depth + 1)?;
+                }
+                Ok(())
+            }
             ClassExpression::DataSomeValuesFrom { properties, range }
             | ClassExpression::DataAllValuesFrom { properties, range } => {
                 for property in properties.as_slice() {
