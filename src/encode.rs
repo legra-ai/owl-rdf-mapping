@@ -316,33 +316,66 @@ impl Encoder<'_> {
             } => {
                 let node = self.restriction_node(property, depth)?;
                 let qualified = !is_owl_thing(filler);
-                let predicate = match (e, qualified) {
-                    (ClassExpression::ObjectMinCardinality { .. }, false) => "minCardinality",
-                    (ClassExpression::ObjectMinCardinality { .. }, true) => {
-                        "minQualifiedCardinality"
-                    }
-                    (ClassExpression::ObjectMaxCardinality { .. }, false) => "maxCardinality",
-                    (ClassExpression::ObjectMaxCardinality { .. }, true) => {
-                        "maxQualifiedCardinality"
-                    }
-                    (_, false) => "cardinality",
-                    (_, true) => "qualifiedCardinality",
-                };
-                let datatype =
-                    crate::vocabulary(xsd_datatypes::XsdNumericDatatype::NonNegativeInteger.iri());
-                let value = Literal::typed(cardinality.as_str(), datatype)
-                    .expect("fixed typed literal metadata");
-                self.edge(&node, OWL, predicate, Term::Literal(value))?;
+                self.cardinality_edge(&node, e, qualified, cardinality)?;
                 if qualified {
                     let class = self.expression(filler, depth + 1)?;
                     self.edge(&node, OWL, "onClass", class)?;
                 }
                 Ok(term(&node))
             }
-            _ => Err(MappingError::Unsupported(
-                "class expression outside supported restriction slice",
-            )),
+            ClassExpression::DataMinCardinality {
+                cardinality,
+                property,
+                range,
+            }
+            | ClassExpression::DataMaxCardinality {
+                cardinality,
+                property,
+                range,
+            }
+            | ClassExpression::DataExactCardinality {
+                cardinality,
+                property,
+                range,
+            } => {
+                let node = self.restriction_subject(depth)?;
+                self.budget.check(depth + 1)?;
+                self.edge(&node, OWL, "onProperty", Term::Iri(property.clone()))?;
+                let qualified = !is_rdfs_literal(range);
+                self.cardinality_edge(&node, e, qualified, cardinality)?;
+                if qualified {
+                    let filler = self.data_range(range, depth + 1)?;
+                    self.edge(&node, OWL, "onDataRange", filler)?;
+                }
+                Ok(term(&node))
+            }
         }
+    }
+    fn cardinality_edge(
+        &mut self,
+        node: &Subject,
+        expression: &ClassExpression,
+        qualified: bool,
+        cardinality: &owl_structural_model::Cardinality,
+    ) -> Result<(), MappingError> {
+        use ClassExpression::*;
+        let predicate = match (expression, qualified) {
+            (ObjectMinCardinality { .. } | DataMinCardinality { .. }, false) => "minCardinality",
+            (ObjectMinCardinality { .. } | DataMinCardinality { .. }, true) => {
+                "minQualifiedCardinality"
+            }
+            (ObjectMaxCardinality { .. } | DataMaxCardinality { .. }, false) => "maxCardinality",
+            (ObjectMaxCardinality { .. } | DataMaxCardinality { .. }, true) => {
+                "maxQualifiedCardinality"
+            }
+            (_, false) => "cardinality",
+            (_, true) => "qualifiedCardinality",
+        };
+        let datatype =
+            crate::vocabulary(xsd_datatypes::XsdNumericDatatype::NonNegativeInteger.iri());
+        let value =
+            Literal::typed(cardinality.as_str(), datatype).expect("fixed typed literal metadata");
+        self.edge(node, OWL, predicate, Term::Literal(value))
     }
     fn chain(&mut self, properties: &[ObjectPropertyExpression]) -> Result<Term, MappingError> {
         let mut tail = Term::Iri(iri(RDF, "nil"));
@@ -447,6 +480,10 @@ impl Encoder<'_> {
         Ok(())
     }
 }
+pub(crate) fn is_rdfs_literal(range: &DataRange) -> bool {
+    matches!(range, DataRange::Datatype(name) if name == &iri(RDFS, "Literal"))
+}
+
 pub(crate) fn is_owl_thing(expression: &ClassExpression) -> bool {
     matches!(expression, ClassExpression::Named(name) if name == &iri(OWL, "Thing"))
 }
@@ -480,6 +517,7 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "hasValue"),
         iri(OWL, "hasSelf"),
         iri(OWL, "onClass"),
+        iri(OWL, "onDataRange"),
         iri(OWL, "minCardinality"),
         iri(OWL, "maxCardinality"),
         iri(OWL, "cardinality"),

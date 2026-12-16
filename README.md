@@ -8,12 +8,11 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 
 ## Supported mapping
 
-Object min, max and exact cardinalities use arbitrary-size decimal digits
+Object and data min, max and exact cardinalities use arbitrary-size decimal digits
 and the six OWL RDF predicate forms. The structural model represents an
-unqualified filler as `owl:Thing`; encoding that filler uses the unqualified
-form. The reverse mapping accepts nonnegative integral values in the shared
-XSD decimal value space, including integer-derived datatypes. Other numeric
-datatype families and data cardinality restrictions remain outside this slice.
+unqualified object filler as `owl:Thing` and the unqualified data range as
+`rdfs:Literal`. Those universal fillers use the unqualified RDF form. The reverse mapping accepts nonnegative integral values in the shared
+XSD decimal value space, including integer-derived datatypes. Other numeric datatype families remain outside this slice.
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes, intersections, unions, complements, object
