@@ -4,7 +4,8 @@ use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, EntityKind, Individual, ObjectPropertyExpression, VocabularyTerm,
+    AnnotationSubject, AnnotationValue, Axiom, EntityKind, Individual, ObjectPropertyExpression,
+    VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -47,6 +48,28 @@ pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingErro
     }
     Ok(())
 }
+pub(crate) fn annotation_assertion_predicate(value: &Iri<String>) -> Result<(), MappingError> {
+    assertion_predicate(value)?;
+    if crate::encode::structural_predicate(value) {
+        return Err(MappingError::Unsupported(
+            "structural predicate as annotation property",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn annotation_value(term: &Term) -> Result<AnnotationValue, MappingError> {
+    Ok(match term {
+        Term::Iri(v) => AnnotationValue::Iri(v.clone()),
+        Term::Literal(v) => {
+            crate::preflight::check_literal(v)?;
+            AnnotationValue::Literal(v.clone())
+        }
+        Term::BlankNode(v) => AnnotationValue::AnonymousIndividual(v.clone()),
+        _ => return Err(MappingError::Unsupported("annotation value")),
+    })
+}
+
 pub(crate) fn named_individual(value: &Individual) -> Result<&Iri<String>, MappingError> {
     match value {
         Individual::Named(v) => Ok(v),
@@ -173,10 +196,8 @@ impl<R: RdfRead> Decoder<'_, R> {
         root: &Triple,
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
-        let Subject::Iri(source) = root.subject() else {
-            return Err(MappingError::Unsupported("anonymous assertion individual").into());
-        };
         if root.predicate() == &iri(RDF, "type") {
+            let source = named_source(root.subject())?;
             if let Term::Iri(value) = root.object() {
                 self.assertion_class(value).await?;
             }
@@ -190,6 +211,7 @@ impl<R: RdfRead> Decoder<'_, R> {
         }
         match self.property_kind(root.predicate()).await? {
             PropertyKind::Object => {
+                let source = named_source(root.subject())?;
                 let Term::Iri(target) = root.object() else {
                     return Err(MappingError::Malformed(
                         "object assertion requires named resource target",
@@ -204,6 +226,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 ))
             }
             PropertyKind::Data => {
+                let source = named_source(root.subject())?;
                 let Term::Literal(value) = root.object() else {
                     return Err(
                         MappingError::Malformed("data assertion requires literal target").into(),
@@ -218,8 +241,27 @@ impl<R: RdfRead> Decoder<'_, R> {
                 ))
             }
             PropertyKind::Annotation => {
-                Err(MappingError::PropertyTyping(root.predicate().to_string()).into())
+                annotation_assertion_predicate(root.predicate())?;
+                let subject = match root.subject() {
+                    Subject::Iri(v) => AnnotationSubject::Iri(v.clone()),
+                    Subject::BlankNode(v) => AnnotationSubject::AnonymousIndividual(v.clone()),
+                    Subject::Extension(v) => match *v {},
+                };
+                self.budget.node(1)?;
+                Ok(Axiom::AnnotationAssertion {
+                    property: root.predicate().clone(),
+                    subject,
+                    value: annotation_value(root.object())?,
+                    annotations: Default::default(),
+                })
             }
         }
+    }
+}
+
+fn named_source(subject: &Subject) -> Result<&Iri<String>, MappingError> {
+    match subject {
+        Subject::Iri(v) => Ok(v),
+        _ => Err(MappingError::Unsupported("anonymous assertion individual")),
     }
 }
