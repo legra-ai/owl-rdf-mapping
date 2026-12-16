@@ -178,6 +178,18 @@ pub(crate) fn validate(
                 input.iri(operand)?;
             }
         }
+        Axiom::HasKey {
+            class, properties, ..
+        } => {
+            input.expression(class, 1)?;
+            for property in properties.object_properties() {
+                input.property(property, 1)?;
+            }
+            for property in properties.data_properties() {
+                input.budget.node(1)?;
+                input.iri(property)?;
+            }
+        }
         Axiom::ClassAssertion {
             class, individual, ..
         } => {

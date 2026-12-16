@@ -146,9 +146,33 @@ impl Encoder<'_> {
             self.budget.check(0)?;
             let cell = self.blank(1)?;
             let head = self.property(property, 1)?;
-            self.edge(&cell, RDF, "first", head)?;
-            self.edge(&cell, RDF, "rest", tail)?;
-            tail = term(&cell);
+            tail = self.list_cell(&cell, head, tail)?;
+        }
+        Ok(tail)
+    }
+    fn list_cell(
+        &mut self,
+        cell: &Subject,
+        member: Term,
+        tail: Term,
+    ) -> Result<Term, MappingError> {
+        self.edge(cell, RDF, "first", member)?;
+        self.edge(cell, RDF, "rest", tail)?;
+        Ok(term(cell))
+    }
+    fn key(
+        &mut self,
+        properties: &owl_structural_model::KeyProperties,
+    ) -> Result<Term, MappingError> {
+        let mut tail = Term::Iri(iri(RDF, "nil"));
+        for property in properties.data_properties().iter().rev() {
+            let cell = self.blank(1)?;
+            tail = self.list_cell(&cell, Term::Iri(property.clone()), tail)?;
+        }
+        for property in properties.object_properties().iter().rev() {
+            let cell = self.blank(1)?;
+            let member = self.property(property, 1)?;
+            tail = self.list_cell(&cell, member, tail)?;
         }
         Ok(tail)
     }
@@ -227,6 +251,7 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "hasSelf"),
         iri(OWL, "inverseOf"),
         iri(OWL, "propertyChainAxiom"),
+        iri(OWL, "hasKey"),
     ]
     .contains(p)
 }
@@ -300,6 +325,13 @@ pub fn map_axiom(
             iri(RDFS, "range"),
             Term::Iri(datatype.clone()),
         ),
+        Axiom::HasKey {
+            class, properties, ..
+        } => {
+            let class = encoder.expression(class, 1)?;
+            let properties = encoder.key(properties)?;
+            Triple::new(subject(&class)?, iri(OWL, "hasKey"), properties)
+        }
         Axiom::ClassAssertion {
             class, individual, ..
         } => {
