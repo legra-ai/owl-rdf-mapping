@@ -440,6 +440,11 @@ pub async fn read_axiom<R: RdfRead>(
     if exists.is_empty() {
         return Err(MappingError::Malformed("main triple missing from graph").into());
     }
+    if root.predicate() == &iri(RDF, "type")
+        && root.object() == &Term::Iri(iri(OWL, "NegativePropertyAssertion"))
+    {
+        return decoder.negative_assertion().await;
+    }
     let axiom = if root.predicate() == &iri(RDFS, "subClassOf") {
         let sub = decoder
             .expression(term(root.subject()), 1, &mut Vec::new())

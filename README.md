@@ -117,7 +117,12 @@ Object/data assertion predicates require exclusive `owl:ObjectProperty` or
 `owl:DatatypeProperty` typing, respectively, without annotation-property conflicts.
 Object assertions require named resource endpoints; data assertions require a
 checked literal and preserve its exact lexical form, datatype and language.
-Anonymous individuals in class, object and data assertions and negative assertions remain unsupported.
+Negative object and data assertions use a blank `owl:NegativePropertyAssertion`
+descriptor with explicit source, property, and target fields. Inverse object
+properties retain their structural expression. Axiom annotations attach directly
+to the descriptor, and anonymous endpoints retain their input scope. Reverse
+mapping checks the property kind in the selected graph. Anonymous individuals
+in positive class, object, and data assertions remain unsupported.
 Simple subproperty axioms require matching exclusive property kinds.
 Object subproperty axioms can use inverse expressions on either side. Their
 blank expression nodes refer to named object properties in the selected
