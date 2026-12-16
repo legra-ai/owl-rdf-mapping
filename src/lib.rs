@@ -138,54 +138,53 @@ pub fn map_named_axiom<L, B, P>(
 }
 
 fn map_named_property_characteristic<L, B>(axiom: &Axiom<L, B>) -> Result<Triple, MapError> {
-    let (property, class) =
-        named_characteristic(axiom).ok_or_else(|| MapError::AxiomFamily { kind: axiom.kind() })?;
+    let Some((
+        CharacteristicProperty::Object(ObjectPropertyExpression::Named(property))
+        | CharacteristicProperty::Data(property),
+        class,
+    )) = characteristic(axiom)
+    else {
+        return Err(MapError::AxiomFamily { kind: axiom.kind() });
+    };
     if !axiom.annotations().is_empty() {
         return Err(MapError::Annotations { kind: axiom.kind() });
     }
-    Ok(characteristic_triple(property, class))
+    Ok(characteristic_triple(Subject::Iri(property.clone()), class))
 }
 
-fn characteristic_triple(property: &Iri<String>, class: &str) -> Triple {
+fn characteristic_triple(property: Subject, class: &str) -> Triple {
     Triple::new(
-        Subject::Iri(property.clone()),
+        property,
         vocabulary(RDF_TYPE),
         Term::Iri(encode::iri(encode::OWL, class)),
     )
 }
 
-fn named_characteristic<L, B>(axiom: &Axiom<L, B>) -> Option<(&Iri<String>, &'static str)> {
-    use ObjectPropertyExpression::Named;
+enum CharacteristicProperty<'a> {
+    Object(&'a ObjectPropertyExpression),
+    Data(&'a Iri<String>),
+}
+fn characteristic<L, B>(axiom: &Axiom<L, B>) -> Option<(CharacteristicProperty<'_>, &'static str)> {
+    use CharacteristicProperty::{Data, Object};
     Some(match axiom {
-        Axiom::FunctionalObjectProperty {
-            property: Named(property),
-            ..
+        Axiom::FunctionalObjectProperty { property, .. } => {
+            (Object(property), "FunctionalProperty")
         }
-        | Axiom::FunctionalDataProperty { property, .. } => (property, "FunctionalProperty"),
-        Axiom::InverseFunctionalObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "InverseFunctionalProperty"),
-        Axiom::ReflexiveObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "ReflexiveProperty"),
-        Axiom::IrreflexiveObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "IrreflexiveProperty"),
-        Axiom::SymmetricObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "SymmetricProperty"),
-        Axiom::AsymmetricObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "AsymmetricProperty"),
-        Axiom::TransitiveObjectProperty {
-            property: Named(property),
-            ..
-        } => (property, "TransitiveProperty"),
+        Axiom::FunctionalDataProperty { property, .. } => (Data(property), "FunctionalProperty"),
+        Axiom::InverseFunctionalObjectProperty { property, .. } => {
+            (Object(property), "InverseFunctionalProperty")
+        }
+        Axiom::ReflexiveObjectProperty { property, .. } => (Object(property), "ReflexiveProperty"),
+        Axiom::IrreflexiveObjectProperty { property, .. } => {
+            (Object(property), "IrreflexiveProperty")
+        }
+        Axiom::SymmetricObjectProperty { property, .. } => (Object(property), "SymmetricProperty"),
+        Axiom::AsymmetricObjectProperty { property, .. } => {
+            (Object(property), "AsymmetricProperty")
+        }
+        Axiom::TransitiveObjectProperty { property, .. } => {
+            (Object(property), "TransitiveProperty")
+        }
         _ => return None,
     })
 }

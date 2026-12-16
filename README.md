@@ -21,7 +21,7 @@ Reverse mapping requires an unambiguous property declaration and named
 operands. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
-Named object-property characteristics and functional named data properties
+Object-property characteristics with named or inverse operands and functional named data properties
 round-trip, including axiom annotations.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
@@ -111,8 +111,9 @@ exclusive property kind in the selected graph. Inverse subproperty operands
 and annotation subproperties remain outside this mapping slice.
 Property characteristics also require exclusive property typing. In particular,
 `owl:FunctionalProperty` is shared by the object and data mappings, and the
-declaration determines the reconstructed axiom. Inverse expressions as
-characteristic operands remain unsupported.
+declaration determines the reconstructed axiom. The mapper represents inverse characteristic operands as fresh blank nodes
+with an `owl:inverseOf` edge and validates the named base property when
+reading them.
 
 Declaration-type `rdf:type` objects are interpreted as declarations. Forward
 class assertions using those reserved types or structural descriptor types are

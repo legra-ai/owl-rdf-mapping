@@ -71,6 +71,22 @@ pub(crate) fn characteristic_type(value: &Iri<String>) -> Option<&str> {
     }
 }
 
+pub(crate) fn object_property_characteristic(
+    role: ObjectPropertyExpression,
+    class: &str,
+) -> Result<Axiom, MappingError> {
+    Ok(match class {
+        "FunctionalProperty" => Axiom::functional_object_property(role),
+        "InverseFunctionalProperty" => Axiom::inverse_functional_object_property(role),
+        "ReflexiveProperty" => Axiom::reflexive_object_property(role),
+        "IrreflexiveProperty" => Axiom::irreflexive_object_property(role),
+        "SymmetricProperty" => Axiom::symmetric_object_property(role),
+        "AsymmetricProperty" => Axiom::asymmetric_object_property(role),
+        "TransitiveProperty" => Axiom::transitive_object_property(role),
+        _ => return Err(MappingError::Malformed("unknown property characteristic")),
+    })
+}
+
 impl<R: RdfRead> Decoder<'_, R> {
     pub(crate) async fn named_property_characteristic(
         &mut self,
@@ -79,23 +95,10 @@ impl<R: RdfRead> Decoder<'_, R> {
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
         match self.property_kind(property).await? {
-            PropertyKind::Object => {
-                let role = ObjectPropertyExpression::named(property.clone());
-                Ok(match class {
-                    "FunctionalProperty" => Axiom::functional_object_property(role),
-                    "InverseFunctionalProperty" => Axiom::inverse_functional_object_property(role),
-                    "ReflexiveProperty" => Axiom::reflexive_object_property(role),
-                    "IrreflexiveProperty" => Axiom::irreflexive_object_property(role),
-                    "SymmetricProperty" => Axiom::symmetric_object_property(role),
-                    "AsymmetricProperty" => Axiom::asymmetric_object_property(role),
-                    "TransitiveProperty" => Axiom::transitive_object_property(role),
-                    _ => {
-                        return Err(
-                            MappingError::Malformed("unknown property characteristic").into()
-                        );
-                    }
-                })
-            }
+            PropertyKind::Object => Ok(object_property_characteristic(
+                ObjectPropertyExpression::named(property.clone()),
+                class,
+            )?),
             PropertyKind::Data if class == "FunctionalProperty" => {
                 Ok(Axiom::functional_data_property(property.clone()))
             }
