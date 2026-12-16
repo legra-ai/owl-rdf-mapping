@@ -102,3 +102,43 @@ impl RdfRead for Graph<'_> {
         })
     }
 }
+/// Test fixture: a mapped axiom collected from the streaming sink for assertions.
+#[derive(Debug)]
+pub struct MappedAxiom {
+    pub root: Triple,
+    // bounded: one test axiom maps to fewer than 100 triples.
+    pub triples: Vec<Triple>,
+}
+/// Test-only sink that keeps every emitted triple in memory.
+#[derive(Default)]
+pub struct CollectingSink(pub Vec<Triple>);
+impl owl_rdf_mapping::TripleSink for CollectingSink {
+    type Error = Infallible;
+    async fn emit(&mut self, triple: Triple) -> Result<(), Self::Error> {
+        self.0.push(triple);
+        Ok(())
+    }
+}
+/// Stream one axiom through `emit_axiom` into a [`CollectingSink`].
+pub fn map_axiom(
+    axiom: &owl_structural_model::Axiom,
+    scope: Iri<String>,
+    limits: &owl_rdf_mapping::Limits,
+    cancellation: &CancellationToken,
+) -> Result<MappedAxiom, owl_rdf_mapping::MappingError> {
+    let mut sink = CollectingSink::default();
+    match run(owl_rdf_mapping::emit_axiom(
+        axiom,
+        scope,
+        limits,
+        cancellation,
+        &mut sink,
+    )) {
+        Ok(root) => Ok(MappedAxiom {
+            root,
+            triples: sink.0,
+        }),
+        Err(owl_rdf_mapping::ReadError::Mapping(error)) => Err(error),
+        Err(owl_rdf_mapping::ReadError::Access(never)) => match never {},
+    }
+}

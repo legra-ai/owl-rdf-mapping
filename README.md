@@ -14,7 +14,7 @@ unqualified object filler as `owl:Thing` and the unqualified data range as
 `rdfs:Literal`. Those universal fillers use the unqualified RDF form. The reverse mapping accepts nonnegative integral values in the shared
 XSD decimal value space, including integer-derived datatypes. Other numeric datatype families remain outside this slice.
 
-`map_axiom` maps declarations of all six entity kinds, subclass axioms whose
+`emit_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes, intersections, unions, complements, object
 enumerations, qualified and unqualified object cardinalities, nested object
 `someValuesFrom`,
@@ -90,17 +90,39 @@ it cannot recover the original inverse syntax. Thus an inverse assertion has a
 logically equivalent, rather than structurally identical, round trip. Annotation
 reification always refers to the actual swapped main-triple source and target.
 
+`emit_axiom` streams each RDF triple into an asynchronous `TripleSink` as
+soon as it is formed. Every write is awaited before the next triple is built,
+so the sink applies back-pressure and the mapper retains no triple list.
+
 ```rust
 use iri_rfc3987::Iri;
-use owl_rdf_mapping::{map_axiom, CancellationToken, Limits};
+use owl_rdf_mapping::{emit_axiom, CancellationToken, Limits, ReadError, TripleSink};
 use owl_structural_model::{Axiom, Entity};
+use rdf_structural_model::Triple;
 
-let name = Iri::parse_owned("urn:example:Class".to_owned())?;
-let scope = Iri::parse_owned("urn:example:unique-axiom-occurrence".to_owned())?;
-let axiom: Axiom = Axiom::declaration(Entity::class(name));
-let mapped = map_axiom(&axiom, scope, &Limits::default(), &CancellationToken::default())?;
-assert_eq!(mapped.triples.len(), 1);
-# Ok::<(), Box<dyn std::error::Error>>(())
+struct Destination;
+impl TripleSink for Destination {
+    type Error = std::convert::Infallible;
+    async fn emit(&mut self, _triple: Triple) -> Result<(), Self::Error> {
+        // Write the triple to the destination graph here.
+        Ok(())
+    }
+}
+
+async fn map(destination: &mut Destination) -> Result<Triple, Box<dyn std::error::Error>> {
+    let name = Iri::parse_owned("urn:example:Class".to_owned()).map_err(|(error, _)| error)?;
+    let scope = Iri::parse_owned("urn:example:unique-axiom-occurrence".to_owned())
+        .map_err(|(error, _)| error)?;
+    let axiom: Axiom = Axiom::declaration(Entity::class(name));
+    let limits = Limits::default();
+    let root = emit_axiom(&axiom, scope, &limits, &CancellationToken::default(), destination)
+        .await
+        .map_err(|error| match error {
+            ReadError::Mapping(error) => error,
+            ReadError::Access(never) => match never {},
+        })?;
+    Ok(root)
+}
 ```
 
 ## Ontology identity and direct imports

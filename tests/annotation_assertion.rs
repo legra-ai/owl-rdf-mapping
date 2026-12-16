@@ -1,10 +1,11 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use support::map_axiom;
 use support::*;
 
 #[test]

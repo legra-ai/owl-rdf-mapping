@@ -1,7 +1,9 @@
 //! W3C Table 1 restrictions and chain mappings are bounded and invertible.
+mod support;
 use iri_rfc3987::Iri;
-use owl_rdf_mapping::{CancellationToken, Limits, map_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits};
 use owl_structural_model::{Axiom, ClassExpression, ObjectPropertyExpression};
+use support::map_axiom;
 fn iri(s: &str) -> Iri<String> {
     Iri::parse_owned(s.to_owned()).unwrap()
 }

@@ -1,11 +1,12 @@
 //! W3C Table 1 positive assertions, explicit reverse typing and canonical inverse form.
 mod support;
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, Entity, Individual,
     ObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use support::map_axiom;
 use support::*;
 fn class() -> Axiom {
     Axiom::class_assertion(

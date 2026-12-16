@@ -1,7 +1,8 @@
 //! Refuse annotation structures whose RDF set projection loses distinctions.
 mod support;
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, read_axiom};
 use owl_structural_model::{Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression};
+use support::map_axiom;
 use support::*;
 fn bare() -> Annotation {
     Annotation::new(iri("urn:p"), AnnotationValue::Iri(iri("urn:v")))

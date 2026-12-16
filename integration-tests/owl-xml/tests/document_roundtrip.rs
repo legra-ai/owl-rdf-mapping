@@ -1,13 +1,14 @@
 //! A real OWL/XML document crosses both codec directions and the RDF mapper.
 use iri_rfc3987::Iri;
+mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, map_axiom,
-    read_axiom,
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, read_axiom,
 };
 use owl_structural_model::{AnnotationValue, Axiom};
 use owl_xml_codec::{Config, OntologyEvent, OwlXmlWriter, WriteLimits, read};
 use rdf_structural_model::{LiteralFacets, Subject, Term, Triple};
 use std::{collections::BTreeMap, convert::Infallible, num::NonZeroUsize};
+use support::map_axiom;
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
@@ -176,6 +177,7 @@ async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys(
             &limits,
             &cancellation,
         )
+        .await
         .unwrap();
         roots.push(mapped.root);
         for triple in mapped.triples {
@@ -290,7 +292,9 @@ async fn negative_assertions_round_trip_from_owl_xml_through_selected_rdf_graph(
             ));
             let limits = Limits::default();
             let cancel = CancellationToken::default();
-            let mapped = map_axiom(&axiom, iri("urn:negative"), &limits, &cancel).unwrap();
+            let mapped = map_axiom(&axiom, iri("urn:negative"), &limits, &cancel)
+                .await
+                .unwrap();
             let mut graph = Graph(mapped.triples);
             let typed = Triple::new(
                 Subject::Iri(iri("urn:p")),
@@ -344,6 +348,7 @@ async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
                     &limits,
                     &cancel,
                 )
+                .await
                 .unwrap();
                 roots.push(mapped.root);
                 for row in mapped.triples {
@@ -404,6 +409,7 @@ async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf()
                 &limits,
                 &cancel,
             )
+            .await
             .unwrap();
             roots.push(mapped.root);
             for row in mapped.triples {

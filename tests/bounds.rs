@@ -2,7 +2,7 @@
 mod support;
 use owl_rdf_mapping::{
     CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
-    emit_axiom, map_axiom, read_axiom,
+    emit_axiom, read_axiom,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyExpression,
@@ -15,6 +15,7 @@ use std::{
     pin::pin,
     task::{Context, Poll, Waker},
 };
+use support::map_axiom;
 use support::*;
 fn axiom() -> Axiom {
     Axiom::sub_class_of(

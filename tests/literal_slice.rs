@@ -1,8 +1,9 @@
 //! Unsupported literal conversions fail explicitly in both directions.
 mod support;
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, map_axiom, read_axiom};
+use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression};
 use rdf_structural_model::{Literal, Term, Triple};
+use support::map_axiom;
 use support::*;
 fn axiom() -> Axiom {
     Axiom::sub_class_of(
