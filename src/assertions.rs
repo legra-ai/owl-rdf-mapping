@@ -33,6 +33,8 @@ pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingErro
     if [
         iri(RDF, "type"),
         iri(RDFS, "subClassOf"),
+        iri(RDFS, "domain"),
+        iri(RDFS, "range"),
         iri(OWL, "propertyChainAxiom"),
     ]
     .contains(value)
