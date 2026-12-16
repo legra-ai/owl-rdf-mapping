@@ -3,10 +3,10 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, Axiom, ClassExpression, Individual, ObjectPropertyExpression,
-    SubObjectPropertyExpression,
+    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, Individual,
+    ObjectPropertyExpression, SubObjectPropertyExpression,
 };
-use rdf_structural_model::{Literal, LiteralFacets};
+use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets};
 struct Input<'a> {
     budget: Budget<'a>,
     bytes: usize,
@@ -82,18 +82,22 @@ impl Input<'_> {
     fn annotation(&mut self, a: &Annotation, depth: usize) -> Result<(), MappingError> {
         self.budget.node(depth)?;
         self.iri(a.property())?;
-        match a.value() {
-            owl_structural_model::AnnotationValue::Iri(v) => self.iri(v)?,
-            owl_structural_model::AnnotationValue::Literal(v) => self.literal(v)?,
-            owl_structural_model::AnnotationValue::AnonymousIndividual(v) => {
-                if crate::bounded::blank_bytes(v)? > self.budget.limits.max_term_bytes {
-                    return Err(MappingError::Limit("term bytes"));
-                }
-                self.iri(v.scope())?;
-                self.text(v.label())?;
-            }
-        }
+        self.annotation_value(a.value())?;
         self.annotation_list(a.annotations().as_slice(), depth + 1)
+    }
+    fn blank(&mut self, value: &BlankNodeId) -> Result<(), MappingError> {
+        if crate::bounded::blank_bytes(value)? > self.budget.limits.max_term_bytes {
+            return Err(MappingError::Limit("term bytes"));
+        }
+        self.iri(value.scope())?;
+        self.text(value.label())
+    }
+    fn annotation_value(&mut self, value: &AnnotationValue) -> Result<(), MappingError> {
+        match value {
+            AnnotationValue::Iri(v) => self.iri(v),
+            AnnotationValue::Literal(v) => self.literal(v),
+            AnnotationValue::AnonymousIndividual(v) => self.blank(v),
+        }
     }
     fn annotation_list(
         &mut self,
@@ -247,6 +251,22 @@ pub(crate) fn validate(
             input.iri(crate::assertions::named_individual(source)?)?;
             input.budget.node(1)?;
             input.literal(target)?;
+        }
+        Axiom::AnnotationAssertion {
+            property,
+            subject,
+            value,
+            ..
+        } => {
+            crate::assertions::annotation_assertion_predicate(property)?;
+            input.iri(property)?;
+            input.budget.node(1)?;
+            match subject {
+                AnnotationSubject::Iri(v) => input.iri(v)?,
+                AnnotationSubject::AnonymousIndividual(v) => input.blank(v)?,
+            }
+            input.budget.node(1)?;
+            input.annotation_value(value)?;
         }
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Property(sub_property),

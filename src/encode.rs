@@ -3,8 +3,8 @@ use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationValue, Axiom, ClassExpression, Individual, ObjectPropertyExpression,
-    SubObjectPropertyExpression,
+    Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, Individual,
+    ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
@@ -222,18 +222,24 @@ impl Encoder<'_> {
                 "structural predicate as annotation property",
             ));
         }
-        let value = match a.value() {
-            AnnotationValue::Iri(v) => Term::Iri(v.clone()),
-            AnnotationValue::Literal(v) => Term::Literal(v.clone()),
-            AnnotationValue::AnonymousIndividual(v) => Term::BlankNode(v.clone()),
-        };
-        let base = Triple::new(node.clone(), a.property().clone(), value);
+        let base = Triple::new(
+            node.clone(),
+            a.property().clone(),
+            annotation_term(a.value()),
+        );
         self.push(base.clone())?;
         if !a.annotations().is_empty() {
             let reified = self.reify(&base, "Annotation", depth + 1)?;
             self.annotations(&reified, a.annotations().as_slice(), depth + 1)?;
         }
         Ok(())
+    }
+}
+fn annotation_term(value: &AnnotationValue) -> Term {
+    match value {
+        AnnotationValue::Iri(v) => Term::Iri(v.clone()),
+        AnnotationValue::Literal(v) => Term::Literal(v.clone()),
+        AnnotationValue::AnonymousIndividual(v) => Term::BlankNode(v.clone()),
     }
 }
 pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
@@ -390,6 +396,19 @@ pub fn map_axiom(
             Subject::Iri(crate::assertions::named_individual(source)?.clone()),
             property.clone(),
             Term::Literal(target.clone()),
+        ),
+        Axiom::AnnotationAssertion {
+            property,
+            subject,
+            value,
+            ..
+        } => Triple::new(
+            match subject {
+                AnnotationSubject::Iri(v) => Subject::Iri(v.clone()),
+                AnnotationSubject::AnonymousIndividual(v) => Subject::BlankNode(v.clone()),
+            },
+            property.clone(),
+            annotation_term(value),
         ),
         Axiom::SubObjectPropertyOf {
             sub_property: SubObjectPropertyExpression::Property(sub_property),

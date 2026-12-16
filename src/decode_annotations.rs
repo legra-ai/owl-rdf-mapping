@@ -2,7 +2,7 @@
 use crate::decode::{Decoder, one};
 use crate::encode::{OWL, RDF, iri, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead};
-use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations};
+use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term, Triple};
 impl<R: RdfRead> Decoder<'_, R> {
     pub(crate) fn annotations<'a>(
@@ -81,15 +81,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                     .into());
                 }
                 self.budget.node(depth)?;
-                let value = match row.object() {
-                    Term::Iri(v) => AnnotationValue::Iri(v.clone()),
-                    Term::Literal(v) => {
-                        crate::preflight::check_literal(v)?;
-                        AnnotationValue::Literal(v.clone())
-                    }
-                    Term::BlankNode(v) => AnnotationValue::AnonymousIndividual(v.clone()),
-                    _ => return Err(MappingError::Unsupported("annotation value").into()),
-                };
+                let value = crate::assertions::annotation_value(row.object())?;
                 let nested = self
                     .annotations(&row, "Annotation", depth + 1, path)
                     .await?;

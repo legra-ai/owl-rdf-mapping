@@ -29,7 +29,12 @@ round-trip, including axiom annotations.
 Annotation-property subproperty, domain, and range axioms also round-trip.
 Reverse mapping uses explicit annotation-property typing. Annotation domains
 and ranges preserve the target IRI without class or datatype interpretation.
-Standalone annotation assertions remain outside this mapping slice.
+Standalone annotation assertions map IRI and anonymous-individual subjects,
+with IRI, literal, or anonymous-individual values and connected axiom annotations.
+The reader requires exclusive graph-local annotation-property typing, just as it
+requires explicit typing for object and data property assertions. The caller
+selects a standalone axiom root rather than a triple belonging to an ontology
+header or structural descriptor.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
 individuals or directly represented literals. Sibling annotations sharing a
@@ -112,7 +117,7 @@ Object/data assertion predicates require exclusive `owl:ObjectProperty` or
 `owl:DatatypeProperty` typing, respectively, without annotation-property conflicts.
 Object assertions require named resource endpoints; data assertions require a
 checked literal and preserve its exact lexical form, datatype and language.
-Anonymous assertion individuals and negative assertions remain unsupported.
+Anonymous individuals in class, object and data assertions and negative assertions remain unsupported.
 Simple subproperty axioms require matching exclusive property kinds.
 Object subproperty axioms can use inverse expressions on either side. Their
 blank expression nodes refer to named object properties in the selected
