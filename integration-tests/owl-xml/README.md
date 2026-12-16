@@ -3,11 +3,15 @@
 This unpublished harness feeds events from the real public OWL/XML reader into
 the RDF mapper. It verifies the named-axiom slice, awaited RDF destinations,
 terminal errors, cancellation, one-byte input chunks and partial progress.
-Ontology metadata remains caller-owned. Complex OWL/XML syntax is outside the
-reader's current slice.
+The document round trip covers restrictions, property chains, a mixed key,
+annotation assertions, and nested axiom annotations. It checks that recovery
+uses declaration and annotation context from the selected named graph.
+Ontology identity and ontology annotations remain caller-owned metadata.
+Negative object assertions are decoded by the codec and explicitly refused by
+the mapper.
 
 The codec is not published, so its source is pinned to a public Git revision.
-The harness has its own reproducible lockfile and CI checks. It is separate
+The harness uses the workspace lockfile and has dedicated CI checks. It is separate
 from the distributable mapper: Cargo removes Git-only development dependencies
 when packaging a crate. Mapper package tests run independently after extraction.
 

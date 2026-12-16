@@ -1,12 +1,13 @@
 //! A real OWL/XML document crosses both codec directions and the RDF mapper.
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, Pattern, RdfRead, TripleCursor, map_axiom, read_axiom,
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, map_axiom,
+    read_axiom,
 };
 use owl_structural_model::{AnnotationValue, Axiom};
 use owl_xml_codec::{Config, OntologyEvent, OwlXmlWriter, WriteLimits, read};
 use rdf_structural_model::{LiteralFacets, Subject, Term, Triple};
-use std::{convert::Infallible, num::NonZeroUsize};
+use std::{collections::BTreeMap, convert::Infallible, num::NonZeroUsize};
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
@@ -99,6 +100,7 @@ impl RdfRead for Graph {
 }
 
 const DOCUMENT: &[u8] = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="urn:roundtrip" versionIRI="urn:roundtrip:v1">
+ <Annotation><AnnotationProperty IRI="urn:note"/><IRI>urn:ontology-note</IRI></Annotation>
  <Declaration><Class IRI="urn:A"/></Declaration>
  <Declaration><Class IRI="urn:B"/></Declaration>
  <Declaration><ObjectProperty IRI="urn:p"/></Declaration>
@@ -120,10 +122,21 @@ const DOCUMENT: &[u8] = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#" ont
  <SubClassOf><Class IRI="urn:A"/><ObjectHasValue><ObjectProperty IRI="urn:p"/><NamedIndividual IRI="urn:i"/></ObjectHasValue></SubClassOf>
  <SubClassOf><Class IRI="urn:B"/><ObjectHasSelf><ObjectInverseOf><ObjectProperty IRI="urn:q"/></ObjectInverseOf></ObjectHasSelf></SubClassOf>
  <SubObjectPropertyOf><ObjectPropertyChain><ObjectProperty IRI="urn:p"/><ObjectProperty IRI="urn:q"/><ObjectProperty IRI="urn:p"/></ObjectPropertyChain><ObjectProperty IRI="urn:out"/></SubObjectPropertyOf>
+ <Declaration><DataProperty IRI="urn:code"/></Declaration>
+ <HasKey>
+  <Annotation><AnnotationProperty IRI="urn:author"/><IRI>urn:key-source</IRI></Annotation>
+  <Class IRI="urn:A"/>
+  <ObjectInverseOf><ObjectProperty IRI="urn:p"/></ObjectInverseOf>
+  <DataProperty IRI="urn:code"/>
+ </HasKey>
+ <AnnotationAssertion>
+  <Annotation><AnnotationProperty IRI="urn:author"/><IRI>urn:assertion-source</IRI></Annotation>
+  <AnnotationProperty IRI="urn:note"/><IRI>urn:A</IRI><Literal xml:lang="en">name</Literal>
+ </AnnotationAssertion>
 </Ontology>"#;
 
 #[tokio::test]
-async fn document_model_rdf_model_and_xml_preserve_restrictions_annotations_and_chains() {
+async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys() {
     let mut events = Vec::new();
     read(DOCUMENT, &config(), async |event| {
         events.push(event);
@@ -138,7 +151,9 @@ async fn document_model_rdf_model_and_xml_preserve_restrictions_annotations_and_
             _ => None,
         })
         .collect();
-    assert_eq!(axioms.len(), 12);
+    assert_eq!(axioms.len(), 15);
+    assert!(matches!(axioms[13], Axiom::HasKey { .. }));
+    assert!(matches!(axioms[14], Axiom::AnnotationAssertion { .. }));
     let note = &axioms[8].annotations().as_slice()[0];
     assert_eq!(note.property(), &iri("urn:note"));
     assert_eq!(note.annotations().as_slice().len(), 1);
@@ -167,9 +182,36 @@ async fn document_model_rdf_model_and_xml_preserve_restrictions_annotations_and_
             graph.insert(triple);
         }
     }
+    // The foreign graph contains the same main triple with a conflicting kind.
+    // Only the selected graph may supply typing and annotation context.
+    let annotation_root = roots.last().unwrap();
+    let mut foreign = Graph(vec![annotation_root.clone()]);
+    foreign.insert(Triple::new(
+        Subject::Iri(iri("urn:note")),
+        iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+        Term::Iri(iri("http://www.w3.org/2002/07/owl#DatatypeProperty")),
+    ));
+    let graphs = BTreeMap::from([("urn:selected", graph), ("urn:foreign", foreign)]);
+    let graph = &graphs["urn:selected"];
+    assert!(matches!(
+        read_axiom(
+            annotation_root,
+            &graphs["urn:foreign"],
+            &limits,
+            &cancellation
+        )
+        .await,
+        Ok(Axiom::DataPropertyAssertion { .. })
+    ));
+    assert!(matches!(
+        read_axiom(&roots[13], &graphs["urn:foreign"], &limits, &cancellation).await,
+        Err(ReadError::Mapping(MappingError::Malformed(
+            "main triple missing from graph"
+        )))
+    ));
     let mut recovered = Vec::new();
     for (root, original) in roots.iter().zip(&axioms) {
-        let axiom = read_axiom(root, &graph, &limits, &cancellation)
+        let axiom = read_axiom(root, graph, &limits, &cancellation)
             .await
             .unwrap();
         assert_eq!(&axiom, *original);
@@ -183,13 +225,27 @@ async fn document_model_rdf_model_and_xml_preserve_restrictions_annotations_and_
         },
     );
     let mut recovered = recovered.into_iter();
+    let mut original_metadata = Vec::new();
     for event in events {
-        let event = match event {
-            OntologyEvent::Axiom(_) => OntologyEvent::Axiom(Box::new(recovered.next().unwrap())),
-            metadata => metadata,
-        };
-        writer.write_event(&event).await.unwrap();
+        match event {
+            OntologyEvent::Axiom(_) => writer
+                .write_event(&OntologyEvent::Axiom(Box::new(recovered.next().unwrap())))
+                .await
+                .unwrap(),
+            metadata => {
+                writer.write_event(&metadata).await.unwrap();
+                original_metadata.push(metadata);
+            }
+        }
     }
+    assert!(matches!(
+        original_metadata.as_slice(),
+        [OntologyEvent::Ontology(id), OntologyEvent::OntologyAnnotation(note)]
+            if id == &owl_structural_model::OntologyId::versioned(
+                iri("urn:roundtrip"), iri("urn:roundtrip:v1")
+            ) && note.property() == &iri("urn:note")
+                && note.value() == &AnnotationValue::Iri(iri("urn:ontology-note"))
+    ));
     assert!(recovered.next().is_none());
     writer.finish().await.unwrap();
     let xml = writer.into_inner();
@@ -204,22 +260,48 @@ async fn document_model_rdf_model_and_xml_preserve_restrictions_annotations_and_
     })
     .await
     .unwrap();
-    assert_eq!(
-        reparsed_metadata,
-        vec![OntologyEvent::Ontology(
-            owl_structural_model::OntologyId::versioned(
-                iri("urn:roundtrip"),
-                iri("urn:roundtrip:v1")
-            )
-        )]
-    );
+    assert_eq!(reparsed_metadata, original_metadata);
     let mut decoded_again = Vec::new();
     for root in &roots {
         decoded_again.push(
-            read_axiom(root, &graph, &limits, &cancellation)
+            read_axiom(root, graph, &limits, &cancellation)
                 .await
                 .unwrap(),
         );
     }
     assert_eq!(reparsed, decoded_again);
+}
+
+#[tokio::test]
+async fn codec_support_does_not_turn_negative_assertions_into_rdf_axioms() {
+    let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
+      <NegativeObjectPropertyAssertion>
+        <ObjectProperty IRI="urn:p"/>
+        <NamedIndividual IRI="urn:i"/>
+        <NamedIndividual IRI="urn:j"/>
+      </NegativeObjectPropertyAssertion>
+    </Ontology>"#;
+    let mut count = 0;
+    read(xml.as_slice(), &config(), async |event| {
+        if let OntologyEvent::Axiom(axiom) = event {
+            assert!(matches!(
+                *axiom,
+                Axiom::NegativeObjectPropertyAssertion { .. }
+            ));
+            assert!(matches!(
+                map_axiom(
+                    &axiom,
+                    iri("urn:negative"),
+                    &Limits::default(),
+                    &CancellationToken::default()
+                ),
+                Err(MappingError::Unsupported(_))
+            ));
+            count += 1;
+        }
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
 }
