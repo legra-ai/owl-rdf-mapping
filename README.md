@@ -9,7 +9,8 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 ## Supported mapping
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
-operands are named classes, nested object `someValuesFrom`,
+operands are named classes, intersections, unions, complements, object
+enumerations, nested object `someValuesFrom`,
 `allValuesFrom`, `hasValue` or `hasSelf` restrictions, or data restrictions
 with literal `hasValue` or a data range in `someValuesFrom` and
 `allValuesFrom`. Data quantifiers use `owl:onProperty` for one property and
@@ -24,7 +25,7 @@ mapping partitions list entries using their explicit graph-local property
 declarations, including named base declarations for inverse expressions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
-Object property domains and ranges and data property domains accept named classes.
+Object property domains and ranges and data property domains accept supported class expressions.
 Data property ranges accept named datatypes, intersections, unions, complements,
 literal enumerations and facet restrictions. The same data-range mapper serves
 data quantifiers and datatype definitions. A datatype definition uses

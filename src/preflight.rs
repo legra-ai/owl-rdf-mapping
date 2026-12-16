@@ -81,6 +81,20 @@ impl Input<'_> {
         self.budget.node(depth)?;
         match e {
             ClassExpression::Named(v) => self.iri(v),
+            ClassExpression::ObjectIntersectionOf(operands)
+            | ClassExpression::ObjectUnionOf(operands) => {
+                for operand in operands.as_slice() {
+                    self.expression(operand, depth + 1)?;
+                }
+                Ok(())
+            }
+            ClassExpression::ObjectComplementOf(operand) => self.expression(operand, depth + 1),
+            ClassExpression::ObjectOneOf(operands) => {
+                for operand in operands.as_slice() {
+                    self.individual(operand, depth + 1)?;
+                }
+                Ok(())
+            }
             ClassExpression::ObjectSomeValuesFrom { property, filler }
             | ClassExpression::ObjectAllValuesFrom { property, filler } => {
                 self.property(property, depth + 1)?;
@@ -207,23 +221,15 @@ pub(crate) fn validate(
             range: class,
             ..
         } => {
-            if !matches!(class, ClassExpression::Named(_)) {
-                return Err(MappingError::Unsupported(
-                    "object domain or range requires a named class",
-                ));
-            }
             input.property(property, 1)?;
             input.expression(class, 1)?;
         }
         Axiom::DataPropertyDomain {
-            property,
-            domain: ClassExpression::Named(target),
-            ..
+            property, domain, ..
         } => {
-            for operand in [property, target] {
-                input.budget.node(1)?;
-                input.iri(operand)?;
-            }
+            input.budget.node(1)?;
+            input.iri(property)?;
+            input.expression(domain, 1)?;
         }
         Axiom::DataPropertyRange {
             property, range, ..

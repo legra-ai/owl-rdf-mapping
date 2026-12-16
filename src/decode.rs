@@ -118,12 +118,12 @@ impl<R: RdfRead> Decoder<'_, R> {
                 annotations: Default::default(),
             });
         }
-        let Term::Iri(target) = target else {
-            return Err(
-                MappingError::Unsupported("domain or range requires a named target").into(),
-            );
-        };
         if matches!(kind, PropertyKind::Annotation) {
+            let Term::Iri(target) = target else {
+                return Err(
+                    MappingError::Unsupported("annotation schema requires a named target").into(),
+                );
+            };
             self.budget.node(1)?;
             return Ok(if is_domain {
                 Axiom::AnnotationPropertyDomain {
@@ -139,9 +139,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 }
             });
         }
-        let class = self
-            .expression(Term::Iri(target.clone()), 1, &mut Vec::new())
-            .await?;
+        let class = self.expression(target.clone(), 1, &mut Vec::new()).await?;
         Ok(if matches!(kind, PropertyKind::Data) {
             Axiom::DataPropertyDomain {
                 property: property.clone(),
@@ -408,6 +406,63 @@ impl<R: RdfRead> Decoder<'_, R> {
             _ => Err(MappingError::Malformed("object property resource required").into()),
         }
     }
+    async fn class_constructor(
+        &mut self,
+        rows: &[Triple],
+        depth: usize,
+        path: &mut Vec<Subject>,
+    ) -> Result<ClassExpression, ReadError<R::Error>> {
+        allowed(
+            rows,
+            &[
+                (RDF, "type"),
+                (OWL, "intersectionOf"),
+                (OWL, "unionOf"),
+                (OWL, "complementOf"),
+                (OWL, "oneOf"),
+            ],
+        )?;
+        let intersection = optional(rows, OWL, "intersectionOf")?;
+        let union = optional(rows, OWL, "unionOf")?;
+        let complement = optional(rows, OWL, "complementOf")?;
+        let enumeration = optional(rows, OWL, "oneOf")?;
+        match (intersection, union, complement, enumeration) {
+            (Some(list), None, None, None) | (None, Some(list), None, None) => {
+                let mut tail = list.clone();
+                let mut visited = Vec::new();
+                let mut members = Vec::new();
+                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+                    members.push(self.expression(member, depth + 1, path).await?);
+                }
+                let build = if intersection.is_some() {
+                    ClassExpression::object_intersection_of
+                } else {
+                    ClassExpression::object_union_of
+                };
+                build(members).map_err(|_| {
+                    MappingError::Malformed("class list requires at least two operands").into()
+                })
+            }
+            (None, None, Some(inner), None) => Ok(ClassExpression::object_complement_of(
+                self.expression(inner.clone(), depth + 1, path).await?,
+            )),
+            (None, None, None, Some(list)) => {
+                let mut tail = list.clone();
+                let mut visited = Vec::new();
+                let mut members = Vec::new();
+                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+                    self.budget.node(depth + 1)?;
+                    members.push(crate::assertions::individual(&member)?);
+                }
+                ClassExpression::object_one_of(members).map_err(|_| {
+                    MappingError::Malformed("object enumeration requires at least one individual")
+                        .into()
+                })
+            }
+            _ => Err(MappingError::Malformed("exactly one class constructor required").into()),
+        }
+    }
+
     pub(crate) fn expression<'a>(
         &'a mut self,
         value: Term,
@@ -440,6 +495,11 @@ impl<R: RdfRead> Decoder<'_, R> {
             }
             path.push(node.clone());
             let rows = self.outgoing(&node).await?;
+            if one(&rows, RDF, "type")? == &Term::Iri(iri(OWL, "Class")) {
+                let expression = self.class_constructor(&rows, depth, path).await?;
+                path.pop();
+                return Ok(expression);
+            }
             allowed(
                 &rows,
                 &[
@@ -757,14 +817,9 @@ pub async fn read_axiom<R: RdfRead>(
                 .named_property_domain_or_range(property, root.object(), is_domain)
                 .await?
         } else {
-            let Term::Iri(target) = root.object() else {
-                return Err(
-                    MappingError::Unsupported("domain or range requires a named target").into(),
-                );
-            };
             let property = decoder.property(&term(root.subject()), 1).await?;
             let class = decoder
-                .expression(Term::Iri(target.clone()), 1, &mut Vec::new())
+                .expression(root.object().clone(), 1, &mut Vec::new())
                 .await?;
             object_property_schema(property, class, is_domain)
         }
