@@ -1,6 +1,9 @@
 """Guard publication of the exact mapper revision that passed all checks."""
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
 import tomllib
 import unittest
 
@@ -48,6 +51,54 @@ class TestedReleasePolicy(unittest.TestCase):
             "python3 scripts/test_grapharch_pages.py",
         ):
             self.assertIn(check, section)
+
+    def test_release_bump_preserves_locked_integration_resolution(self):
+        integration = Path("integration-tests/owl-xml")
+        with tempfile.TemporaryDirectory(prefix="owl-mapper-release-bump-") as temporary:
+            root = Path(temporary)
+            for path in (
+                Path("Cargo.toml"),
+                Path("Cargo.lock"),
+                Path("rust-toolchain.toml"),
+                integration / "Cargo.toml",
+                integration / "Cargo.lock",
+            ):
+                source = ROOT / path
+                if source.exists():
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+            for package in (root, root / integration):
+                (package / "src").mkdir()
+                (package / "src/lib.rs").touch()
+
+            manifest = root / "Cargo.toml"
+            original = manifest.read_text()
+            package = tomllib.loads(original)["package"]
+            name = package["name"]
+            version = package["version"]
+            prefix, patch = version.rsplit(".", 1)
+            next_version = f"{prefix}.{int(patch) + 1}"
+            manifest.write_text(original.replace(
+                f'version = "{version}"', f'version = "{next_version}"', 1,
+            ))
+
+            lock = root / "Cargo.lock"
+            expected = tomllib.loads(lock.read_text())
+            mapper, = (p for p in expected["package"] if p["name"] == name and "source" not in p)
+            mapper["version"] = next_version
+            # The pinned release tool updates the root workspace lock after
+            # writing the package version. Integration must resolve against it.
+            subprocess.run(["cargo", "update", "--workspace", "--offline"], cwd=root, check=True)
+            self.assertEqual(tomllib.loads(lock.read_text()), expected)
+            toolchain = subprocess.check_output(["rustc", "-vV"], cwd=root, text=True)
+            host = next(line.removeprefix("host: ") for line in toolchain.splitlines()
+                        if line.startswith("host: "))
+            subprocess.run([
+                "cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+                "--filter-platform", host, "--manifest-path", str(integration / "Cargo.toml"),
+            ], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            self.assertFalse((root / integration / "Cargo.lock").exists())
 
     def test_transient_release_body_stays_outside_the_cargo_package(self):
         section = job("publish")
