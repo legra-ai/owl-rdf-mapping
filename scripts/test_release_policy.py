@@ -49,6 +49,11 @@ class TestedReleasePolicy(unittest.TestCase):
         ):
             self.assertIn(check, section)
 
+    def test_transient_release_body_stays_outside_the_cargo_package(self):
+        section = job("publish")
+        self.assertIn("output-file: ${{ runner.temp }}/CHANGELOG_RELEASE.md", section)
+        self.assertIn("body_path: ${{ runner.temp }}/CHANGELOG_RELEASE.md", section)
+
     def test_formatter_component_is_explicitly_installed(self):
         self.assertIn("components: clippy, rustfmt", job("test"))
 
