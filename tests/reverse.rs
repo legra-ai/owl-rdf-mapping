@@ -120,10 +120,9 @@ fn nested_annotations_share_the_actual_expression_target() {
     assert_eq!(decode(&root, &g).unwrap(), a);
 }
 #[test]
-fn missing_data_or_conflicting_property_typing_is_rejected() {
+fn missing_or_conflicting_property_typing_is_rejected() {
     for kinds in [
         vec![],
-        vec!["DatatypeProperty"],
         vec!["ObjectProperty", "DatatypeProperty"],
         vec!["ObjectProperty", "AnnotationProperty"],
     ] {
@@ -139,6 +138,19 @@ fn missing_data_or_conflicting_property_typing_is_rejected() {
         ));
     }
 }
+#[test]
+fn data_property_does_not_make_an_unknown_filler_a_datatype() {
+    let (root, mut graph) = mapped(&some());
+    graph
+        .rows
+        .retain(|t| t.subject() != &Subject::Iri(iri("urn:p")));
+    graph.rows.push(declaration("urn:p", "DatatypeProperty"));
+    assert!(matches!(
+        error(decode(&root, &graph)),
+        MappingError::Malformed("data range requires an unambiguous named datatype")
+    ));
+}
+
 #[test]
 fn explicit_datatype_filler_is_not_invented_as_a_class() {
     let (root, mut g) = mapped(&some());

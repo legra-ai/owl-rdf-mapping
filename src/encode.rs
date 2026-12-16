@@ -156,6 +156,29 @@ impl Encoder<'_> {
                 )?;
                 Ok(term(&node))
             }
+            ClassExpression::DataSomeValuesFrom {
+                properties,
+                range: owl_structural_model::DataRange::Datatype(datatype),
+            }
+            | ClassExpression::DataAllValuesFrom {
+                properties,
+                range: owl_structural_model::DataRange::Datatype(datatype),
+            } => {
+                let node = self.restriction_subject(depth)?;
+                if let [property] = properties.as_slice() {
+                    self.edge(&node, OWL, "onProperty", Term::Iri(property.clone()))?;
+                } else {
+                    let list = self.data_property_list(properties.as_slice(), depth + 1)?;
+                    self.edge(&node, OWL, "onProperties", list)?;
+                }
+                let predicate = if matches!(e, ClassExpression::DataSomeValuesFrom { .. }) {
+                    "someValuesFrom"
+                } else {
+                    "allValuesFrom"
+                };
+                self.edge(&node, OWL, predicate, Term::Iri(datatype.clone()))?;
+                Ok(term(&node))
+            }
             ClassExpression::DataHasValue { property, value } => {
                 let node = self.restriction_subject(depth)?;
                 self.budget.check(depth + 1)?;
@@ -196,15 +219,23 @@ impl Encoder<'_> {
         self.edge(cell, RDF, "rest", tail)?;
         Ok(term(cell))
     }
+    fn data_property_list(
+        &mut self,
+        properties: &[Iri<String>],
+        depth: usize,
+    ) -> Result<Term, MappingError> {
+        let mut tail = Term::Iri(iri(RDF, "nil"));
+        for property in properties.iter().rev() {
+            let cell = self.blank(depth)?;
+            tail = self.list_cell(&cell, Term::Iri(property.clone()), tail)?;
+        }
+        Ok(tail)
+    }
     fn key(
         &mut self,
         properties: &owl_structural_model::KeyProperties,
     ) -> Result<Term, MappingError> {
-        let mut tail = Term::Iri(iri(RDF, "nil"));
-        for property in properties.data_properties().iter().rev() {
-            let cell = self.blank(1)?;
-            tail = self.list_cell(&cell, Term::Iri(property.clone()), tail)?;
-        }
+        let mut tail = self.data_property_list(properties.data_properties(), 1)?;
         for property in properties.object_properties().iter().rev() {
             let cell = self.blank(1)?;
             let member = self.property(property, 1)?;
@@ -287,6 +318,7 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "annotatedProperty"),
         iri(OWL, "annotatedTarget"),
         iri(OWL, "onProperty"),
+        iri(OWL, "onProperties"),
         iri(OWL, "someValuesFrom"),
         iri(OWL, "allValuesFrom"),
         iri(OWL, "hasValue"),

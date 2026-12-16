@@ -10,8 +10,12 @@ not a complete implementation of the Recommendation or an OWL conformance claim.
 
 `map_axiom` maps declarations of all six entity kinds, subclass axioms whose
 operands are named classes, nested object `someValuesFrom`,
-`allValuesFrom`, `hasValue` or `hasSelf` restrictions, or literal data
-`hasValue` restrictions. The mapper also supports
+`allValuesFrom`, `hasValue` or `hasSelf` restrictions, or data restrictions
+with literal `hasValue` or a named datatype in `someValuesFrom` and
+`allValuesFrom`. Data quantifiers use `owl:onProperty` for one property and
+an ordered `owl:onProperties` list for two or more positions. Reverse mapping
+checks each property kind and the named datatype in the selected graph. The
+mapper also supports
 ordered subobject-property chains. Simple object and named data subproperty axioms map in both directions. Positive class, object-property and data-property
 assertions on named and scoped anonymous individuals map in both directions.
 `HasKey` also maps in both directions for supported class expressions. The
