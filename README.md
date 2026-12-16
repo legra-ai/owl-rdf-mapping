@@ -15,9 +15,9 @@ ordered subobject-property chains. Simple object and named data subproperty axio
 assertions on named individuals map in both directions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
-Named object and data property domains and ranges map in both directions.
-Reverse mapping requires an unambiguous property declaration and named
-operands. Domains and object ranges require a class without datatype
+Object and data property domains and ranges with named targets map in both
+directions. Object properties can be named or inverse expressions. Reverse
+mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
 Object-property characteristics with named or inverse operands and functional named data properties
