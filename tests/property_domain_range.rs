@@ -71,23 +71,27 @@ fn observes_the_input_byte_budget_for_named_domain_and_range_operands() {
 }
 
 #[test]
-fn reports_complex_classes_as_unsupported() {
-    let axiom = axiom(
+fn complex_object_range_preserves_inverse_property_and_class_expression() {
+    let expected = axiom(
         false,
         ObjectPropertyExpression::inverse_of(iri("urn:property")),
-        ClassExpression::ObjectComplementOf(Box::new(ClassExpression::named(iri("urn:class")))),
+        ClassExpression::object_complement_of(ClassExpression::named(iri("urn:class"))),
     );
-    assert!(matches!(
-        map_axiom(
-            &axiom,
-            iri("urn:fixture"),
-            &Limits::default(),
-            &CancellationToken::default(),
-        ),
-        Err(MappingError::Unsupported(
-            "object domain or range requires a named class"
+    let limits = Limits::default();
+    let cancellation = CancellationToken::default();
+    let mapped = map_axiom(&expected, iri("urn:fixture"), &limits, &cancellation).unwrap();
+    let mut rows = mapped.triples;
+    rows.push(support::declaration("urn:property", "ObjectProperty"));
+    assert_eq!(
+        support::run(owl_rdf_mapping::read_axiom(
+            &mapped.root,
+            &support::Graph::new(rows),
+            &limits,
+            &cancellation
         ))
-    ));
+        .unwrap(),
+        expected
+    );
 }
 
 #[test]

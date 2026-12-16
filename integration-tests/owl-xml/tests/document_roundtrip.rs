@@ -322,7 +322,10 @@ async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
     let xml = br#"<Ontology xmlns="http://www.w3.org/2002/07/owl#">
       <Declaration><Class IRI="urn:C"/></Declaration>
       <Declaration><ObjectProperty IRI="urn:p"/></Declaration>
-      <ClassAssertion><Class IRI="urn:C"/><AnonymousIndividual nodeID="x"/></ClassAssertion>
+      <ClassAssertion>
+        <ObjectIntersectionOf><Class IRI="urn:C"/><ObjectOneOf><AnonymousIndividual nodeID="x"/></ObjectOneOf></ObjectIntersectionOf>
+        <AnonymousIndividual nodeID="x"/>
+      </ClassAssertion>
       <ObjectPropertyAssertion><ObjectProperty IRI="urn:p"/><AnonymousIndividual nodeID="x"/><AnonymousIndividual nodeID="x"/></ObjectPropertyAssertion>
     </Ontology>"#;
     let mut roots = Vec::new();

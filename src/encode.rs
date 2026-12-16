@@ -180,10 +180,53 @@ impl Encoder<'_> {
         }
         Ok(term(&node))
     }
+    fn class_descriptor(&mut self, depth: usize) -> Result<Subject, MappingError> {
+        let node = self.blank(depth)?;
+        self.edge(&node, RDF, "type", Term::Iri(iri(OWL, "Class")))?;
+        Ok(node)
+    }
+
     fn expression(&mut self, e: &ClassExpression, depth: usize) -> Result<Term, MappingError> {
         self.budget.node(depth)?;
         match e {
             ClassExpression::Named(v) => Ok(Term::Iri(v.clone())),
+            ClassExpression::ObjectIntersectionOf(operands)
+            | ClassExpression::ObjectUnionOf(operands) => {
+                let node = self.class_descriptor(depth)?;
+                let mut list = Term::Iri(iri(RDF, "nil"));
+                for operand in operands.as_slice().iter().rev() {
+                    let cell = self.blank(depth + 1)?;
+                    let member = self.expression(operand, depth + 1)?;
+                    list = self.list_cell(&cell, member, list)?;
+                }
+                let predicate = if matches!(e, ClassExpression::ObjectIntersectionOf(_)) {
+                    "intersectionOf"
+                } else {
+                    "unionOf"
+                };
+                self.edge(&node, OWL, predicate, list)?;
+                Ok(term(&node))
+            }
+            ClassExpression::ObjectComplementOf(operand) => {
+                let node = self.class_descriptor(depth)?;
+                let inner = self.expression(operand, depth + 1)?;
+                self.edge(&node, OWL, "complementOf", inner)?;
+                Ok(term(&node))
+            }
+            ClassExpression::ObjectOneOf(individuals) => {
+                let node = self.class_descriptor(depth)?;
+                let mut list = Term::Iri(iri(RDF, "nil"));
+                for individual in individuals.as_slice().iter().rev() {
+                    let cell = self.blank(depth + 1)?;
+                    list = self.list_cell(
+                        &cell,
+                        crate::assertions::individual_term(individual),
+                        list,
+                    )?;
+                }
+                self.edge(&node, OWL, "oneOf", list)?;
+                Ok(term(&node))
+            }
             ClassExpression::ObjectSomeValuesFrom { property, filler }
             | ClassExpression::ObjectAllValuesFrom { property, filler } => {
                 let node = self.restriction_node(property, depth)?;
@@ -374,6 +417,7 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "onProperties"),
         iri(OWL, "intersectionOf"),
         iri(OWL, "unionOf"),
+        iri(OWL, "complementOf"),
         iri(OWL, "datatypeComplementOf"),
         iri(OWL, "oneOf"),
         iri(OWL, "onDatatype"),
@@ -442,13 +486,11 @@ pub fn map_axiom(
             Triple::new(subject(&property)?, iri(RDFS, local), class)
         }
         Axiom::DataPropertyDomain {
-            property,
-            domain: ClassExpression::Named(class),
-            ..
+            property, domain, ..
         } => Triple::new(
             Subject::Iri(property.clone()),
             iri(RDFS, "domain"),
-            Term::Iri(class.clone()),
+            encoder.expression(domain, 1)?,
         ),
         Axiom::DatatypeDefinition {
             datatype, range, ..
