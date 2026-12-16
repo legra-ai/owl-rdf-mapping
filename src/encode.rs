@@ -299,6 +299,46 @@ impl Encoder<'_> {
                 self.edge(&node, OWL, "hasSelf", Term::Literal(boolean))?;
                 Ok(term(&node))
             }
+            ClassExpression::ObjectMinCardinality {
+                cardinality,
+                property,
+                filler,
+            }
+            | ClassExpression::ObjectMaxCardinality {
+                cardinality,
+                property,
+                filler,
+            }
+            | ClassExpression::ObjectExactCardinality {
+                cardinality,
+                property,
+                filler,
+            } => {
+                let node = self.restriction_node(property, depth)?;
+                let qualified = !is_owl_thing(filler);
+                let predicate = match (e, qualified) {
+                    (ClassExpression::ObjectMinCardinality { .. }, false) => "minCardinality",
+                    (ClassExpression::ObjectMinCardinality { .. }, true) => {
+                        "minQualifiedCardinality"
+                    }
+                    (ClassExpression::ObjectMaxCardinality { .. }, false) => "maxCardinality",
+                    (ClassExpression::ObjectMaxCardinality { .. }, true) => {
+                        "maxQualifiedCardinality"
+                    }
+                    (_, false) => "cardinality",
+                    (_, true) => "qualifiedCardinality",
+                };
+                let datatype =
+                    crate::vocabulary(xsd_datatypes::XsdNumericDatatype::NonNegativeInteger.iri());
+                let value = Literal::typed(cardinality.as_str(), datatype)
+                    .expect("fixed typed literal metadata");
+                self.edge(&node, OWL, predicate, Term::Literal(value))?;
+                if qualified {
+                    let class = self.expression(filler, depth + 1)?;
+                    self.edge(&node, OWL, "onClass", class)?;
+                }
+                Ok(term(&node))
+            }
             _ => Err(MappingError::Unsupported(
                 "class expression outside supported restriction slice",
             )),
@@ -407,6 +447,10 @@ impl Encoder<'_> {
         Ok(())
     }
 }
+pub(crate) fn is_owl_thing(expression: &ClassExpression) -> bool {
+    matches!(expression, ClassExpression::Named(name) if name == &iri(OWL, "Thing"))
+}
+
 fn annotation_term(value: &AnnotationValue) -> Term {
     match value {
         AnnotationValue::Iri(v) => Term::Iri(v.clone()),
@@ -435,6 +479,13 @@ pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
         iri(OWL, "allValuesFrom"),
         iri(OWL, "hasValue"),
         iri(OWL, "hasSelf"),
+        iri(OWL, "onClass"),
+        iri(OWL, "minCardinality"),
+        iri(OWL, "maxCardinality"),
+        iri(OWL, "cardinality"),
+        iri(OWL, "minQualifiedCardinality"),
+        iri(OWL, "maxQualifiedCardinality"),
+        iri(OWL, "qualifiedCardinality"),
         iri(OWL, "inverseOf"),
         iri(OWL, "propertyChainAxiom"),
         iri(OWL, "hasKey"),

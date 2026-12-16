@@ -4,10 +4,36 @@ use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject, term};
 use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, AxiomAnnotations, ClassExpression, DataRange, Entity, FacetRestriction, KeyProperties,
-    ObjectPropertyChain, ObjectPropertyExpression, SubObjectPropertyExpression, VocabularyTerm,
+    Axiom, AxiomAnnotations, Cardinality, ClassExpression, DataRange, Entity, FacetRestriction,
+    KeyProperties, ObjectPropertyChain, ObjectPropertyExpression, SubObjectPropertyExpression,
+    VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term, Triple};
+
+fn nonnegative_integer(term: &Term) -> Result<Cardinality, MappingError> {
+    use xsd_datatypes::XsdNumericDatatype;
+    let Term::Literal(literal) = term else {
+        return Err(MappingError::Malformed(
+            "cardinality requires a numeric literal",
+        ));
+    };
+    let datatype = XsdNumericDatatype::try_from_iri(literal.metadata().datatype().as_str())
+        .map_err(|_| MappingError::Unsupported("cardinality literal datatype"))?;
+    let value = datatype
+        .parse_lexical(literal.lexical())
+        .map_err(|_| MappingError::Malformed("invalid numeric cardinality literal"))?;
+    if !value.is_member_of(XsdNumericDatatype::NonNegativeInteger) {
+        return Err(MappingError::Malformed(
+            "cardinality value must be a nonnegative integer",
+        ));
+    }
+    // The checked value is integral and in the decimal value space. Its
+    // lexical sign (if negative) is therefore negative zero only.
+    let digits = literal.lexical().trim_start_matches(['+', '-']);
+    let whole = digits.split_once('.').map_or(digits, |parts| parts.0);
+    Cardinality::try_new(if whole.is_empty() { "0" } else { whole })
+        .map_err(|_| MappingError::Malformed("invalid cardinality digits"))
+}
 
 pub(crate) struct Decoder<'a, R: RdfRead> {
     pub main: &'a Triple,
@@ -505,6 +531,13 @@ impl<R: RdfRead> Decoder<'_, R> {
                     (OWL, "allValuesFrom"),
                     (OWL, "hasValue"),
                     (OWL, "hasSelf"),
+                    (OWL, "onClass"),
+                    (OWL, "minCardinality"),
+                    (OWL, "maxCardinality"),
+                    (OWL, "cardinality"),
+                    (OWL, "minQualifiedCardinality"),
+                    (OWL, "maxQualifiedCardinality"),
+                    (OWL, "qualifiedCardinality"),
                 ],
             )?;
             if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
@@ -516,6 +549,72 @@ impl<R: RdfRead> Decoder<'_, R> {
             let all = optional(&rows, OWL, "allValuesFrom")?;
             let value = optional(&rows, OWL, "hasValue")?;
             let has_self = optional(&rows, OWL, "hasSelf")?;
+            let on_class = optional(&rows, OWL, "onClass")?;
+            let mut cardinality = None;
+            for (index, predicate) in [
+                "minCardinality",
+                "maxCardinality",
+                "cardinality",
+                "minQualifiedCardinality",
+                "maxQualifiedCardinality",
+                "qualifiedCardinality",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(number) = optional(&rows, OWL, predicate)?
+                    && cardinality.replace((index, number)).is_some()
+                {
+                    return Err(MappingError::Malformed(
+                        "exactly one cardinality operator required",
+                    )
+                    .into());
+                }
+            }
+            if let Some((index, number)) = cardinality {
+                if properties.is_some()
+                    || some.is_some()
+                    || all.is_some()
+                    || value.is_some()
+                    || has_self.is_some()
+                    || (index >= 3) != on_class.is_some()
+                {
+                    return Err(
+                        MappingError::Malformed("conflicting object cardinality fields").into(),
+                    );
+                }
+                let property =
+                    property.ok_or(MappingError::Malformed("required mapping triple missing"))?;
+                let property = self.property(property, depth + 1).await?;
+                let cardinality = nonnegative_integer(number)?;
+                let filler = Box::new(match on_class {
+                    Some(class) => self.expression(class.clone(), depth + 1, path).await?,
+                    None => ClassExpression::named(iri(OWL, "Thing")),
+                });
+                path.pop();
+                return Ok(match index % 3 {
+                    0 => ClassExpression::ObjectMinCardinality {
+                        cardinality,
+                        property,
+                        filler,
+                    },
+                    1 => ClassExpression::ObjectMaxCardinality {
+                        cardinality,
+                        property,
+                        filler,
+                    },
+                    _ => ClassExpression::ObjectExactCardinality {
+                        cardinality,
+                        property,
+                        filler,
+                    },
+                });
+            }
+            if on_class.is_some() {
+                return Err(
+                    MappingError::Malformed("onClass requires qualified cardinality").into(),
+                );
+            }
             let quantifier = match (some, all, value, has_self) {
                 (Some(filler), None, None, None) => Some((filler, true)),
                 (None, Some(filler), None, None) => Some((filler, false)),
