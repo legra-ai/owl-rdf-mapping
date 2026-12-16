@@ -16,6 +16,8 @@ assertions on named individuals map in both directions. Class assertions accept
 the same supported class expressions. Named and inverse object
 property expressions are supported. Chains retain positions and repetitions.
 The forward mapper also supports named object-property domains and ranges.
+Named object-property characteristics and functional named data properties
+round-trip, including axiom annotations.
 Axiom annotations and recursively annotated annotations use the standard
 `owl:Axiom`/`owl:Annotation` reification. Annotation values may be IRIs, anonymous
 individuals or directly represented literals. Sibling annotations sharing a
@@ -39,7 +41,8 @@ rolled back. The sink owns transaction boundaries and provenance. Equal main
 triples from separate axiom occurrences may carry different caller-owned origins.
 The single-triple `map_named_axiom` API retains its positive class/object
 assertions, named object-property characteristics and functional named data
-properties. Property characteristics remain forward-only in that API.
+properties. Use the bounded mapper for annotated characteristics or reverse
+translation.
 
 An inverse object-property assertion swaps the RDF endpoints. Reverse mapping
 returns the canonical **named** property assertion on those swapped endpoints;
@@ -98,6 +101,10 @@ Object/data assertion predicates require exclusive `owl:ObjectProperty` or
 Object assertions require named resource endpoints; data assertions require a
 checked literal and preserve its exact lexical form, datatype and language.
 Anonymous assertion individuals and negative assertions remain unsupported.
+Property characteristics also require exclusive property typing. In particular,
+`owl:FunctionalProperty` is shared by the object and data mappings, and the
+declaration determines the reconstructed axiom. Inverse expressions as
+characteristic operands remain unsupported.
 
 Declaration-type `rdf:type` objects are interpreted as declarations. Forward
 class assertions using those reserved types or structural descriptor types are

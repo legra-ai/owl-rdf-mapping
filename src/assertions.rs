@@ -23,21 +23,10 @@ pub(crate) fn declaration_kind(value: &Iri<String>) -> Option<EntityKind> {
 }
 pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
     declaration_kind(value).is_some()
-        || [
-            "Restriction",
-            "Axiom",
-            "Annotation",
-            "Ontology",
-            "FunctionalProperty",
-            "InverseFunctionalProperty",
-            "ReflexiveProperty",
-            "IrreflexiveProperty",
-            "SymmetricProperty",
-            "AsymmetricProperty",
-            "TransitiveProperty",
-        ]
-        .iter()
-        .any(|v| value == &iri(OWL, v))
+        || characteristic_type(value).is_some()
+        || ["Restriction", "Axiom", "Annotation", "Ontology"]
+            .iter()
+            .any(|v| value == &iri(OWL, v))
         || value == &iri(RDF, "List")
 }
 pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingError> {
@@ -66,7 +55,51 @@ pub(crate) enum PropertyKind {
     Object,
     Data,
 }
+pub(crate) fn characteristic_type(value: &Iri<String>) -> Option<&str> {
+    match value.as_str().strip_prefix(OWL)? {
+        local @ ("FunctionalProperty"
+        | "InverseFunctionalProperty"
+        | "ReflexiveProperty"
+        | "IrreflexiveProperty"
+        | "SymmetricProperty"
+        | "AsymmetricProperty"
+        | "TransitiveProperty") => Some(local),
+        _ => None,
+    }
+}
+
 impl<R: RdfRead> Decoder<'_, R> {
+    pub(crate) async fn named_property_characteristic(
+        &mut self,
+        property: &Iri<String>,
+        class: &str,
+    ) -> Result<Axiom, ReadError<R::Error>> {
+        self.budget.node(1)?;
+        match self.property_kind(property).await? {
+            PropertyKind::Object => {
+                let role = ObjectPropertyExpression::named(property.clone());
+                Ok(match class {
+                    "FunctionalProperty" => Axiom::functional_object_property(role),
+                    "InverseFunctionalProperty" => Axiom::inverse_functional_object_property(role),
+                    "ReflexiveProperty" => Axiom::reflexive_object_property(role),
+                    "IrreflexiveProperty" => Axiom::irreflexive_object_property(role),
+                    "SymmetricProperty" => Axiom::symmetric_object_property(role),
+                    "AsymmetricProperty" => Axiom::asymmetric_object_property(role),
+                    "TransitiveProperty" => Axiom::transitive_object_property(role),
+                    _ => {
+                        return Err(
+                            MappingError::Malformed("unknown property characteristic").into()
+                        );
+                    }
+                })
+            }
+            PropertyKind::Data if class == "FunctionalProperty" => {
+                Ok(Axiom::functional_data_property(property.clone()))
+            }
+            PropertyKind::Data => Err(MappingError::PropertyTyping(property.to_string()).into()),
+        }
+    }
+
     pub(crate) async fn property_kind(
         &mut self,
         property: &Iri<String>,
