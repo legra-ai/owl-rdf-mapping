@@ -532,6 +532,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                     (OWL, "hasValue"),
                     (OWL, "hasSelf"),
                     (OWL, "onClass"),
+                    (OWL, "onDataRange"),
                     (OWL, "minCardinality"),
                     (OWL, "maxCardinality"),
                     (OWL, "cardinality"),
@@ -550,6 +551,7 @@ impl<R: RdfRead> Decoder<'_, R> {
             let value = optional(&rows, OWL, "hasValue")?;
             let has_self = optional(&rows, OWL, "hasSelf")?;
             let on_class = optional(&rows, OWL, "onClass")?;
+            let on_data_range = optional(&rows, OWL, "onDataRange")?;
             let mut cardinality = None;
             for (index, predicate) in [
                 "minCardinality",
@@ -577,16 +579,57 @@ impl<R: RdfRead> Decoder<'_, R> {
                     || all.is_some()
                     || value.is_some()
                     || has_self.is_some()
-                    || (index >= 3) != on_class.is_some()
+                    || (on_class.is_some() && on_data_range.is_some())
+                    || (index >= 3) != (on_class.is_some() || on_data_range.is_some())
                 {
-                    return Err(
-                        MappingError::Malformed("conflicting object cardinality fields").into(),
-                    );
+                    return Err(MappingError::Malformed("conflicting cardinality fields").into());
                 }
                 let property =
                     property.ok_or(MappingError::Malformed("required mapping triple missing"))?;
-                let property = self.property(property, depth + 1).await?;
                 let cardinality = nonnegative_integer(number)?;
+                let property = if let Term::Iri(name) = property {
+                    use crate::assertions::PropertyKind;
+                    self.budget.node(depth + 1)?;
+                    match self.property_kind(name).await? {
+                        PropertyKind::Data if on_class.is_none() => {
+                            let range = match on_data_range {
+                                Some(range) => self.data_range(range, depth + 1, path).await?,
+                                None => DataRange::datatype(iri(RDFS, "Literal")),
+                            };
+                            let property = name.clone();
+                            path.pop();
+                            return Ok(match index % 3 {
+                                0 => ClassExpression::DataMinCardinality {
+                                    cardinality,
+                                    property,
+                                    range,
+                                },
+                                1 => ClassExpression::DataMaxCardinality {
+                                    cardinality,
+                                    property,
+                                    range,
+                                },
+                                _ => ClassExpression::DataExactCardinality {
+                                    cardinality,
+                                    property,
+                                    range,
+                                },
+                            });
+                        }
+                        PropertyKind::Object if on_data_range.is_none() => {
+                            ObjectPropertyExpression::named(name.clone())
+                        }
+                        _ => return Err(MappingError::PropertyTyping(name.to_string()).into()),
+                    }
+                } else {
+                    if on_data_range.is_some() {
+                        return Err(MappingError::Malformed(
+                            "data cardinality property must be IRI",
+                        )
+                        .into());
+                    }
+                    self.property(property, depth + 1).await?
+                };
                 let filler = Box::new(match on_class {
                     Some(class) => self.expression(class.clone(), depth + 1, path).await?,
                     None => ClassExpression::named(iri(OWL, "Thing")),
@@ -610,10 +653,11 @@ impl<R: RdfRead> Decoder<'_, R> {
                     },
                 });
             }
-            if on_class.is_some() {
-                return Err(
-                    MappingError::Malformed("onClass requires qualified cardinality").into(),
-                );
+            if on_class.is_some() || on_data_range.is_some() {
+                return Err(MappingError::Malformed(
+                    "onClass or onDataRange requires qualified cardinality",
+                )
+                .into());
             }
             let quantifier = match (some, all, value, has_self) {
                 (Some(filler), None, None, None) => Some((filler, true)),

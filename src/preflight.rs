@@ -138,15 +138,35 @@ impl Input<'_> {
                 }
                 self.data_range(range, depth + 1)
             }
+            ClassExpression::DataMinCardinality {
+                cardinality,
+                property,
+                range,
+            }
+            | ClassExpression::DataMaxCardinality {
+                cardinality,
+                property,
+                range,
+            }
+            | ClassExpression::DataExactCardinality {
+                cardinality,
+                property,
+                range,
+            } => {
+                self.budget.node(depth + 1)?;
+                self.iri(property)?;
+                self.text(cardinality.as_str())?;
+                if !crate::encode::is_rdfs_literal(range) {
+                    self.data_range(range, depth + 1)?;
+                }
+                Ok(())
+            }
             ClassExpression::DataHasValue { property, value } => {
                 self.budget.node(depth + 1)?;
                 self.iri(property)?;
                 self.budget.node(depth + 1)?;
                 self.literal(value)
             }
-            _ => Err(MappingError::Unsupported(
-                "class expression outside supported restriction slice",
-            )),
         }
     }
     fn literal(&mut self, value: &Literal) -> Result<(), MappingError> {

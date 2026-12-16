@@ -14,4 +14,4 @@ owl-structural-model = "2.3.29"
 rdf-structural-model = "0.7.32"
 tokio = { version = "1", features = ["io-util", "io-std", "rt", "macros"] }
 owl-functional-codec = { git = "https://github.com/legra-ai/owl-functional-codec" }
-rdf-line-codec = "0.0.8"
+rdf-line-codec = "0.0.10"
