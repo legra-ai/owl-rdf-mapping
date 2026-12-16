@@ -254,6 +254,7 @@ fn assertion_predicates_that_collide_with_main_mapping_rules_are_refused() {
         vocab(RDF, "type"),
         vocab(RDFS, "subClassOf"),
         vocab(OWL, "propertyChainAxiom"),
+        vocab(OWL, "equivalentClass"),
     ] {
         let a: Axiom = Axiom::object_property_assertion(
             ObjectPropertyExpression::named(p),

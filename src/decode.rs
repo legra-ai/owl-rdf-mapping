@@ -734,6 +734,12 @@ pub async fn read_axiom<R: RdfRead>(
         let sup = decoder.property(&term(root.subject()), 1).await?;
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
+    } else if root.predicate() == &iri(OWL, "equivalentClass") {
+        let datatype = decoder.named_datatype(&term(root.subject()), 1).await?;
+        let range = decoder
+            .data_range(root.object(), 1, &mut Vec::new())
+            .await?;
+        Axiom::datatype_definition(datatype, range)
     } else if root.predicate() == &iri(OWL, "hasKey") {
         let class = decoder
             .expression(term(root.subject()), 1, &mut Vec::new())
