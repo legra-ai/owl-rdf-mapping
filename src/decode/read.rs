@@ -7,7 +7,7 @@ use crate::encode::{OWL, RDF, RDFS, iri, term};
 use crate::{
     CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError,
 };
-use owl_structural_model::{Axiom, Entity, SubObjectPropertyExpression};
+use owl_structural_model::{Axiom, Entity, EntityKind, SubObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term, Triple};
 
 /// Reverse one explicit main triple from a selected RDF graph.
@@ -170,7 +170,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 }
             } else {
                 if let Term::Iri(value) = root.object()
-                    && let Some(kind) = crate::assertions::declaration_kind(value)
+                    && let Some(kind) = crate::assertions::declaration_kind(value).or_else(|| {
+                        crate::reserved::ImpliedDeclaration::replaces_triple(value)
+                            .then_some(EntityKind::AnnotationProperty)
+                    })
                 {
                     let Subject::Iri(name) = root.subject() else {
                         return Err(

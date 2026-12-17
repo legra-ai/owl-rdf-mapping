@@ -1,0 +1,9 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:t="urn:table6#"
+    xml:base="urn:table6" >
+    <owl:Ontology/>
+    <owl:OntologyProperty rdf:about="urn:table6#note"/>
+    <owl:Class rdf:about="urn:table6#C"><t:note>text</t:note></owl:Class>
+</rdf:RDF>
