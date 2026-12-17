@@ -19,7 +19,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         Box::pin(async move {
             self.budget.node(depth)?;
             if let Term::Iri(v) = value {
-                if v == iri(RDFS, "Literal")
+                if v == name(RDFS, "Literal")
                     || owl_structural_model::OwlDatatype::from_iri(&v).is_some()
                     || self.is_declared(&v, EntityKind::Datatype).await?
                 {
