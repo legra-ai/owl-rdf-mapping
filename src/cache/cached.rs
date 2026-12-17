@@ -1,6 +1,5 @@
 //! Open a cached sealed index for an input, or build and publish it.
 use std::future::Future;
-use std::path::Path;
 
 use super::{CacheError, CacheKey, CachePurpose, IndexCache, InputFingerprint};
 use crate::index::{GovernedIndexError, ResidencyLimit, RunDestination, SealedQuadIndex};
@@ -33,10 +32,10 @@ impl IndexCache {
     /// key path and publish it. A corrupt cached run is discarded and rebuilt.
     ///
     /// # Errors
-    /// Returns fingerprint, cache or index failures.
+    /// Returns cache or index failures.
     pub async fn index<F, Fut, E>(
         &self,
-        input: &Path,
+        input: &InputFingerprint,
         residency: ResidencyLimit,
         build: F,
     ) -> Result<(SealedQuadIndex, CacheOutcome), CachedIndexError<E>>
@@ -44,8 +43,7 @@ impl IndexCache {
         F: FnOnce(RunDestination) -> Fut,
         Fut: Future<Output = Result<SealedQuadIndex, E>>,
     {
-        let fingerprint = InputFingerprint::of(input).await?;
-        let key = CacheKey::derive(&fingerprint, CachePurpose::Index);
+        let key = CacheKey::derive(input, CachePurpose::Index);
         if let Some(path) = self.lookup(key, CachePurpose::Index).await? {
             match SealedQuadIndex::open(&path, residency).await {
                 Ok(index) => return Ok((index, CacheOutcome::Hit)),
@@ -61,7 +59,10 @@ impl IndexCache {
         let index = build(RunDestination::new(path.clone(), residency))
             .await
             .map_err(CachedIndexError::Build)?;
-        self.evict(&path).await?;
+        let published = async_fs_io::metadata(&path)
+            .await
+            .map_or(0, |metadata| metadata.len());
+        self.evict(&path, published).await?;
         Ok((index, CacheOutcome::Miss))
     }
 }

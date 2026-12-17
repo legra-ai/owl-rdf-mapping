@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_fs_io::{DirectoryEntryKind, DirectoryReader};
 use iri_rfc3987::Iri;
+use owl_rdf_mapping::cache::InputFingerprint;
 use owl_rdf_mapping::index::IndexCodecError;
 
 use crate::error::RunError;
@@ -56,6 +57,49 @@ impl Document {
     pub fn output(&self, output: &Path) -> PathBuf {
         output.join(self.relative.with_extension("omn"))
     }
+
+    /// Scheduling order: largest first, so the biggest documents (the
+    /// critical path of a pass) start before the pool fills with small
+    /// ones; ties by path, for a stable order.
+    fn schedule(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .size
+            .cmp(&self.size)
+            .then_with(|| self.relative.cmp(&other.relative))
+    }
+
+    /// This document with the cache fingerprint taken of it.
+    pub fn fingerprinted(self, input: InputFingerprint) -> Fingerprinted {
+        Fingerprinted {
+            document: self,
+            input: Arc::new(input),
+        }
+    }
+}
+
+/// A document with the cache fingerprint pass 1 took of it, so pass 2
+/// finds its cached index without fingerprinting it again.
+#[derive(Debug, Clone)]
+pub struct Fingerprinted {
+    document: Document,
+    input: Arc<InputFingerprint>,
+}
+
+impl Fingerprinted {
+    /// The document.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// Its cache fingerprint.
+    pub fn input(&self) -> &InputFingerprint {
+        &self.input
+    }
+
+    /// Put `documents` in scheduling order.
+    pub fn schedule(documents: &mut [Self]) {
+        documents.sort_by(|left, right| left.document.schedule(&right.document));
+    }
 }
 
 /// Every `*.rdf` document below a root, largest first, in a stable order.
@@ -98,14 +142,7 @@ impl Corpus {
                 }
             }
         }
-        // Largest first: the biggest documents are the critical path of a
-        // pass, so they start before the pool fills with small ones.
-        documents.sort_by(|left, right| {
-            right
-                .size
-                .cmp(&left.size)
-                .then_with(|| left.relative.cmp(&right.relative))
-        });
+        documents.sort_by(Document::schedule);
         Ok(Self {
             documents: documents.into(),
         })

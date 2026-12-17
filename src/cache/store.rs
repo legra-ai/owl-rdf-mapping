@@ -130,16 +130,14 @@ impl IndexCache {
         Ok(async_fs_io::try_exists(&path).await?.then_some(path))
     }
 
-    /// Remove the oldest entries until the cache fits its budget, never the
-    /// entry at `keep` (one just published and in use). Temporary files of
-    /// in-flight writers are left alone.
+    /// Count the entry just published at `keep`, `published` bytes long,
+    /// then remove the oldest entries until the cache fits its budget, never
+    /// `keep` itself (it is in use). Temporary files of in-flight writers are
+    /// left alone.
     ///
     /// # Errors
     /// Returns filesystem failures.
-    pub async fn evict(&self, keep: &Path) -> Result<(), CacheError> {
-        let published = async_fs_io::metadata(keep)
-            .await
-            .map_or(0, |metadata| metadata.len());
+    pub async fn evict(&self, keep: &Path, published: u64) -> Result<(), CacheError> {
         if self.occupancy.admit(published, self.budget) {
             return Ok(());
         }

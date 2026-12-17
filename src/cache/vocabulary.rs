@@ -1,6 +1,5 @@
 //! Cached per-input vocabulary tables.
 use std::future::Future;
-use std::path::Path;
 
 use super::{CacheError, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
 use crate::vocabulary::{VocabularyError, VocabularyTable};
@@ -24,36 +23,34 @@ impl IndexCache {
     /// publish it. A corrupt cached table is discarded and collected again.
     ///
     /// # Errors
-    /// Returns fingerprint, cache, persistence or `build` failures.
+    /// Returns cache, persistence or `build` failures.
     pub async fn vocabulary<F, Fut, E>(
         &self,
-        input: &Path,
+        input: &InputFingerprint,
         build: F,
     ) -> Result<(VocabularyTable, CacheOutcome), CachedVocabularyError<E>>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<VocabularyTable, E>>,
     {
-        let fingerprint = InputFingerprint::of(input).await?;
-        let key = CacheKey::derive(&fingerprint, CachePurpose::Declarations);
-        if let Some(path) = self.lookup(key, CachePurpose::Declarations).await? {
-            match VocabularyTable::load(&path).await {
-                Ok(table) => return Ok((table, CacheOutcome::Hit)),
-                Err(VocabularyError::Corrupt(_) | VocabularyError::Read(_)) => {
-                    async_fs_io::remove_if_exists(&path)
-                        .await
-                        .map_err(CacheError::from)?;
-                }
-                Err(error) => return Err(CachedVocabularyError::Vocabulary(error)),
+        let key = CacheKey::derive(input, CachePurpose::Declarations);
+        let path = self.path(key, CachePurpose::Declarations);
+        match VocabularyTable::load_if_exists(&path).await {
+            Ok(Some(table)) => return Ok((table, CacheOutcome::Hit)),
+            Ok(None) => {}
+            Err(VocabularyError::Corrupt(_) | VocabularyError::Read(_)) => {
+                async_fs_io::remove_if_exists(&path)
+                    .await
+                    .map_err(CacheError::from)?;
             }
+            Err(error) => return Err(CachedVocabularyError::Vocabulary(error)),
         }
         let table = build().await.map_err(CachedVocabularyError::Build)?;
-        let path = self.path(key, CachePurpose::Declarations);
-        table
+        let stored = table
             .store(&path)
             .await
             .map_err(CachedVocabularyError::Vocabulary)?;
-        self.evict(&path).await?;
+        self.evict(&path, stored).await?;
         Ok((table, CacheOutcome::Miss))
     }
 }

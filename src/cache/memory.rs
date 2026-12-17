@@ -27,46 +27,58 @@ impl IndexCache {
     /// and built again. The image is derived data and is not synced.
     ///
     /// # Errors
-    /// Returns fingerprint, cache, image or `build` failures.
+    /// Returns cache, image or `build` failures.
     pub async fn memory_index<F, Fut, E>(
         &self,
-        input: &Path,
+        input: &InputFingerprint,
         build: F,
     ) -> Result<(MemoryQuadIndex, CacheOutcome), CachedMemoryIndexError<E>>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<MemoryQuadIndex, E>>,
     {
-        let fingerprint = InputFingerprint::of(input).await?;
-        let key = CacheKey::derive(&fingerprint, CachePurpose::MemoryIndex);
-        if let Some(path) = self.lookup(key, CachePurpose::MemoryIndex).await? {
-            if let Some(index) = load(&path).await? {
-                return Ok((index, CacheOutcome::Hit));
-            }
-            async_fs_io::remove_if_exists(&path)
+        let key = CacheKey::derive(input, CachePurpose::MemoryIndex);
+        let path = self.path(key, CachePurpose::MemoryIndex);
+        match load(&path).await? {
+            Stored::Valid(index) => return Ok((*index, CacheOutcome::Hit)),
+            Stored::Invalid => async_fs_io::remove_if_exists(&path)
                 .await
-                .map_err(CacheError::from)?;
+                .map_err(CacheError::from)?,
+            Stored::Absent => {}
         }
         let index = build().await.map_err(CachedMemoryIndexError::Build)?;
         let image = index.to_image().map_err(CachedMemoryIndexError::Image)?;
-        let path = self.path(key, CachePurpose::MemoryIndex);
         publish(&path, &image).await.map_err(CacheError::from)?;
-        self.evict(&path).await?;
+        self.evict(&path, image.len() as u64).await?;
         Ok((index, CacheOutcome::Miss))
     }
 }
 
-/// The index of a stored image, or `None` when the image is not valid.
-async fn load(path: &Path) -> Result<Option<MemoryQuadIndex>, CacheError> {
+/// What the cache holds under one image path.
+enum Stored {
+    /// No image: a miss.
+    Absent,
+    /// An image that fails its checks: discarded and built again.
+    Invalid,
+    /// A valid image, boxed: the other outcomes carry nothing.
+    Valid(Box<MemoryQuadIndex>),
+}
+
+/// The stored image at `path`. Opening it is the lookup: an absent image
+/// costs one failed open, not a separate existence check.
+async fn load(path: &Path) -> Result<Stored, CacheError> {
+    let Some(file) = AsyncFile::open_if_exists(path).await? else {
+        return Ok(Stored::Absent);
+    };
     // One blocking job reads the whole image, which is decoded at once.
-    let bytes = AsyncFile::open(path)
-        .await?
+    let bytes = file
         .with_blocking_io(|file| {
             let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
             file.read_bounded(len)
         })
         .await?;
-    Ok(MemoryQuadIndex::from_image(&bytes).ok())
+    Ok(MemoryQuadIndex::from_image(&bytes)
+        .map_or(Stored::Invalid, |index| Stored::Valid(Box::new(index))))
 }
 
 /// Write `image` under a unique temporary name and rename it to `path`.

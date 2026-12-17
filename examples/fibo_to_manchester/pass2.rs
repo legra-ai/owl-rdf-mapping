@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 
-use crate::corpus::Corpus;
+use crate::corpus::Fingerprinted;
 use crate::error::RunError;
 use crate::ingest::{DocumentIndex, Ingest};
 use crate::render::Rendered;
@@ -12,7 +12,7 @@ use crate::report::{IndexSource, Report};
 
 /// Convert every document; the pool bounds the documents in flight.
 pub async fn convert(
-    corpus: &Corpus,
+    documents: &[Fingerprinted],
     ingest: &Ingest,
     vocabulary: &Arc<VocabularyTable>,
     output: PathBuf,
@@ -21,19 +21,20 @@ pub async fn convert(
     let started = std::time::Instant::now();
     let (worker, vocabulary) = (ingest.clone(), Arc::clone(vocabulary));
     crate::pool::for_each(
-        corpus,
-        move |document| {
+        documents,
+        move |fingerprinted: Fingerprinted| {
             let (ingest, vocabulary) = (worker.clone(), Arc::clone(&vocabulary));
-            let target = document.output(&output);
+            let target = fingerprinted.document().output(&output);
             async move {
-                let indexed = ingest.index(&document).await?;
+                let indexed = ingest.index(&fingerprinted).await?;
+                let document = fingerprinted.document();
                 let (rendered, source) = match &indexed.index {
                     DocumentIndex::Memory(index, outcome) => (
-                        Rendered::write(&document, index, &vocabulary, &target).await?,
+                        Rendered::write(document, index, &vocabulary, &target).await?,
                         IndexSource::Memory(*outcome),
                     ),
                     DocumentIndex::Sealed(index, outcome) => (
-                        Rendered::write(&document, index, &vocabulary, &target).await?,
+                        Rendered::write(document, index, &vocabulary, &target).await?,
                         IndexSource::Run(*outcome),
                     ),
                 };

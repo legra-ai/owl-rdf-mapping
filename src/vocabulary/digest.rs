@@ -7,6 +7,7 @@ use super::VocabularyError;
 pub(super) struct DigestWriter<W> {
     inner: W,
     hasher: blake3::Hasher,
+    written: u64,
 }
 
 impl<W: AsyncWrite + Unpin> DigestWriter<W> {
@@ -14,25 +15,28 @@ impl<W: AsyncWrite + Unpin> DigestWriter<W> {
         Self {
             inner,
             hasher: blake3::Hasher::new(),
+            written: 0,
         }
     }
 
     pub(super) async fn write(&mut self, bytes: &[u8]) -> Result<(), VocabularyError> {
         self.hasher.update(bytes);
+        self.written += bytes.len() as u64;
         self.inner
             .write_all(bytes)
             .await
             .map_err(VocabularyError::Write)
     }
 
-    /// Append the digest and flush.
-    pub(super) async fn finish(mut self) -> Result<(), VocabularyError> {
+    /// Append the digest and flush; the bytes written, digest included.
+    pub(super) async fn finish(mut self) -> Result<u64, VocabularyError> {
         let digest = self.hasher.finalize();
         self.inner
             .write_all(digest.as_bytes())
             .await
             .map_err(VocabularyError::Write)?;
-        self.inner.flush().await.map_err(VocabularyError::Write)
+        self.inner.flush().await.map_err(VocabularyError::Write)?;
+        Ok(self.written + digest.as_bytes().len() as u64)
     }
 }
 

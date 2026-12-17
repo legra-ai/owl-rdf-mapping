@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owl_rdf_mapping::cache::{CacheBudget, CacheOutcome, IndexCache};
+use owl_rdf_mapping::cache::{CacheBudget, CacheOutcome, IndexCache, InputFingerprint};
 use owl_rdf_mapping::index::{
     GovernedQuadIndexWriter, GraphScope, MemoryQuadIndex, MemoryQuadIndexWriter, QuadIndexWriter,
     ResidencyLimit, SealedQuadIndex,
@@ -17,7 +17,7 @@ use owl_rdf_mapping::vocabulary::VocabularyTable;
 use rdf_structural_model::{GraphName, Quad};
 use sort_governor::{MemoryPressure, SortSpec, SorterConfig, SorterHandle, StaticPressure};
 
-use crate::corpus::Document;
+use crate::corpus::{Document, Fingerprinted};
 use crate::error::RunError;
 use crate::parse::TripleSource;
 
@@ -58,23 +58,36 @@ impl Ingest {
         Ok(Self { cache, sorter })
     }
 
-    /// The document's declaration table, collected by one parse on a miss.
-    /// That parse also builds the in-memory index of a document that fits
-    /// and publishes its image, so pass 2 does not parse it again.
+    /// The document's declaration table, collected by one parse on a miss,
+    /// and the document with its cache fingerprint. That parse also builds
+    /// the in-memory index of a document that fits and publishes its image,
+    /// so pass 2 does not parse it again.
     pub async fn declarations(
         &self,
-        document: &Document,
-    ) -> Result<(VocabularyTable, CacheOutcome), RunError> {
-        self.cache
-            .vocabulary(document.path(), || self.collect(document))
+        document: Document,
+    ) -> Result<(VocabularyTable, CacheOutcome, Fingerprinted), RunError> {
+        let input = InputFingerprint::of(document.path())
             .await
             .map_err(|error| RunError::Vocabulary {
                 path: document.path().to_owned(),
                 message: error.to_string(),
-            })
+            })?;
+        let (table, outcome) = self
+            .cache
+            .vocabulary(&input, || self.collect(&document, &input))
+            .await
+            .map_err(|error| RunError::Vocabulary {
+                path: document.path().to_owned(),
+                message: error.to_string(),
+            })?;
+        Ok((table, outcome, document.fingerprinted(input)))
     }
 
-    async fn collect(&self, document: &Document) -> Result<VocabularyTable, RunError> {
+    async fn collect(
+        &self,
+        document: &Document,
+        input: &InputFingerprint,
+    ) -> Result<VocabularyTable, RunError> {
         let mut table = VocabularyTable::new();
         let mut source = TripleSource::open(document).await?;
         if document.size() > IN_MEMORY_DOCUMENT_BYTES {
@@ -94,7 +107,7 @@ impl Ingest {
             .finish()
             .map_err(|source| document.memory_index_failed(source))?;
         self.cache
-            .memory_index(document.path(), || async { Ok::<_, RunError>(index) })
+            .memory_index(input, || async { Ok::<_, RunError>(index) })
             .await
             .map_err(|source| RunError::MemoryCache {
                 path: document.path().to_owned(),
@@ -105,14 +118,15 @@ impl Ingest {
 
     /// The document's index: in memory when it fits, otherwise its cached
     /// governed run.
-    pub async fn index(&self, document: &Document) -> Result<Indexed, RunError> {
+    pub async fn index(&self, fingerprinted: &Fingerprinted) -> Result<Indexed, RunError> {
         let started = Instant::now();
+        let (document, input) = (fingerprinted.document(), fingerprinted.input());
         let size = document.size();
         let index = if size <= IN_MEMORY_DOCUMENT_BYTES {
-            let (index, outcome) = self.memory(document).await?;
+            let (index, outcome) = self.memory(document, input).await?;
             DocumentIndex::Memory(index, outcome)
         } else {
-            let (index, outcome) = self.sealed(document, size).await?;
+            let (index, outcome) = self.sealed(document, input, size).await?;
             DocumentIndex::Sealed(index, outcome)
         };
         Ok(Indexed {
@@ -124,9 +138,10 @@ impl Ingest {
     async fn memory(
         &self,
         document: &Document,
+        input: &InputFingerprint,
     ) -> Result<(MemoryQuadIndex, CacheOutcome), RunError> {
         self.cache
-            .memory_index(document.path(), || Self::parse_into_memory(document))
+            .memory_index(input, || Self::parse_into_memory(document))
             .await
             .map_err(|source| RunError::MemoryCache {
                 path: document.path().to_owned(),
@@ -150,29 +165,22 @@ impl Ingest {
     async fn sealed(
         &self,
         document: &Document,
+        input: &InputFingerprint,
         size: u64,
     ) -> Result<(SealedQuadIndex, CacheOutcome), RunError> {
         let sorter = &self.sorter;
         self.cache
-            .index(
-                document.path(),
-                ResidencyLimit::default(),
-                |destination| async move {
-                    let estimate = SortSpec::new(size / 64, size.saturating_mul(3));
-                    let mut writer = GovernedQuadIndexWriter::new(
-                        sorter,
-                        estimate,
-                        GraphScope::Union,
-                        destination,
-                    )
-                    .await?;
-                    let mut source = TripleSource::open(document).await?;
-                    while let Some(triple) = source.next().await? {
-                        writer.insert(Quad::new(triple, GraphName::Default)).await?;
-                    }
-                    Ok::<_, RunError>(writer.seal().await?)
-                },
-            )
+            .index(input, ResidencyLimit::default(), |destination| async move {
+                let estimate = SortSpec::new(size / 64, size.saturating_mul(3));
+                let mut writer =
+                    GovernedQuadIndexWriter::new(sorter, estimate, GraphScope::Union, destination)
+                        .await?;
+                let mut source = TripleSource::open(document).await?;
+                while let Some(triple) = source.next().await? {
+                    writer.insert(Quad::new(triple, GraphName::Default)).await?;
+                }
+                Ok::<_, RunError>(writer.seal().await?)
+            })
             .await
             .map_err(|source| RunError::Index {
                 path: document.path().to_owned(),

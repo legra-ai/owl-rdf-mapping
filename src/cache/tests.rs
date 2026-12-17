@@ -8,11 +8,12 @@ use crate::index::{
     GovernedIndexError, GraphScope, MemoryQuadIndexWriter, ResidencyLimit, SealedQuadIndex,
 };
 
+async fn fingerprint(path: &Path) -> InputFingerprint {
+    InputFingerprint::of(path).await.expect("fingerprint")
+}
+
 async fn key(path: &Path) -> CacheKey {
-    CacheKey::derive(
-        &InputFingerprint::of(path).await.expect("fingerprint"),
-        CachePurpose::Index,
-    )
+    CacheKey::derive(&fingerprint(path).await, CachePurpose::Index)
 }
 
 #[tokio::test]
@@ -85,22 +86,36 @@ async fn second_lookup_hits_and_eviction_is_bounded() {
         inputs.push(input);
     }
     let (_, outcome) = cache
-        .index(&inputs[0], ResidencyLimit::default(), empty_run)
+        .index(
+            &fingerprint(&inputs[0]).await,
+            ResidencyLimit::default(),
+            empty_run,
+        )
         .await
         .expect("build");
     assert_eq!(outcome, CacheOutcome::Miss);
     let (_, outcome) = cache
-        .index(&inputs[0], ResidencyLimit::default(), |_| async {
-            panic!("a hit must not build");
-            #[allow(unreachable_code)]
-            Err::<SealedQuadIndex, GovernedIndexError>(GovernedIndexError::Corrupt("unreachable"))
-        })
+        .index(
+            &fingerprint(&inputs[0]).await,
+            ResidencyLimit::default(),
+            |_| async {
+                panic!("a hit must not build");
+                #[allow(unreachable_code)]
+                Err::<SealedQuadIndex, GovernedIndexError>(GovernedIndexError::Corrupt(
+                    "unreachable",
+                ))
+            },
+        )
         .await
         .expect("hit");
     assert_eq!(outcome, CacheOutcome::Hit);
     for input in &inputs[1..] {
         cache
-            .index(input, ResidencyLimit::default(), empty_run)
+            .index(
+                &fingerprint(input).await,
+                ResidencyLimit::default(),
+                empty_run,
+            )
             .await
             .expect("build");
     }
@@ -146,10 +161,14 @@ async fn memory_index_images_hit_and_damaged_ones_are_rebuilt() {
             .expect("push");
         writer.finish()
     };
-    let (built, outcome) = cache.memory_index(&input, build).await.expect("build");
+    let fingerprint = InputFingerprint::of(&input).await.expect("fingerprint");
+    let (built, outcome) = cache
+        .memory_index(&fingerprint, build)
+        .await
+        .expect("build");
     assert_eq!(outcome, CacheOutcome::Miss);
     let (loaded, outcome) = cache
-        .memory_index(&input, || async {
+        .memory_index(&fingerprint, || async {
             panic!("a hit must not build");
             #[allow(unreachable_code)]
             build().await
@@ -161,7 +180,6 @@ async fn memory_index_images_hit_and_damaged_ones_are_rebuilt() {
         loaded.to_image().expect("image"),
         built.to_image().expect("image")
     );
-    let fingerprint = InputFingerprint::of(&input).await.expect("fingerprint");
     let stored = cache.path(
         CacheKey::derive(&fingerprint, CachePurpose::MemoryIndex),
         CachePurpose::MemoryIndex,
@@ -173,6 +191,9 @@ async fn memory_index_images_hit_and_damaged_ones_are_rebuilt() {
     async_fs_io::write_bytes(&stored, &image)
         .await
         .expect("damage");
-    let (_, outcome) = cache.memory_index(&input, build).await.expect("rebuild");
+    let (_, outcome) = cache
+        .memory_index(&fingerprint, build)
+        .await
+        .expect("rebuild");
     assert_eq!(outcome, CacheOutcome::Miss);
 }
