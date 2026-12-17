@@ -80,10 +80,12 @@ impl Terms {
             self.objects.encode()?,
         ];
         Self::renumber(keys, &encoded.each_ref().map(EncodedValues::renumbering));
+        let [graphs, subjects, predicates, objects] = &encoded;
         let mut image = ImageWriter::new();
-        for table in &encoded {
-            image.encoded(table)?;
-        }
+        image.sorted(&self.graphs, graphs)?;
+        image.sorted(&self.subjects, subjects)?;
+        image.sorted(&self.predicates, predicates)?;
+        image.sorted(&self.objects, objects)?;
         image.keys(keys);
         Ok(image.finish())
     }

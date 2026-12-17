@@ -1,4 +1,5 @@
 //! The in-memory index: interned terms and compact sorted keys.
+mod codec;
 mod encoded;
 mod entries;
 mod groups;

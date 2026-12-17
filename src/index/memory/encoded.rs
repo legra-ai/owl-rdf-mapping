@@ -1,19 +1,16 @@
-//! The canonical encodings of one interner's values, sorted once.
+//! The canonical order of one interner's values, found by sorting their
+//! encodings once.
 use serde::Serialize;
 
 use super::interner::TermId;
 use crate::index::IndexCodecError;
 
-/// Every value of an interner encoded once as canonical CBOR, with the id
-/// order that sorts the encodings.
+/// The id order that sorts the canonical CBOR encodings of an interner's
+/// values, each value encoded once.
 ///
 /// Sealing renumbers ids into this order, and an index image stores the
-/// encodings in it, so one encoding pass serves both.
+/// values in it.
 pub(super) struct EncodedValues {
-    // bounded: one encoding per distinct value of an index known to fit in memory.
-    arena: Vec<u8>,
-    // bounded: one span per distinct value.
-    spans: Vec<(u32, u32)>,
     /// Old ids in sorted encoding order.
     // bounded: one id per distinct value.
     order: Vec<TermId>,
@@ -36,11 +33,7 @@ impl EncodedValues {
         order.sort_unstable_by(|left, right| {
             Self::slice(&arena, &spans, *left).cmp(Self::slice(&arena, &spans, *right))
         });
-        Ok(Self {
-            arena,
-            spans,
-            order,
-        })
+        Ok(Self { order })
     }
 
     fn offset(length: usize) -> Result<u32, IndexCodecError> {
@@ -56,13 +49,6 @@ impl EncodedValues {
     /// Old ids in sorted order: the value at `order()[new]` gets id `new`.
     pub(super) fn order(&self) -> &[TermId] {
         &self.order
-    }
-
-    /// The encodings in sorted order.
-    pub(super) fn sorted(&self) -> impl ExactSizeIterator<Item = &[u8]> {
-        self.order
-            .iter()
-            .map(|id| Self::slice(&self.arena, &self.spans, *id))
     }
 
     /// The map from old ids to sorted ids.

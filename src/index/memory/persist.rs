@@ -1,20 +1,19 @@
 //! A compact binary image of a sealed in-memory index.
 //!
 //! Layout: magic (8) | four term tables (graphs, subjects, predicates,
-//! objects), each `count u32 | (len u32 | CBOR term)*` in id order | `keys u64
-//! | key*` of 18 bytes each | BLAKE3 digest (32) of everything before it.
-//! Each distinct term is decoded once when loaded; keys are read as they
-//! are, already sorted. An image is derived data: it is not synced, and a
-//! torn or altered one fails its digest.
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-
+//! objects), each `count u32 | term*` in id order, every term in the
+//! [`super::codec`] encoding | `keys u64 | key*` of 18 bytes each | BLAKE3
+//! digest (32) of everything before it. Each distinct term is decoded once
+//! when loaded; keys are read as they are, already sorted. An image is
+//! derived data: it is not synced, and a torn or altered one fails its
+//! digest.
+use super::codec::{ImageTerm, TermReader, TermWriter};
 use super::encoded::EncodedValues;
 use super::interner::{Interner, TermId};
 use super::terms::{CompactKey, Terms};
 use crate::index::{EdgeClass, IndexCodecError, PhaseRank};
 
-const MAGIC: [u8; 8] = *b"ORMMIX1\0";
+const MAGIC: [u8; 8] = *b"ORMMIX2\0";
 const KEY_BYTES: usize = 18;
 
 /// The checked binary image of a sealed in-memory index.
@@ -48,31 +47,32 @@ impl ImageWriter {
         }
     }
 
-    pub(super) fn table<T: Serialize + std::hash::Hash + Eq>(
+    /// Append the values of a sealed interner, in id order.
+    pub(super) fn table<T: ImageTerm + std::hash::Hash + Eq + serde::Serialize>(
         &mut self,
         interner: &Interner<T>,
     ) -> Result<(), IndexCodecError> {
         let values = interner.values();
         self.u32(values.len())?;
+        let mut out = TermWriter::new(&mut self.bytes);
         for value in values {
-            let at = self.bytes.len();
-            self.bytes.extend_from_slice(&[0; 4]);
-            ciborium::into_writer(value, &mut self.bytes)
-                .map_err(|error| IndexCodecError::Encode(error.to_string()))?;
-            let len = u32::try_from(self.bytes.len() - at - 4)
-                .map_err(|_| IndexCodecError::Encode("term longer than 4 GiB".into()))?;
-            self.bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
+            value.put(&mut out);
         }
         Ok(())
     }
 
-    /// Append a table of values already encoded in sorted order.
-    pub(super) fn encoded(&mut self, values: &EncodedValues) -> Result<(), IndexCodecError> {
-        let sorted = values.sorted();
-        self.u32(sorted.len())?;
-        for encoding in sorted {
-            self.u32(encoding.len())?;
-            self.bytes.extend_from_slice(encoding);
+    /// Append the values of an unsealed interner in the sorted order of
+    /// their canonical encodings, the order sealing gives them ids in.
+    pub(super) fn sorted<T: ImageTerm + std::hash::Hash + Eq + serde::Serialize>(
+        &mut self,
+        interner: &Interner<T>,
+        encoded: &EncodedValues,
+    ) -> Result<(), IndexCodecError> {
+        let order = encoded.order();
+        self.u32(order.len())?;
+        let mut out = TermWriter::new(&mut self.bytes);
+        for id in order {
+            interner.get(*id).put(&mut out);
         }
         Ok(())
     }
@@ -122,20 +122,18 @@ impl<'a> ImageReader<'a> {
         Ok(Self { bytes: rest })
     }
 
-    pub(super) fn table<T: DeserializeOwned + std::hash::Hash + Eq + Serialize>(
+    pub(super) fn table<T: ImageTerm + std::hash::Hash + Eq + serde::Serialize>(
         &mut self,
     ) -> Result<Interner<T>, IndexCodecError> {
         let count = self.u32()? as usize;
-        // bounded: one value per stored term, each read from the checked image.
-        let mut values = Vec::with_capacity(count.min(self.bytes.len() / 4));
+        // bounded: one value per stored term, each read from the checked
+        // image; every term takes at least one byte.
+        let mut values = Vec::with_capacity(count.min(self.bytes.len()));
+        let mut terms = TermReader::new(self.bytes);
         for _ in 0..count {
-            let len = self.u32()? as usize;
-            let encoded = self.take(len)?;
-            values.push(
-                ciborium::from_reader(encoded)
-                    .map_err(|error| IndexCodecError::Decode(error.to_string()))?,
-            );
+            values.push(T::take(&mut terms)?);
         }
+        self.bytes = terms.rest();
         Interner::from_sealed(values)
     }
 
