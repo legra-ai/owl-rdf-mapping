@@ -6,6 +6,7 @@ mod error;
 mod fingerprint;
 mod key;
 mod store;
+mod vocabulary;
 
 pub use attributes::{FileIdentity, FileSecurity, FileSize, FileTimes};
 pub use cached::{CacheOutcome, CachedIndexError};
@@ -13,6 +14,7 @@ pub use error::CacheError;
 pub use fingerprint::{CanonicalPath, EdgeBytes, InputFingerprint};
 pub use key::{CacheKey, CachePurpose, MapperVersion};
 pub use store::{CacheBudget, IndexCache};
+pub use vocabulary::CachedVocabularyError;
 
 #[cfg(test)]
 mod tests;

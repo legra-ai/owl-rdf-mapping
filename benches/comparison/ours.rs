@@ -1,12 +1,14 @@
 //! This crate's side: the asynchronous whole-document reverse mapping
-//! `DocumentReader` over an indexed graph, and the asynchronous forward
+//! `DocumentReader` over an indexed graph, typed by a first pass that
+//! collects the document's declarations, and the asynchronous forward
 //! mapping `OntologyHeader::emit` and `emit_axiom`.
 
 use std::convert::Infallible;
 
 use iri_rfc3987::Iri;
+use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{
-    CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, HeaderItem, HeaderItems,
+    CancellationToken, CoveringDeclarations, DocumentItem, DocumentReader, HeaderItem, HeaderItems,
     Limits, OntologyHeader, TripleSink, emit_axiom,
 };
 use owl_structural_model::{Axiom, OntologyId};
@@ -15,34 +17,71 @@ use tokio::runtime::Runtime;
 
 use crate::{convert, corpus::ONTOLOGY, graph::Graph};
 
-/// Every axiom of the document graph built from `triples`; the header
-/// items are read and dropped. Any refused root fails the benchmark.
-pub fn read(runtime: &Runtime, triples: Vec<Triple>) -> Vec<Axiom> {
+/// Every axiom of the document graph built from `triples`, handed to
+/// `consume` as the reader streams it; the header items are read and
+/// dropped. Any refused root fails the benchmark.
+fn stream(
+    runtime: &Runtime,
+    triples: impl IntoIterator<Item = Triple>,
+    mut consume: impl FnMut(Axiom),
+) {
     runtime.block_on(async {
-        let graph = Graph::index(triples);
+        // The document's declarations, bounded by its vocabulary, are
+        // collected as the triples stream into the graph.
+        let mut declarations = VocabularyTable::new();
+        let graph = Graph::index(
+            triples
+                .into_iter()
+                .inspect(|triple| declarations.observe(triple)),
+        );
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
-        let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
-        let mut axioms = Vec::new();
+        let declarations = CoveringDeclarations::new(&declarations);
+        let mut reader = DocumentReader::new(&graph, &declarations, &limits, &cancellation);
         while let Some(entry) = reader.next().await.unwrap() {
             let (root, outcome) = entry.into_parts();
             match outcome.unwrap_or_else(|error| panic!("{root:?}: {error}")) {
-                DocumentItem::Axiom(axiom) => axioms.push(*axiom),
+                DocumentItem::Axiom(axiom) => consume(*axiom),
                 DocumentItem::Ontology(_) | DocumentItem::Header(_) => {}
             }
         }
-        axioms
-    })
+    });
 }
 
-/// Parse RDF/XML with oxrdfio, the parser horned-owl uses, then `read`.
-pub fn read_rdfxml(runtime: &Runtime, rdfxml: &[u8]) -> Vec<Axiom> {
+/// The axiom count of the document graph built from `triples`. The reader
+/// streams: each axiom is dropped once counted, as a streaming consumer
+/// (a writer, a store) would hand it on, where horned-owl must build the
+/// whole ontology before any axiom is available.
+pub fn read(runtime: &Runtime, triples: Vec<Triple>) -> usize {
+    let mut count = 0;
+    stream(runtime, triples, |axiom| {
+        std::hint::black_box(axiom);
+        count += 1;
+    });
+    count
+}
+
+/// Every axiom of the document graph built from `triples`, retained, as the
+/// `write` workload's input.
+pub fn collect(runtime: &Runtime, triples: Vec<Triple>) -> Vec<Axiom> {
+    let mut axioms = Vec::new();
+    stream(runtime, triples, |axiom| axioms.push(axiom));
+    axioms
+}
+
+/// Parse RDF/XML with oxrdfio, the parser horned-owl uses, streaming each
+/// triple into the graph, then map it as `read` does.
+pub fn read_rdfxml(runtime: &Runtime, rdfxml: &[u8]) -> usize {
     let scope = convert::document_scope();
     let triples = oxrdfio::RdfParser::from_format(oxrdfio::RdfFormat::RdfXml)
         .for_slice(rdfxml)
-        .map(|quad| convert::triple(&oxrdf::Triple::from(quad.unwrap()), &scope))
-        .collect();
-    read(runtime, triples)
+        .map(|quad| convert::triple(&oxrdf::Triple::from(quad.unwrap()), &scope));
+    let mut count = 0;
+    stream(runtime, triples, |axiom| {
+        std::hint::black_box(axiom);
+        count += 1;
+    });
+    count
 }
 
 /// A sink that counts the triples it is given.

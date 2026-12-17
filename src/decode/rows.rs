@@ -1,6 +1,7 @@
 //! Pure readers over one node's retained edge set.
 use crate::MappingError;
 use crate::encode::iri;
+use crate::encode::name;
 use owl_structural_model::Cardinality;
 use rdf_structural_model::{Term, Triple};
 
@@ -34,11 +35,11 @@ pub(crate) fn optional<'a>(
     ns: &str,
     p: &str,
 ) -> Result<Option<&'a Term>, MappingError> {
-    let predicate = iri(ns, p);
+    let predicate = name(ns, p);
     let mut found = None;
-    for row in rows.iter().filter(|t| t.predicate() == &predicate) {
+    for row in rows.iter().filter(|t| t.predicate() == predicate) {
         if found.is_some_and(|v| v != row.object()) {
-            return Err(MappingError::Ambiguous(predicate.to_string()));
+            return Err(MappingError::Ambiguous(iri(ns, p).to_string()));
         }
         found = Some(row.object());
     }
@@ -51,7 +52,7 @@ pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<()
     for row in rows {
         if !predicates
             .iter()
-            .any(|(ns, p)| row.predicate() == &iri(ns, p))
+            .any(|(ns, p)| row.predicate() == name(ns, p))
         {
             return Err(MappingError::Unsupported("predicate on structural node"));
         }

@@ -1,4 +1,5 @@
 //! One edge stored under a subject in a triple index.
+use crate::encode::name;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Subject, Term, Triple};
 use serde::{Deserialize, Serialize};
@@ -46,9 +47,9 @@ impl IndexEdge {
     #[must_use]
     pub fn class(&self) -> EdgeClass {
         match self {
-            Self::Outgoing { predicate, .. } if predicate == &iri(RDF, "type") => EdgeClass::Typing,
+            Self::Outgoing { predicate, .. } if predicate == name(RDF, "type") => EdgeClass::Typing,
             Self::Outgoing { predicate, .. }
-                if predicate == &iri(OWL, "versionIRI") || predicate == &iri(OWL, "imports") =>
+                if predicate == name(OWL, "versionIRI") || predicate == name(OWL, "imports") =>
             {
                 EdgeClass::Header
             }
@@ -60,7 +61,7 @@ impl IndexEdge {
     /// The backlink an `owl:annotatedSource` triple adds under its object.
     #[must_use]
     pub fn backlink(triple: &Triple) -> Option<(Subject, Self)> {
-        if triple.predicate() != &iri(OWL, "annotatedSource") {
+        if triple.predicate() != name(OWL, "annotatedSource") {
             return None;
         }
         let source = match triple.object() {

@@ -34,7 +34,7 @@ impl Workload {
             .iter()
             .map(|triple| convert::triple(triple, &scope))
             .collect();
-        let axioms = ours::read(runtime, triples.clone());
+        let axioms = ours::collect(runtime, triples.clone());
         let ontology = horned::ontology(corpus.ntriples());
         let rdfxml = horned::rdfxml(&ontology);
         Self {
@@ -49,9 +49,9 @@ impl Workload {
     /// Run `subject` once, outside any measurement, for a profiler.
     pub fn run(&self, runtime: &Runtime, subject: Subject) -> usize {
         match subject {
-            Subject::OursRead => ours::read(runtime, self.triples.clone()).len(),
+            Subject::OursRead => ours::read(runtime, self.triples.clone()),
             Subject::HornedRead => horned::read(horned::parsed(self.corpus.ntriples())),
-            Subject::OursReadRdfXml => ours::read_rdfxml(runtime, &self.rdfxml).len(),
+            Subject::OursReadRdfXml => ours::read_rdfxml(runtime, &self.rdfxml),
             Subject::HornedReadRdfXml => horned::read_rdfxml(&self.rdfxml),
             Subject::OursWrite => ours::write(runtime, &self.axioms),
             Subject::HornedWrite => horned::write_triples(&self.ontology),
@@ -74,7 +74,7 @@ impl Workload {
                 subject,
                 bytes,
                 || self.triples.clone(),
-                |triples| ours::read(runtime, triples).len(),
+                |triples| ours::read(runtime, triples),
             ),
             Subject::HornedRead => Measurement::take(
                 allocator,
@@ -90,7 +90,7 @@ impl Workload {
                 subject,
                 xml,
                 || (),
-                |()| ours::read_rdfxml(runtime, &self.rdfxml).len(),
+                |()| ours::read_rdfxml(runtime, &self.rdfxml),
             ),
             Subject::HornedReadRdfXml => Measurement::take(
                 allocator,

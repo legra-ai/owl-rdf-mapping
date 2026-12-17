@@ -83,33 +83,32 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     }
 
     /// Probe one exact `rdf:type` statement without retaining the entity's
-    /// types. A declaration type is also answered by the caller's
-    /// declaration lookup, for declarations made outside the graph.
+    /// types. A declaration type is answered first by the caller's
+    /// declaration lookup, which also covers declarations made outside the
+    /// graph; the graph is queried only when the lookup does not hold it.
     pub(crate) async fn has_type(
         &mut self,
         entity: &Iri<String>,
         class: Iri<String>,
     ) -> Result<bool, ReadError<R::Error>> {
-        let kind = crate::assertions::declaration_kind(&class);
-        if self
-            .contains(Pattern {
-                subject: Some(Subject::Iri(entity.clone())),
-                predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
-                object: Some(Term::Iri(class)),
-            })
-            .await?
-        {
-            return Ok(true);
+        if let Some(kind) = crate::assertions::declaration_kind(&class) {
+            self.budget.query()?;
+            let external = self
+                .declarations
+                .declared_kinds(entity)
+                .await
+                .map_err(ReadError::Access)?;
+            self.budget.check(0)?;
+            if external.contains(kind) || self.declarations.covers_graph() {
+                return Ok(external.contains(kind));
+            }
         }
-        let Some(kind) = kind else { return Ok(false) };
-        self.budget.query()?;
-        let external = self
-            .declarations
-            .declared_kinds(entity)
-            .await
-            .map_err(ReadError::Access)?;
-        self.budget.check(0)?;
-        Ok(external.contains(kind))
+        self.contains(Pattern {
+            subject: Some(Subject::Iri(entity.clone())),
+            predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
+            object: Some(Term::Iri(class)),
+        })
+        .await
     }
 
     /// The complete outgoing edge set of one structural node, minus the root.

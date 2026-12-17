@@ -1,8 +1,9 @@
 //! The phase in which a triple is visited by a whole-graph reverse mapping.
-use rdf_structural_model::{Subject, Term, Triple};
+use crate::encode::name;
+use rdf_structural_model::{Subject, Triple};
 use serde::{Deserialize, Serialize};
 
-use crate::encode::{OWL, RDF, iri};
+use crate::encode::{OWL, RDF};
 
 /// Sort phase of an index entry: ontology headers, then named typing, then
 /// everything else.
@@ -30,12 +31,10 @@ impl PhaseRank {
     /// The rank of one RDF triple.
     #[must_use]
     pub fn of(triple: &Triple) -> Self {
-        if triple.predicate() == &iri(RDF, "type")
-            && triple.object() == &Term::Iri(iri(OWL, "Ontology"))
-        {
+        if triple.predicate() == name(RDF, "type") && triple.object() == name(OWL, "Ontology") {
             Self::Header
         } else if matches!(triple.subject(), Subject::Iri(_))
-            && triple.predicate() == &iri(RDF, "type")
+            && triple.predicate() == name(RDF, "type")
         {
             Self::Typing
         } else {

@@ -2,6 +2,7 @@
 //! `owl:inverseOf`, `owl:equivalentProperty`, `owl:propertyDisjointWith`,
 //! `owl:sameAs`, `owl:differentFrom`, and the `owl:AllDisjointProperties` and
 //! `owl:AllDifferent` descriptors.
+use crate::encode::name;
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, AxiomAnnotations, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term};
@@ -22,9 +23,9 @@ pub(super) enum PropertyRelation {
 
 impl PropertyRelation {
     pub(super) fn of(predicate: &Iri<String>) -> Option<Self> {
-        if predicate == &iri(OWL, "equivalentProperty") {
+        if predicate == name(OWL, "equivalentProperty") {
             Some(Self::Equivalent)
-        } else if predicate == &iri(OWL, "propertyDisjointWith") {
+        } else if predicate == name(OWL, "propertyDisjointWith") {
             Some(Self::Disjoint)
         } else {
             None
@@ -59,9 +60,9 @@ pub(super) enum IndividualRelation {
 
 impl IndividualRelation {
     pub(super) fn of(predicate: &Iri<String>) -> Option<Self> {
-        if predicate == &iri(OWL, "sameAs") {
+        if predicate == name(OWL, "sameAs") {
             Some(Self::Same)
-        } else if predicate == &iri(OWL, "differentFrom") {
+        } else if predicate == name(OWL, "differentFrom") {
             Some(Self::Different)
         } else {
             None
@@ -154,7 +155,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 ..Pattern::default()
             })
             .await?;
-        let different = self.main.object() == &Term::Iri(iri(OWL, "AllDifferent"));
+        let different = self.main.object() == name(OWL, "AllDifferent");
         let members = match (
             optional(&rows, OWL, "members")?,
             optional(&rows, OWL, "distinctMembers")?,

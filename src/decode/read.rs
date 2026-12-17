@@ -2,6 +2,7 @@
 use super::relations::{IndividualRelation, PropertyRelation};
 use super::{Decoder, object_property_schema};
 use crate::bounded::Budget;
+use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, iri, term};
 use crate::{
     CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError,
@@ -46,12 +47,11 @@ pub async fn read_axiom<R: RdfRead, D: DeclarationLookup<R::Error>>(
 }
 
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
-    /// Reverse the axiom whose main triple is `self.main`.
+    /// Reverse the axiom whose main triple is `self.main`, first checking
+    /// that the graph holds it.
     pub(crate) async fn axiom(&mut self) -> Result<Axiom, ReadError<R::Error>> {
         let root = self.main;
-        let decoder = self;
-        decoder.budget.triple(root)?;
-        let exists = decoder
+        let exists = self
             .contains(Pattern {
                 subject: Some(root.subject().clone()),
                 predicate: Some(root.predicate().clone()),
@@ -61,30 +61,38 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         if !exists {
             return Err(MappingError::Malformed("main triple missing from graph").into());
         }
-        if root.predicate() == &iri(RDF, "type")
-            && root.object() == &Term::Iri(iri(OWL, "NegativePropertyAssertion"))
+        self.graph_axiom().await
+    }
+
+    /// Reverse the axiom whose main triple `self.main` was read from the
+    /// graph itself, as a document scan reads it.
+    pub(crate) async fn graph_axiom(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+        let root = self.main;
+        let decoder = self;
+        decoder.budget.triple(root)?;
+        if root.predicate() == name(RDF, "type")
+            && root.object() == name(OWL, "NegativePropertyAssertion")
         {
             return decoder.negative_assertion().await;
         }
-        if root.predicate() == &iri(RDF, "type")
-            && root.object() == &Term::Iri(iri(OWL, "AllDisjointClasses"))
+        if root.predicate() == name(RDF, "type") && root.object() == name(OWL, "AllDisjointClasses")
         {
             return decoder.all_disjoint_classes().await;
         }
-        if root.predicate() == &iri(RDF, "type")
+        if root.predicate() == name(RDF, "type")
             && [iri(OWL, "AllDisjointProperties"), iri(OWL, "AllDifferent")]
                 .iter()
                 .any(|kind| root.object() == &Term::Iri(kind.clone()))
         {
             return decoder.nary_relation().await;
         }
-        let axiom = if root.predicate() == &iri(OWL, "inverseOf") {
+        let axiom = if root.predicate() == name(OWL, "inverseOf") {
             decoder.inverse_properties().await?
         } else if let Some(relation) = PropertyRelation::of(root.predicate()) {
             decoder.property_relation(relation).await?
         } else if let Some(relation) = IndividualRelation::of(root.predicate()) {
             decoder.individual_relation(relation)?
-        } else if root.predicate() == &iri(OWL, "disjointWith") {
+        } else if root.predicate() == name(OWL, "disjointWith") {
             let left = decoder
                 .expression(term(root.subject()), 1, &mut Vec::new())
                 .await?;
@@ -93,7 +101,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 .await?;
             Axiom::disjoint_classes(vec![left, right])
                 .map_err(|_| MappingError::Malformed("disjointWith requires distinct classes"))?
-        } else if root.predicate() == &iri(OWL, "disjointUnionOf") {
+        } else if root.predicate() == name(OWL, "disjointUnionOf") {
             let Subject::Iri(class) = root.subject() else {
                 return Err(
                     MappingError::Malformed("disjointUnionOf requires a named class").into(),
@@ -107,7 +115,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 .await?;
             Axiom::disjoint_union(class.clone(), members)
                 .map_err(|_| MappingError::Malformed("class list requires at least two operands"))?
-        } else if root.predicate() == &iri(RDFS, "subClassOf") {
+        } else if root.predicate() == name(RDFS, "subClassOf") {
             let sub = decoder
                 .expression(term(root.subject()), 1, &mut Vec::new())
                 .await?;
@@ -115,15 +123,15 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 .expression(root.object().clone(), 1, &mut Vec::new())
                 .await?;
             Axiom::sub_class_of(sub, sup)
-        } else if root.predicate() == &iri(RDFS, "subPropertyOf") {
+        } else if root.predicate() == name(RDFS, "subPropertyOf") {
             decoder.simple_subproperty().await?
-        } else if root.predicate() == &iri(OWL, "propertyChainAxiom") {
+        } else if root.predicate() == name(OWL, "propertyChainAxiom") {
             let sup = decoder.property(&term(root.subject()), 1).await?;
             let chain = decoder.chain(root.object()).await?;
             Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
-        } else if root.predicate() == &iri(OWL, "equivalentClass") {
+        } else if root.predicate() == name(OWL, "equivalentClass") {
             decoder.equivalence().await?
-        } else if root.predicate() == &iri(OWL, "hasKey") {
+        } else if root.predicate() == name(OWL, "hasKey") {
             let class = decoder
                 .expression(term(root.subject()), 1, &mut Vec::new())
                 .await?;
@@ -133,10 +141,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 properties,
                 annotations: Default::default(),
             }
-        } else if root.predicate() == &iri(RDFS, "domain")
-            || root.predicate() == &iri(RDFS, "range")
+        } else if root.predicate() == name(RDFS, "domain")
+            || root.predicate() == name(RDFS, "range")
         {
-            let is_domain = root.predicate() == &iri(RDFS, "domain");
+            let is_domain = root.predicate() == name(RDFS, "domain");
             if let Subject::Iri(property) = root.subject() {
                 decoder
                     .named_property_domain_or_range(property, root.object(), is_domain)
@@ -148,7 +156,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     .await?;
                 object_property_schema(property, class, is_domain)
             }
-        } else if root.predicate() == &iri(RDF, "type") {
+        } else if root.predicate() == name(RDF, "type") {
             let class = match root.object() {
                 Term::Iri(value) => crate::assertions::characteristic_type(value),
                 _ => None,

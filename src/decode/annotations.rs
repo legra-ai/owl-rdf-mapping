@@ -1,6 +1,7 @@
 //! Checked OWL axiom and nested annotation reification.
 use super::{Decoder, one};
 use crate::DeclarationLookup;
+use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, iri, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
@@ -41,13 +42,15 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 if !matches!(property, Term::Iri(_)) {
                     return Err(MappingError::Malformed("annotatedProperty must be IRI").into());
                 }
-                if property == &Term::Iri(base.predicate().clone()) && target == base.object() {
+                if matches!(property, Term::Iri(p) if p == base.predicate())
+                    && target == base.object()
+                {
                     if !matches!(candidate.subject(), Subject::BlankNode(_)) {
                         return Err(
                             MappingError::Malformed("annotation descriptor must be blank").into(),
                         );
                     }
-                    if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, kind)) {
+                    if one(&rows, RDF, "type")? != name(OWL, kind) {
                         return Err(
                             MappingError::Malformed("wrong annotation descriptor type").into()
                         );
@@ -74,14 +77,15 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             let mut annotations = Vec::new();
             for row in rows {
                 self.budget.check(depth)?;
-                if [
-                    iri(RDF, "type"),
-                    iri(OWL, "annotatedSource"),
-                    iri(OWL, "annotatedProperty"),
-                    iri(OWL, "annotatedTarget"),
-                ]
-                .contains(row.predicate())
-                {
+                if Name::any(
+                    &[
+                        name(RDF, "type"),
+                        name(OWL, "annotatedSource"),
+                        name(OWL, "annotatedProperty"),
+                        name(OWL, "annotatedTarget"),
+                    ],
+                    row.predicate(),
+                ) {
                     continue;
                 }
                 annotations.push(self.attached_annotation(&row, depth, path).await?);

@@ -1,6 +1,7 @@
 //! Named datatypes and recursive data ranges.
 use super::{Decoder, allowed, one, optional};
 use crate::DeclarationLookup;
+use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, iri, subject, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
@@ -12,13 +13,13 @@ use rdf_structural_model::{Subject, Term};
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     /// True when the named resource is a datatype: a built-in OWL 2
     /// datatype, `rdfs:Literal`, or a resource typed `rdfs:Datatype`.
-    async fn is_datatype(&mut self, name: &Iri<String>) -> Result<bool, ReadError<R::Error>> {
-        if name == &iri(RDFS, "Literal")
-            || owl_structural_model::OwlDatatype::from_iri(name).is_some()
+    async fn is_datatype(&mut self, datatype: &Iri<String>) -> Result<bool, ReadError<R::Error>> {
+        if datatype == name(RDFS, "Literal")
+            || owl_structural_model::OwlDatatype::from_iri(datatype).is_some()
         {
             return Ok(true);
         }
-        self.has_type(name, iri(RDFS, "Datatype")).await
+        self.has_type(datatype, iri(RDFS, "Datatype")).await
     }
 
     /// Mapping §3.2.5 Table 16: `x owl:equivalentClass y` is a datatype
@@ -54,7 +55,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 MappingError::Unsupported("data restriction requires a named datatype").into(),
             );
         };
-        let known = datatype == &iri(RDFS, "Literal")
+        let known = datatype == name(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(datatype).is_some()
             || self.has_type(datatype, iri(RDFS, "Datatype")).await?;
         if !known || self.has_type(datatype, iri(OWL, "Class")).await? {
@@ -103,7 +104,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     (OWL, "withRestrictions"),
                 ],
             )?;
-            if one(&rows, RDF, "type")? != &Term::Iri(iri(RDFS, "Datatype")) {
+            if one(&rows, RDF, "type")? != name(RDFS, "Datatype") {
                 return Err(
                     MappingError::Malformed("compound range requires rdfs:Datatype").into(),
                 );

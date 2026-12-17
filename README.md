@@ -199,6 +199,15 @@ deliberately minimal. A future ontology registry or pool in
 need not hold a closure-wide declaration set in memory or layer foreign
 triples under the document.
 
+`vocabulary::VocabularyTable` is such a lookup: a first pass over every
+document observes its declaration triples, and memory stays bounded by the
+vocabulary, not the triple count. A table collected from the whole imports
+closure, the document included, holds every declaration the graph makes.
+Wrap it in `CoveringDeclarations` to say so, and typing questions are then
+answered from the table alone, without probing the graph. Typing probes
+always ask the lookup first, so a declared entity costs one lookup.
+`IndexCache::vocabulary` caches each document's table beside its index.
+
 ## Rooted reverse mapping
 
 `read_axiom` accepts one explicit main triple, an asynchronous `RdfRead` and a

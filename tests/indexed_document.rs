@@ -15,8 +15,10 @@ use owl_rdf_mapping::index::{
     GovernedQuadIndexWriter, GraphDocumentReader, GraphScope, IndexedGraph, MemoryQuadIndexWriter,
     QuadIndex, QuadIndexWriter, ResidencyLimit, RunDestination,
 };
+use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{
-    CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, Limits, emit_axiom,
+    CancellationToken, CoveringDeclarations, DocumentDeclarations, DocumentItem, DocumentReader,
+    Limits, emit_axiom,
 };
 use owl_structural_model::{Axiom, Entity, EntityKind};
 use rdf_structural_model::{GraphName, Quad, Term, Triple};
@@ -213,4 +215,24 @@ async fn shuffled_primer_maps_back_through_every_index_like_the_scanning_graph()
         let index = writer.seal().await.expect("seal");
         assert_eq!(indexed(&index).await, expected, "{name}");
     }
+}
+
+/// A vocabulary table collected from the document itself, vouched for as
+/// covering it, types every root as the graph's own declarations do.
+#[tokio::test]
+async fn covering_vocabulary_table_maps_like_the_graph_declarations() {
+    let axioms = primer_axioms().await;
+    let (_, triples) = forward(&axioms).await;
+    let expected = oracle(triples.clone()).await;
+    let mut table = VocabularyTable::new();
+    triples.iter().for_each(|triple| table.observe(triple));
+    let covering = CoveringDeclarations::new(&table);
+    let graph = Graph::new(triples);
+    let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+    let mut reader = DocumentReader::new(&graph, &covering, &limits, &cancellation);
+    let mut outcomes = Vec::new();
+    while let Some(entry) = reader.next().await.expect("scan") {
+        outcomes.push(entry.into_parts().1.map_err(|error| error.to_string()));
+    }
+    assert_eq!(normalize(outcomes), expected);
 }

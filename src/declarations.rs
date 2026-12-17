@@ -39,6 +39,16 @@ impl DeclaredKinds {
         self.0 == 0
     }
 
+    /// The set as its stored bit pattern.
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// A set from its stored bit pattern; unknown bits are dropped.
+    pub(crate) const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0b11_1111)
+    }
+
     const fn bit(kind: EntityKind) -> u8 {
         match kind {
             EntityKind::Class => 1,
@@ -74,6 +84,42 @@ pub trait DeclarationLookup<E>: Sync {
         &self,
         entity: &Iri<String>,
     ) -> impl Future<Output = Result<DeclaredKinds, E>> + Send;
+
+    /// Whether this lookup also holds every declaration of the selected
+    /// graph, so a declaration absent here is absent there too and the
+    /// graph need not be probed for it. False unless the caller says so,
+    /// through [`CoveringDeclarations`].
+    fn covers_graph(&self) -> bool {
+        false
+    }
+}
+
+/// A declaration lookup the caller vouches for: it holds every declaration
+/// of the graph being read as well as those made outside it, as a table
+/// collected from the whole imports closure (the document included) does.
+/// Typing probes are then answered from the lookup alone.
+#[derive(Debug, Clone, Copy)]
+pub struct CoveringDeclarations<'a, L>(&'a L);
+
+impl<'a, L> CoveringDeclarations<'a, L> {
+    /// Vouch that `lookup` holds every declaration of the graph being read.
+    #[must_use]
+    pub const fn new(lookup: &'a L) -> Self {
+        Self(lookup)
+    }
+}
+
+impl<E, L: DeclarationLookup<E>> DeclarationLookup<E> for CoveringDeclarations<'_, L> {
+    fn declared_kinds(
+        &self,
+        entity: &Iri<String>,
+    ) -> impl Future<Output = Result<DeclaredKinds, E>> + Send {
+        self.0.declared_kinds(entity)
+    }
+
+    fn covers_graph(&self) -> bool {
+        true
+    }
 }
 
 /// No declaration context beyond the selected document itself.

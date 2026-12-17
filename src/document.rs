@@ -1,6 +1,7 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
 use crate::bounded::Budget;
 use crate::decode::Decoder;
+use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, iri, structural_predicate};
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
@@ -130,21 +131,21 @@ impl Role {
     fn is_axiom_predicate(predicate: &Iri<String>) -> bool {
         Self::AXIOM_PREDICATES
             .iter()
-            .any(|(ns, local)| predicate == &iri(ns, local))
+            .any(|(ns, local)| predicate == name(ns, local))
     }
 
     /// Mapping §3: which triples start an item and which belong to the
     /// structure of another item's root.
     fn select(&self, triple: &Triple) -> Selection {
         let typed = |ns: &str, local: &str| {
-            triple.predicate() == &iri(RDF, "type") && triple.object() == &Term::Iri(iri(ns, local))
+            triple.predicate() == name(RDF, "type") && triple.object() == name(ns, local)
         };
         match self {
             Self::Ontology if typed(OWL, "Ontology") => Selection::OntologyRoot,
             Self::Ontology => Selection::HeaderRoot,
             Self::Descriptor => Selection::Consumed,
             Self::NaryAxiom(kind)
-                if triple.predicate() == &iri(RDF, "type")
+                if triple.predicate() == name(RDF, "type")
                     && triple.object() == &Term::Iri(kind.clone()) =>
             {
                 Selection::AxiomRoot
@@ -153,7 +154,7 @@ impl Role {
             Self::Structural
                 if Self::is_axiom_predicate(triple.predicate())
                     || matches!(triple.object(), Term::Iri(kind)
-                        if triple.predicate() == &iri(RDF, "type")
+                        if triple.predicate() == name(RDF, "type")
                             && crate::assertions::characteristic_type(kind).is_some()) =>
             {
                 Selection::AxiomRoot
@@ -175,9 +176,9 @@ struct Evidence {
 impl Evidence {
     fn observe(&mut self, row: &Triple) {
         let predicate = row.predicate();
-        if predicate == &iri(OWL, "annotatedSource") {
+        if predicate == name(OWL, "annotatedSource") {
             self.descriptor = true;
-        } else if predicate == &iri(RDF, "type") {
+        } else if predicate == name(RDF, "type") {
             if let Term::Iri(kind) = row.object() {
                 if let Some(local) = kind.as_str().strip_prefix(OWL)
                     && Role::NARY_TYPES.contains(&local)
@@ -186,7 +187,7 @@ impl Evidence {
                 }
                 if Role::STRUCTURAL_TYPES
                     .iter()
-                    .any(|(ns, local)| kind == &iri(ns, local))
+                    .any(|(ns, local)| kind == name(ns, local))
                 {
                     self.structural = true;
                 }
@@ -284,7 +285,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 },
                 Selection::AxiomRoot => self
                     .decoder(&triple)?
-                    .axiom()
+                    .graph_axiom()
                     .await
                     .map(|axiom| DocumentItem::Axiom(Box::new(axiom))),
             };
@@ -409,7 +410,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             if cancellation.is_cancelled() {
                 return Err(MappingError::Cancelled.into());
             }
-            if row.predicate() == &iri(RDF, "type") && row.object() == &ontology_type {
+            if row.predicate() == name(RDF, "type") && row.object() == &ontology_type {
                 return Ok(Role::Ontology);
             }
             evidence.observe(&row);

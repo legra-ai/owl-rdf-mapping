@@ -1,6 +1,7 @@
 //! Recursive class expressions: constructors and restrictions.
 use super::{Decoder, allowed, nonnegative_integer, one, optional};
 use crate::DeclarationLookup;
+use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
 use crate::{MappingError, RdfRead, ReadError};
 use owl_structural_model::{ClassExpression, DataRange, ObjectPropertyExpression, VocabularyTerm};
@@ -86,10 +87,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             // is charged to `max_nodes`.
             path.push(node.clone());
             let rows = self.outgoing(&node).await?;
-            if one(&rows, RDF, "type")? == &Term::Iri(iri(RDFS, "Datatype")) {
+            if one(&rows, RDF, "type")? == name(RDFS, "Datatype") {
                 return Err(MappingError::Malformed("datatype used as class expression").into());
             }
-            if one(&rows, RDF, "type")? == &Term::Iri(iri(OWL, "Class")) {
+            if one(&rows, RDF, "type")? == name(OWL, "Class") {
                 let expression = self.class_constructor(&rows, depth, path).await?;
                 path.pop();
                 return Ok(expression);
@@ -114,7 +115,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     (OWL, "qualifiedCardinality"),
                 ],
             )?;
-            if one(&rows, RDF, "type")? != &Term::Iri(iri(OWL, "Restriction")) {
+            if one(&rows, RDF, "type")? != name(OWL, "Restriction") {
                 return Err(MappingError::Malformed("restriction type required").into());
             }
             let property = optional(&rows, OWL, "onProperty")?;
