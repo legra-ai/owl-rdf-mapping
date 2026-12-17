@@ -24,6 +24,40 @@ pub enum EdgeClass {
     AnnotatedBy,
 }
 
+impl EdgeClass {
+    /// Every class, in group order.
+    pub const ALL: [Self; 4] = [
+        Self::Typing,
+        Self::Header,
+        Self::Outgoing,
+        Self::AnnotatedBy,
+    ];
+
+    /// The class as one stored byte.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    /// The class of a stored byte.
+    #[must_use]
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.to_byte() == byte)
+    }
+
+    /// The class of an outgoing edge with `predicate`.
+    #[must_use]
+    pub fn of_predicate(predicate: &Iri<String>) -> Self {
+        if predicate == name(RDF, "type") {
+            Self::Typing
+        } else if predicate == name(OWL, "versionIRI") || predicate == name(OWL, "imports") {
+            Self::Header
+        } else {
+            Self::Outgoing
+        }
+    }
+}
+
 /// An edge of a subject group.
 ///
 /// Besides the subject's own outgoing edges, a group carries the inverse of
@@ -47,13 +81,7 @@ impl IndexEdge {
     #[must_use]
     pub fn class(&self) -> EdgeClass {
         match self {
-            Self::Outgoing { predicate, .. } if predicate == name(RDF, "type") => EdgeClass::Typing,
-            Self::Outgoing { predicate, .. }
-                if predicate == name(OWL, "versionIRI") || predicate == name(OWL, "imports") =>
-            {
-                EdgeClass::Header
-            }
-            Self::Outgoing { .. } => EdgeClass::Outgoing,
+            Self::Outgoing { predicate, .. } => EdgeClass::of_predicate(predicate),
             Self::AnnotatedBy(_) => EdgeClass::AnnotatedBy,
         }
     }

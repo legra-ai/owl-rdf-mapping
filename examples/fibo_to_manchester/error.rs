@@ -29,6 +29,22 @@ pub enum RunError {
         /// The cache or index failure.
         source: Box<owl_rdf_mapping::cache::CachedIndexError<RunError>>,
     },
+    /// The in-memory index cache failed.
+    #[error("{path}: {source}")]
+    MemoryCache {
+        /// The document.
+        path: PathBuf,
+        /// The cache or image failure.
+        source: Box<owl_rdf_mapping::cache::CachedMemoryIndexError<RunError>>,
+    },
+    /// Interning a document into its in-memory index failed.
+    #[error("{path}: in-memory index: {source}")]
+    MemoryIndex {
+        /// The document.
+        path: PathBuf,
+        /// The index failure.
+        source: owl_rdf_mapping::index::IndexCodecError,
+    },
     /// The vocabulary cache failed.
     #[error("{path}: vocabulary: {message}")]
     Vocabulary {

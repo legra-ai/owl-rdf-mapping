@@ -1,13 +1,13 @@
 //! The public rooted reverse-mapping entry point.
 use super::relations::{IndividualRelation, PropertyRelation};
-use super::{Decoder, object_property_schema};
+use super::{ClassConstructor, Decoder, object_property_schema};
 use crate::bounded::Budget;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, iri, term};
 use crate::{
     CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError,
 };
-use owl_structural_model::{Axiom, Entity, SubObjectPropertyExpression};
+use owl_structural_model::{Axiom, Entity, EntityKind, SubObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term, Triple};
 
 /// Reverse one explicit main triple from a selected RDF graph.
@@ -53,9 +53,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         let root = self.main;
         let exists = self
             .contains(Pattern {
-                subject: Some(root.subject().clone()),
-                predicate: Some(root.predicate().clone()),
-                object: Some(root.object().clone()),
+                subject: Some(root.subject()),
+                predicate: Some(root.predicate()),
+                object: Some(root.object()),
             })
             .await?;
         if !exists {
@@ -170,7 +170,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 }
             } else {
                 if let Term::Iri(value) = root.object()
-                    && let Some(kind) = crate::assertions::declaration_kind(value)
+                    && let Some(kind) = crate::assertions::declaration_kind(value).or_else(|| {
+                        crate::reserved::ImpliedDeclaration::replaces_triple(value)
+                            .then_some(EntityKind::AnnotationProperty)
+                    })
                 {
                     let Subject::Iri(name) = root.subject() else {
                         return Err(
@@ -182,6 +185,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     decoder.positive_assertion(root).await?
                 }
             }
+        } else if let Some(constructor) = ClassConstructor::of(root.predicate()) {
+            decoder.named_class_construction(constructor).await?
         } else {
             decoder.positive_assertion(root).await?
         };

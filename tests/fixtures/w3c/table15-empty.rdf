@@ -1,0 +1,20 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xml:base="urn:table15" >
+    <owl:Ontology/>
+    <owl:Class rdf:about="#A">
+      <rdfs:subClassOf>
+        <owl:Class><owl:intersectionOf rdf:parseType="Collection"/></owl:Class>
+      </rdfs:subClassOf>
+      <rdfs:subClassOf>
+        <owl:Class><owl:unionOf rdf:parseType="Collection"/></owl:Class>
+      </rdfs:subClassOf>
+    </owl:Class>
+    <owl:Class rdf:about="#B">
+      <rdfs:subClassOf>
+        <owl:Class><owl:oneOf rdf:parseType="Collection"/></owl:Class>
+      </rdfs:subClassOf>
+    </owl:Class>
+</rdf:RDF>

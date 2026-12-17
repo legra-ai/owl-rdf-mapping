@@ -1,10 +1,11 @@
 //! Reverse-map one indexed document and write it as Manchester syntax.
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use async_fs_io::AsyncFile;
 use owl_manchester_codec::{DocumentEvent, ManchesterWriter, RenderLimits, WriteError};
-use owl_rdf_mapping::index::{GraphDocumentReader, IndexedGraph, SealedQuadIndex};
+use owl_rdf_mapping::index::{GraphDocumentReader, IndexedGraph, QuadIndex};
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{CancellationToken, DocumentItem, HeaderItem, Limits};
 use owl_structural_model::{AnnotationSubject, Axiom, Entity, EntityKind};
@@ -14,6 +15,9 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use crate::corpus::Document;
 use crate::error::RunError;
 use crate::report::DocumentCounts;
+
+/// The output buffer: most Manchester documents are written in one call.
+const WRITE_BUFFER: usize = 64 << 10;
 
 fn render_limits() -> RenderLimits {
     RenderLimits {
@@ -82,20 +86,41 @@ async fn write_framed<W: tokio::io::AsyncWrite + Unpin + Send>(
     }
 }
 
+/// One rendered document: its counts and the time spent reverse-mapping
+/// and writing it.
+pub struct Rendered {
+    pub counts: DocumentCounts,
+    pub elapsed: Duration,
+}
+
+impl Rendered {
+    /// Stream every entry of `index` into a Manchester document at `output`.
+    pub async fn write<I: QuadIndex>(
+        document: &Document,
+        index: &I,
+        vocabulary: &VocabularyTable,
+        output: &Path,
+    ) -> Result<Self, RunError> {
+        let started = Instant::now();
+        let counts = write_document(document, index, vocabulary, output).await?;
+        Ok(Self {
+            counts,
+            elapsed: started.elapsed(),
+        })
+    }
+}
+
 /// Stream every entry of `index` into a Manchester document at `output`.
 /// Refused roots and axioms Manchester syntax cannot express are counted;
 /// the document continues.
-pub async fn write_document(
+async fn write_document<I: QuadIndex>(
     document: &Document,
-    index: &SealedQuadIndex,
+    index: &I,
     vocabulary: &VocabularyTable,
     output: &Path,
 ) -> Result<DocumentCounts, RunError> {
-    if let Some(parent) = output.parent() {
-        async_fs_io::ensure_dir(parent).await?;
-    }
     let path = || document.path().to_owned();
-    let sink = BufWriter::with_capacity(1 << 16, AsyncFile::create(output).await?);
+    let sink = BufWriter::with_capacity(WRITE_BUFFER, AsyncFile::create(output).await?);
     let mut writer = ManchesterWriter::new(sink, render_limits())
         .map_err(|error| RunError::Write {
             path: path(),

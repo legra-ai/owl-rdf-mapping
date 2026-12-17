@@ -106,16 +106,18 @@ impl IndexKey {
         &self.graph
     }
 
-    /// A fixed key for tests.
+    /// A fixed, decodable key for tests.
     #[cfg(test)]
     pub(crate) fn sample() -> Self {
-        Self {
-            graph: GraphKey(vec![0]),
-            rank: PhaseRank::Body,
-            subject: SubjectKey(vec![0]),
-            class: EdgeClass::Outgoing,
-            edge: vec![0],
-        }
+        let iri = |local: &str| crate::encode::iri("http://example.org/", local);
+        let triple = rdf_structural_model::Triple::new(
+            Subject::Iri(iri("s")),
+            iri("p"),
+            rdf_structural_model::Term::Iri(iri("o")),
+        );
+        let (entry, _) =
+            IndexEntry::of(rdf_structural_model::Quad::new(triple, GraphName::Default));
+        Self::of(&entry).expect("a sample entry encodes")
     }
 
     /// The entry rank.
@@ -140,6 +142,19 @@ impl IndexKey {
         subject: &SubjectKey,
     ) -> std::cmp::Ordering {
         (&self.graph, self.rank, &self.subject).cmp(&(graph, rank, subject))
+    }
+
+    /// Whether this key belongs to the edges of `class` in the group of
+    /// `subject` at `rank` of `graph`, or sorts before or after them.
+    #[must_use]
+    pub fn cmp_class(
+        &self,
+        graph: &GraphKey,
+        rank: PhaseRank,
+        subject: &SubjectKey,
+        class: EdgeClass,
+    ) -> std::cmp::Ordering {
+        (&self.graph, self.rank, &self.subject, self.class).cmp(&(graph, rank, subject, class))
     }
 
     /// Whether this key belongs to `graph`, or sorts before or after it.

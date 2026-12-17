@@ -5,7 +5,7 @@ mod reader;
 mod writer;
 
 pub use format::IndexFormatVersion;
-pub(crate) use reader::{KeyStream, RunFile};
+pub(crate) use reader::{NumberedKeyStream, RunFile};
 pub(crate) use writer::RunWriter;
 
 #[cfg(test)]

@@ -197,7 +197,8 @@ mod encode;
 pub mod index;
 pub mod vocabulary;
 pub use bounded::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
+    CancellationToken, ExpectedProperty, Limits, MappingError, OwnedPattern, Pattern, RdfRead,
+    ReadError, TripleCursor, TripleSink,
 };
 pub use decode::read_axiom;
 pub use encode::{
@@ -206,6 +207,8 @@ pub use encode::{
 
 mod preflight;
 
+mod implied;
+mod redundant;
 mod reserved;
 
 mod declarations;

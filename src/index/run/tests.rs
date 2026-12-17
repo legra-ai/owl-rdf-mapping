@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use futures_util::{StreamExt, TryStreamExt};
+use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, GraphName, Quad, Subject, Term, Triple};
 use sort_governor::{MemoryPressure, SortSpec, SorterConfig, SorterHandle, StaticPressure};
 
 use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::index::{
-    GovernedIndexError, GovernedQuadIndexWriter, GraphScope, IndexEntry, MemoryQuadIndexWriter,
-    QuadIndex, QuadIndexWriter, ResidencyLimit, RunDestination, SealedQuadIndex,
+    EntryOrdinal, GovernedIndexError, GovernedQuadIndexWriter, GraphScope, IndexEntry,
+    MemoryQuadIndexWriter, QuadIndex, QuadIndexWriter, ResidencyLimit, RunDestination,
+    SealedQuadIndex,
 };
 
 fn named(local: &str) -> Subject {
@@ -148,7 +150,81 @@ where
             )
             .await;
             assert_eq!(got, want, "group of {subject:?} in {graph:?}");
+            let got =
+                entries::<I>(index.backlinks(graph, &subject).await.expect("backlinks")).await;
+            let want = entries::<crate::index::MemoryQuadIndex>(
+                expected
+                    .backlinks(graph, &subject)
+                    .await
+                    .expect("backlinks"),
+            )
+            .await;
+            assert_eq!(got, want, "backlinks of {subject:?} in {graph:?}");
+            assert!(
+                got.iter()
+                    .all(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+            );
+            let grouped = entries::<I>(index.group(graph, &subject).await.expect("group")).await;
+            let tail: Vec<_> = grouped
+                .into_iter()
+                .filter(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+                .collect();
+            assert_eq!(got, tail, "backlinks are the group's descriptor tail");
+            assert_same_outgoing(index, expected, graph, &subject).await;
         }
+    }
+}
+
+/// Every probe shape answers like the reference, and like filtering the
+/// group's outgoing edges.
+async fn assert_same_outgoing<I: QuadIndex>(
+    index: &I,
+    expected: &crate::index::MemoryQuadIndex,
+    graph: &GraphName,
+    subject: &Subject,
+) where
+    I::Error: std::fmt::Debug,
+{
+    let (typing, sub_class) = (iri(RDF, "type"), iri(RDFS, "subClassOf"));
+    let (class, restriction) = (Term::Iri(iri(OWL, "Class")), object(&blank("r1".into())));
+    let absent = Term::Iri(iri("http://example.org/", "absent"));
+    let probes: [(Option<&Iri<String>>, Option<&Term>); 6] = [
+        (None, None),
+        (Some(&typing), None),
+        (Some(&typing), Some(&class)),
+        (Some(&sub_class), Some(&restriction)),
+        (None, Some(&class)),
+        (Some(&typing), Some(&absent)),
+    ];
+    let group = entries::<I>(index.group(graph, subject).await.expect("group")).await;
+    for (predicate, object) in probes {
+        let got = entries::<I>(
+            index
+                .outgoing(graph, subject, predicate, object)
+                .await
+                .expect("outgoing"),
+        )
+        .await;
+        let want = entries::<crate::index::MemoryQuadIndex>(
+            expected
+                .outgoing(graph, subject, predicate, object)
+                .await
+                .expect("outgoing"),
+        )
+        .await;
+        assert_eq!(got, want, "{predicate:?} {object:?} of {subject:?}");
+        let filtered: Vec<_> = group
+            .iter()
+            .filter(|entry| match entry.edge() {
+                crate::index::IndexEdge::Outgoing {
+                    predicate: p,
+                    object: o,
+                } => predicate.is_none_or(|v| v == p) && object.is_none_or(|v| v == o),
+                crate::index::IndexEdge::AnnotatedBy(_) => false,
+            })
+            .cloned()
+            .collect();
+        assert_eq!(got, filtered, "{predicate:?} {object:?} of {subject:?}");
     }
 }
 
@@ -231,4 +307,54 @@ async fn a_run_torn_inside_its_body_fails_its_digest() {
         SealedQuadIndex::open(&torn, ResidencyLimit::DISK).await,
         Err(GovernedIndexError::Corrupt("run digest"))
     ));
+}
+
+#[tokio::test]
+async fn a_memory_index_image_reads_back_and_refuses_damage() {
+    let expected = reference().await;
+    let image = expected.to_image().expect("image");
+    let restored = crate::index::MemoryQuadIndex::from_image(&image).expect("reads back");
+    assert_same(&restored, &expected).await;
+    assert_eq!(restored.to_image().expect("image"), image);
+    for at in [0, image.len() / 2, image.len() - 1] {
+        let mut damaged = image.clone();
+        damaged[at] ^= 1;
+        assert!(crate::index::MemoryQuadIndex::from_image(&damaged).is_err());
+    }
+    assert!(crate::index::MemoryQuadIndex::from_image(&image[..image.len() - 1]).is_err());
+}
+
+/// Every entry of the default graph is found at its ordinal and carries it.
+async fn assert_ordinals<I: QuadIndex>(index: &I) -> Vec<IndexEntry>
+where
+    I::Error: std::fmt::Debug,
+{
+    let ordinals = index.ordinals(&GraphName::Default).await.expect("ordinals");
+    assert!(!ordinals.is_empty());
+    assert!(ordinals.end <= index.entry_count());
+    let mut entries = Vec::new();
+    for position in ordinals.clone() {
+        let ordinal = EntryOrdinal::new(position);
+        let entry = index
+            .entry_at(ordinal)
+            .await
+            .expect("read")
+            .expect("stored");
+        assert_eq!(entry.ordinal(), Some(ordinal));
+        entries.push(entry);
+    }
+    let past = EntryOrdinal::new(index.entry_count());
+    assert!(index.entry_at(past).await.expect("read").is_none());
+    entries
+}
+
+#[tokio::test]
+async fn every_entry_has_the_same_ordinal_on_disk_and_in_memory() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let expected = reference().await;
+    let in_memory = assert_ordinals(&expected).await;
+    let disk = governed(directory.path().join("disk.run"), ResidencyLimit::DISK).await;
+    assert!(disk.disk_path().is_some());
+    assert_eq!(disk.entry_count(), expected.entry_count());
+    assert_eq!(assert_ordinals(&disk).await, in_memory);
 }

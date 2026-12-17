@@ -1,0 +1,12 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xml:base="urn:table6" >
+    <owl:Ontology/>
+    <owl:TransitiveProperty rdf:about="urn:table6#both">
+      <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#SymmetricProperty"/>
+    </owl:TransitiveProperty>
+    <owl:SymmetricProperty rdf:about="urn:table6#declared">
+      <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    </owl:SymmetricProperty>
+</rdf:RDF>

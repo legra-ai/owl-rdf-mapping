@@ -6,6 +6,7 @@ use std::time::Duration;
 use owl_rdf_mapping::cache::CacheOutcome;
 
 use crate::Converter;
+use crate::render::Rendered;
 
 /// Per-document conversion counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,7 +65,19 @@ pub struct Report {
     peak_resident_bytes: u64,
     counts: DocumentCounts,
     index_hits: usize,
+    in_memory: usize,
+    indexing: Duration,
+    rendering: Duration,
     vocabulary_hits: usize,
+}
+
+/// Where a converted document's index came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexSource {
+    /// An in-memory index, loaded from its cached image or built on a miss.
+    Memory(CacheOutcome),
+    /// A governed run file from the cache, or built on a miss.
+    Run(CacheOutcome),
 }
 
 impl Report {
@@ -80,6 +93,9 @@ impl Report {
             peak_resident_bytes: 0,
             counts: DocumentCounts::default(),
             index_hits: 0,
+            in_memory: 0,
+            indexing: Duration::ZERO,
+            rendering: Duration::ZERO,
             vocabulary_hits: 0,
         }
     }
@@ -96,8 +112,20 @@ impl Report {
     }
 
     /// Record one converted document.
-    pub fn document(&mut self, counts: DocumentCounts, outcome: CacheOutcome) {
+    pub fn document(&mut self, rendered: Rendered, source: IndexSource, indexing: Duration) {
+        let (memory, outcome) = match source {
+            IndexSource::Memory(outcome) => (true, outcome),
+            IndexSource::Run(outcome) => (false, outcome),
+        };
         self.index_hits += usize::from(outcome == CacheOutcome::Hit);
+        self.in_memory += usize::from(memory);
+        self.indexing += indexing;
+        self.rendering += rendered.elapsed;
+        self.counts.absorb(rendered.counts);
+    }
+
+    /// Record one document converted by a competitor.
+    pub fn competitor_document(&mut self, counts: DocumentCounts) {
         self.counts.absorb(counts);
     }
 
@@ -130,9 +158,20 @@ impl fmt::Display for Report {
             )?;
             writeln!(
                 f,
-                "pass 2 convert     {:.3} s ({} indexes cached)",
+                "pass 2 convert     {:.3} s ({} in memory, {} indexes cached)",
                 self.pass2.as_secs_f64(),
+                self.in_memory,
                 self.index_hits
+            )?;
+            writeln!(
+                f,
+                "  load or index    {:.3} s summed over documents",
+                self.indexing.as_secs_f64()
+            )?;
+            writeln!(
+                f,
+                "  map + write      {:.3} s summed over documents",
+                self.rendering.as_secs_f64()
             )?;
             writeln!(f, "refused roots      {}", self.counts.refused)?;
             writeln!(f, "unrenderable items {}", self.counts.unrenderable)?;

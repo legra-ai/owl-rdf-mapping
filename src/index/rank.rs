@@ -42,6 +42,18 @@ impl PhaseRank {
         }
     }
 
+    /// The rank as one stored byte.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    /// The rank of a stored byte.
+    #[must_use]
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|rank| rank.to_byte() == byte)
+    }
+
     /// Whether a subject can carry entries of this rank.
     #[must_use]
     pub fn admits(self, subject: &Subject) -> bool {

@@ -37,21 +37,55 @@ impl CancellationToken {
         self.0.load(Ordering::Relaxed)
     }
 }
-/// An exact RDF pattern. A reader must scope it to one selected graph.
-#[derive(Debug, Clone, Default)]
-pub struct Pattern {
+/// An exact RDF pattern, borrowing its bound terms. A reader must scope it
+/// to one selected graph.
+///
+/// A probe borrows the terms it already holds instead of cloning them; a
+/// backend that keeps the pattern past [`RdfRead::query`] takes an
+/// [`OwnedPattern`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pattern<'p> {
+    pub subject: Option<&'p Subject>,
+    pub predicate: Option<&'p Iri<String>>,
+    pub object: Option<&'p Term>,
+}
+impl Pattern<'_> {
+    pub fn matches(&self, triple: &Triple) -> bool {
+        self.subject.is_none_or(|v| v == triple.subject())
+            && self.predicate.is_none_or(|v| v == triple.predicate())
+            && self.object.is_none_or(|v| v == triple.object())
+    }
+
+    /// An owned copy, for a cursor that outlives the borrowed terms.
+    #[must_use]
+    pub fn owned(&self) -> OwnedPattern {
+        OwnedPattern {
+            subject: self.subject.cloned(),
+            predicate: self.predicate.cloned(),
+            object: self.object.cloned(),
+        }
+    }
+}
+/// A [`Pattern`] owning its bound terms.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnedPattern {
     pub subject: Option<Subject>,
     pub predicate: Option<Iri<String>>,
     pub object: Option<Term>,
 }
-impl Pattern {
+impl OwnedPattern {
+    /// The pattern borrowing these terms.
+    #[must_use]
+    pub fn as_pattern(&self) -> Pattern<'_> {
+        Pattern {
+            subject: self.subject.as_ref(),
+            predicate: self.predicate.as_ref(),
+            object: self.object.as_ref(),
+        }
+    }
+
     pub fn matches(&self, triple: &Triple) -> bool {
-        self.subject.as_ref().is_none_or(|v| v == triple.subject())
-            && self
-                .predicate
-                .as_ref()
-                .is_none_or(|v| v == triple.predicate())
-            && self.object.as_ref().is_none_or(|v| v == triple.object())
+        self.as_pattern().matches(triple)
     }
 }
 /// Lazy cursor over distinct matching triples. Do not materialize a graph in `next`.
@@ -73,9 +107,51 @@ pub trait RdfRead: Sync {
         Self: 'a;
     fn query(
         &self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
         max_term_bytes: usize,
     ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
+
+    /// Whether the empty pattern streams the complete group of every
+    /// `rdf:type owl:Ontology` subject before any other triple. The reverse
+    /// mapping then judges the ontology header (Mapping §3.1.2, Table 4)
+    /// from that prefix instead of a second scan of the whole graph.
+    fn scans_ontologies_first(&self) -> bool {
+        false
+    }
+
+    /// Start recording the rows served from now on as consumed by one
+    /// item. Mapping §3 makes a graph OWL 2 DL only when every triple is
+    /// consumed; a backend that keeps no marks ignores this, while
+    /// [`crate::index::IndexedGraph`] keeps one bit per index entry.
+    fn begin_consumption(&self) {}
+
+    /// Stop recording; mark the recorded rows consumed when `consumed`.
+    fn end_consumption(
+        &self,
+        consumed: bool,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = consumed;
+        std::future::ready(Ok(()))
+    }
+
+    /// Hold the latest row of the full scan (the empty pattern) as the
+    /// current item's main row, so later scans do not displace it.
+    fn hold_scanned(&self) {}
+
+    /// Mark the held row of the full scan consumed.
+    fn consume_scanned(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    /// After the mapping, every triple never marked consumed, in scan
+    /// order; `None` from a backend that keeps no marks.
+    fn unconsumed(
+        &self,
+        max_term_bytes: usize,
+    ) -> impl Future<Output = Result<Option<Self::Cursor<'_>>, Self::Error>> + Send {
+        let _ = max_term_bytes;
+        std::future::ready(Ok(None))
+    }
 }
 /// Awaited output provides backpressure, without buffering an ontology.
 pub trait TripleSink: Send {
@@ -95,8 +171,24 @@ pub enum MappingError {
     Malformed(&'static str),
     #[error("cyclic RDF structure")]
     Cycle,
-    #[error("object property declaration required or conflicting: {0}")]
-    PropertyTyping(String),
+    /// The graph has no ontology header (Mapping §3.1.2, Table 4): it is
+    /// not an OWL 2 ontology document.
+    #[error("graph has no ontology header (no x rdf:type owl:Ontology)")]
+    MissingOntologyHeader,
+    /// A property is not declared as the kind its mapping pattern accepts,
+    /// or is declared as more than one kind (Mapping §3.2.4, `OPE(x)`,
+    /// `DPE(x)`, `AP(x)` for an IRI `x`).
+    #[error("{expected} declaration required or conflicting: {property}")]
+    PropertyTyping {
+        /// The property kinds the pattern accepts at this position.
+        expected: ExpectedProperty,
+        /// The property IRI.
+        property: String,
+    },
+    /// No mapped structure consumed this triple, so the graph is not an
+    /// OWL 2 DL ontology (Mapping §3: no triples may be left over).
+    #[error("triple left over: no OWL 2 DL structure consumes it")]
+    Unconsumed,
     /// A class assertion names a class that is not declared as a class, or is
     /// also declared as a datatype (Mapping §3.2.4, `CE(x)` for an IRI `x`).
     #[error("class declaration required or conflicting: {0}")]
@@ -109,6 +201,40 @@ pub enum MappingError {
     /// its mapping pattern allows once; no unique structure matches.
     #[error("ambiguous RDF mapping: multiple distinct values for {0}")]
     Ambiguous(String),
+}
+impl MappingError {
+    /// `property` is not declared as exactly one of the `expected` kinds.
+    pub fn property_typing(expected: ExpectedProperty, property: &Iri<String>) -> Self {
+        Self::PropertyTyping {
+            expected,
+            property: property.to_string(),
+        }
+    }
+}
+/// The property kinds a mapping pattern accepts at one position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExpectedProperty {
+    /// An object property (`OPE(x)`).
+    Object,
+    /// A data property (`DPE(x)`).
+    Data,
+    /// An annotation property (`AP(x)`).
+    Annotation,
+    /// An object or a data property, told apart by its declaration.
+    ObjectOrData,
+    /// A property of any kind, told apart by its declaration.
+    Any,
+}
+impl std::fmt::Display for ExpectedProperty {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Object => "object property",
+            Self::Data => "data property",
+            Self::Annotation => "annotation property",
+            Self::ObjectOrData => "object or data property",
+            Self::Any => "object, data or annotation property",
+        })
+    }
 }
 /// Backend errors retain their original type.
 #[derive(Debug, thiserror::Error)]

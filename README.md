@@ -44,8 +44,11 @@ data quantifiers and datatype definitions. A datatype definition uses
 `owl:equivalentClass` with a named datatype head. Reverse mapping checks the
 head and range in the selected graph. Reverse mapping reads any other
 `owl:equivalentClass` triple as a binary `EquivalentClasses` axiom over two
-supported class expressions (Mapping Table 16). Forward mapping of class
-equivalence remains outside the supported slice. Object properties can be named or inverse expressions. Reverse
+supported class expressions (Mapping Table 16). Forward mapping writes
+`EquivalentClasses` as `owl:equivalentClass`, and over n > 2 operands as the
+Table 1 pairwise chain with every main triple reified; an interior anonymous
+operand is translated once per triple. The chain reads back as n-1 binary
+axioms, not the n-ary one. Object properties can be named or inverse expressions. Reverse
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
@@ -169,7 +172,9 @@ itself, so callers never guess which triples start an axiom:
   ontology and version IRI, then a `HeaderItem::Import` per `owl:imports` and
   a `HeaderItem::Annotation` per ontology annotation, including
   `owl:Annotation`-reified nested annotations. A second ontology header is
-  refused;
+  refused. A graph with no header is not an ontology document: once its
+  items have streamed, `next()` fails with
+  `MappingError::MissingOntologyHeader`;
 - every other main triple yields `DocumentItem::Axiom`, decoded exactly as
   `read_axiom` would;
 - triples of blank class expressions, data ranges, lists, inverse property
@@ -217,7 +222,9 @@ graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
 retained rows, recursive expansion, query count and cumulative work. Backends
 must enforce the supplied maximum term-content size before allocating returned
 owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
-resources when a pending future/cursor is dropped. Implementing `query` by first
+resources when a pending future/cursor is dropped. A `Pattern` borrows its
+bound terms, so a probe clones nothing; a cursor that must keep it past
+`query` takes `Pattern::owned` (an `OwnedPattern`). Implementing `query` by first
 collecting a whole graph violates this contract.
 
 Object/data restrictions have overlapping RDF shapes. A literal `owl:hasValue`
@@ -348,7 +355,11 @@ and seals them into a run sorted by (graph, phase rank, subject): named
 `rdf:type` triples first, then every other triple. `roots(graph)` streams one
 graph in that order and `group(graph, subject)` seeks one subject's edges,
 including the `owl:annotatedSource` backlinks of its reification
-descriptors. `MemoryQuadIndex` is the in-memory reference implementation.
+descriptors. `MemoryQuadIndex` is the in-memory implementation: every
+distinct term is interned once, entries are fixed-size keys of term ids
+renumbered into the run order, and a group seek is a hash lookup of the
+subject plus a binary search over integers. Use it for documents known to
+fit in memory; it serves entries in exactly the order a run file does.
 
 `GovernedQuadIndexWriter` is the default implementation. Its sort is planned
 and admitted by a process-wide `sort_governor::SorterHandle` (in memory when
@@ -357,8 +368,8 @@ with a sparse offset index (one sample per 64 records) for `O(log n)` subject
 seeks, written under a temporary name and renamed into place. A run is
 derived data and is not synced; its footer carries a BLAKE3 digest of the
 body, checked on open, so a run a crash left torn is rejected and rebuilt.
-A sealed run of at most `ResidencyLimit` records is served from memory,
-decoded once on first read, larger runs from disk.
+A sealed run of at most `ResidencyLimit` records is loaded into a
+`MemoryQuadIndex` when opened, larger runs are served from disk.
 
 `cache::IndexCache` keeps sealed runs in a configurable directory under a
 BLAKE3 key over a cheap `InputFingerprint` (canonical path, size, nanosecond
@@ -380,14 +391,61 @@ The reverse mapping also reads `owl:inverseOf`, `owl:equivalentProperty`,
 `owl:propertyDisjointWith`, `owl:sameAs`, `owl:differentFrom`, and the
 `owl:AllDisjointProperties` and `owl:AllDifferent` descriptors (Mapping
 Tables 16 and 17), typing property operands by their declarations.
+Forward mapping writes `SameIndividual` as `owl:sameAs` and
+`DifferentIndividuals` as `owl:differentFrom` (two operands) or an
+`owl:AllDifferent` descriptor with `owl:members` (more), following Table 1.
+`SameIndividual` over n > 2 operands becomes the pairwise chain
+`a1 owl:sameAs a2 . … an-1 owl:sameAs an`, each main triple reified with the
+axiom annotations; it reads back as n-1 binary axioms, not the n-ary one.
+Property relations map the same way: `InverseObjectProperties` to
+`owl:inverseOf`, equivalent object and data properties to the
+`owl:equivalentProperty` pairwise chain, and disjoint object and data
+properties to `owl:propertyDisjointWith` (two operands) or an
+`owl:AllDisjointProperties` descriptor with `owl:members` (more). Equivalent
+properties over n > 2 operands read back as n-1 binary axioms.
 
 ## FIBO to Manchester syntax
 
-`examples/fibo_to_manchester` maps a whole ontology closure: pass 1 parses
-each RDF/XML document once (`rdf-xml-codec`) into its governed quad index
-and declaration table, both cached; pass 2 maps every cached index, typed by
-the united table through `CoveringDeclarations`, and writes it with
-`owl-manchester-codec`. An annotation assertion about an entity whose frame
-the writer has closed reopens the frame with the entity's declaration. See
-`benches/fibo/SOURCE.md` for the pinned corpus.
+`examples/fibo_to_manchester` maps a whole ontology closure. Pass 1 parses
+each RDF/XML document once (`rdf-xml-codec`) into its declaration table and,
+for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached per
+document as checked images. A larger document is indexed by the sort
+governor into a cached governed run. Pass 2 loads each index, maps it typed
+by the united table through `CoveringDeclarations`, and writes it with
+`owl-manchester-codec`. Documents run in parallel, largest first. An
+annotation assertion about an entity whose frame the writer has closed
+reopens the frame with the entity's declaration. `benches/fibo/SOURCE.md`
+pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
+
+### Performance
+
+FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
+documents, 89 MB. Apple M3 Max, 16 cores,
+128 GiB, macOS; the machine was shared with other builds. Our runs and
+horned-owl's were interleaved at load average 62-65, which inflates wall
+time several-fold (at load average 23-61 the warm case took 0.29 s), so compare
+the rows with each other, and instructions retired across runs; OWLAPI ran
+twice, earlier, at load average 23-61.
+Each figure is the median of five runs of `/usr/bin/time -l` (wall time,
+peak resident set, instructions retired).
+Our figures include the OWL 2 DL consumption check (Mapping §3): every
+triple an item's decode reads is marked in a bit per index entry, unused
+blank class expressions and data ranges are translated, and one walk over
+the marks reports each leftover triple as `MappingError::Unconsumed`. On
+this corpus the check costs 0.58 G instructions (4.5% warm) and finds no
+leftover.
+
+| Converter | Wall | Peak RSS | Instructions | Written |
+|---|---:|---:|---:|---:|
+| owl-rdf-mapping, warm cache | 0.67 s | 48 MiB | 13.4 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 1.05 s | 62 MiB | 21.4 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.70 s | 59 MiB | 13.8 G | 158,768 items |
+| OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
+
+Cold means an empty cache directory: every document is parsed and indexed.
+Warm means a second run on the same cache: declaration tables and indexes
+are loaded from their images. horned-owl has no cache, so each of its runs
+parses everything. OWLAPI's time goes to loading: with the whole closure in
+one manager it repeatedly orders the loaded ontologies by their identifiers.
+The corpus files stay in the operating system's page cache in every run.
 

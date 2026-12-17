@@ -58,7 +58,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         self.budget.node(1)?;
         let rows = self
             .rows(Pattern {
-                subject: Some(node.clone()),
+                subject: Some(node),
                 ..Pattern::default()
             })
             .await?;
@@ -106,11 +106,18 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         while let Some(member) = self.next_list_member(&mut tail, &mut path).await? {
             if let Term::Iri(property) = member {
                 self.budget.node(1)?;
-                match self.property_kind(&property).await? {
+                match self
+                    .property_kind(&property, crate::ExpectedProperty::ObjectOrData)
+                    .await?
+                {
                     PropertyKind::Object => object.push(ObjectPropertyExpression::named(property)),
                     PropertyKind::Data => data.push(property),
                     PropertyKind::Annotation => {
-                        return Err(MappingError::PropertyTyping(property.to_string()).into());
+                        return Err(MappingError::property_typing(
+                            crate::ExpectedProperty::ObjectOrData,
+                            &property,
+                        )
+                        .into());
                     }
                 }
             } else {

@@ -1,0 +1,146 @@
+//! The interned key components of one in-memory index.
+use iri_rfc3987::Iri;
+use rdf_structural_model::{GraphName, Subject, Term};
+
+use super::interner::{Interner, TermId};
+use super::persist::{ImageReader, ImageWriter};
+use crate::index::{EdgeClass, IndexCodecError, IndexEdge, IndexEntry, PhaseRank};
+
+/// One entry as interned ids. Ids are renumbered into canonical encoding
+/// order before sorting, so the derived order is [`crate::index::IndexKey`]
+/// order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct CompactKey {
+    pub(super) graph: TermId,
+    pub(super) rank: PhaseRank,
+    pub(super) subject: TermId,
+    pub(super) class: EdgeClass,
+    /// The predicate of an outgoing edge; the descriptor of a backlink.
+    pub(super) first: TermId,
+    /// The object of an outgoing edge; absent for a backlink.
+    pub(super) second: TermId,
+}
+
+/// Interners for every key component.
+#[derive(Debug, Default)]
+pub(super) struct Terms {
+    graphs: Interner<GraphName>,
+    subjects: Interner<Subject>,
+    predicates: Interner<Iri<String>>,
+    objects: Interner<Term>,
+}
+
+impl Terms {
+    /// Intern one entry.
+    pub(super) fn key(&mut self, entry: IndexEntry) -> Result<CompactKey, IndexCodecError> {
+        let class = entry.edge().class();
+        let (graph, rank, subject, edge) = entry.into_parts();
+        let (first, second) = match edge {
+            IndexEdge::Outgoing { predicate, object } => (
+                self.predicates.intern(predicate)?,
+                self.objects.intern(object)?,
+            ),
+            IndexEdge::AnnotatedBy(descriptor) => (self.subjects.intern(descriptor)?, TermId::NONE),
+        };
+        Ok(CompactKey {
+            graph: self.graphs.intern(graph)?,
+            rank,
+            subject: self.subjects.intern(subject)?,
+            class,
+            first,
+            second,
+        })
+    }
+
+    /// Renumber every id of `keys` into canonical order, then sort and
+    /// deduplicate them. Only graph and subject lookups remain afterwards.
+    pub(super) fn seal(&mut self, keys: &mut Vec<CompactKey>) -> Result<(), IndexCodecError> {
+        let graphs = self.graphs.seal()?;
+        let subjects = self.subjects.seal()?;
+        let predicates = self.predicates.seal()?;
+        let objects = self.objects.seal()?;
+        for key in keys.iter_mut() {
+            key.graph = graphs.apply(key.graph);
+            key.subject = subjects.apply(key.subject);
+            (key.first, key.second) = if key.class == EdgeClass::AnnotatedBy {
+                (subjects.apply(key.first), key.second)
+            } else {
+                (predicates.apply(key.first), objects.apply(key.second))
+            };
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(())
+    }
+
+    /// Append every term table to an image.
+    pub(super) fn write(&self, image: &mut ImageWriter) -> Result<(), IndexCodecError> {
+        image.table(&self.graphs)?;
+        image.table(&self.subjects)?;
+        image.table(&self.predicates)?;
+        image.table(&self.objects)
+    }
+
+    /// Read every term table of an image.
+    pub(super) fn read(image: &mut ImageReader<'_>) -> Result<Self, IndexCodecError> {
+        Ok(Self {
+            graphs: image.table()?,
+            subjects: image.table()?,
+            predicates: image.table()?,
+            objects: image.table()?,
+        })
+    }
+
+    /// Whether every id of `key` names a stored term of its table.
+    pub(super) fn holds(&self, key: &CompactKey) -> bool {
+        let edge = if key.class == EdgeClass::AnnotatedBy {
+            self.subjects.holds(key.first) && key.second == TermId::NONE
+        } else {
+            self.predicates.holds(key.first) && self.objects.holds(key.second)
+        };
+        self.graphs.holds(key.graph) && self.subjects.holds(key.subject) && edge
+    }
+
+    /// The id of a stored graph.
+    pub(super) fn graph(&self, graph: &GraphName) -> Option<TermId> {
+        self.graphs.find(graph)
+    }
+
+    /// The name of a stored graph id.
+    pub(super) fn graph_name(&self, id: TermId) -> &GraphName {
+        self.graphs.get(id)
+    }
+
+    /// The id of a stored subject.
+    pub(super) fn subject(&self, subject: &Subject) -> Option<TermId> {
+        self.subjects.find(subject)
+    }
+
+    /// The id of a stored predicate.
+    pub(super) fn predicate(&self, predicate: &Iri<String>) -> Option<TermId> {
+        self.predicates.find(predicate)
+    }
+
+    /// The id of a stored object.
+    pub(super) fn object(&self, object: &Term) -> Option<TermId> {
+        self.objects.find(object)
+    }
+
+    /// The entry `key` stands for.
+    pub(super) fn entry(&self, key: &CompactKey) -> IndexEntry {
+        let edge = if key.class == EdgeClass::AnnotatedBy {
+            IndexEdge::AnnotatedBy(self.subjects.get(key.first).clone())
+        } else {
+            IndexEdge::Outgoing {
+                predicate: self.predicates.get(key.first).clone(),
+                object: self.objects.get(key.second).clone(),
+            }
+        };
+        IndexEntry::from_parts(
+            self.graphs.get(key.graph).clone(),
+            key.rank,
+            self.subjects.get(key.subject).clone(),
+            edge,
+        )
+    }
+}

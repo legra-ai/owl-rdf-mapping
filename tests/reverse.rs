@@ -136,7 +136,7 @@ fn missing_or_conflicting_property_typing_is_rejected() {
         }
         assert!(matches!(
             error(decode(&root, &g)),
-            MappingError::PropertyTyping(_)
+            MappingError::PropertyTyping { .. }
         ));
     }
 }

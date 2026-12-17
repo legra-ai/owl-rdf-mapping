@@ -3,7 +3,7 @@ use super::{Decoder, optional};
 use crate::DocumentItem;
 use crate::assertions::PropertyKind;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, iri};
+use crate::encode::{OWL, RDF, iri_ref};
 use crate::{DeclarationLookup, HeaderItem, MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::OntologyId;
 use rdf_structural_model::{Subject, Term};
@@ -15,8 +15,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         self.budget.triple(main)?;
         let versions = self
             .rows(Pattern {
-                subject: Some(main.subject().clone()),
-                predicate: Some(iri(OWL, "versionIRI")),
+                subject: Some(main.subject()),
+                predicate: Some(iri_ref(OWL, "versionIRI")),
                 object: None,
             })
             .await?;
@@ -63,7 +63,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         }
         if predicate != name(RDF, "type")
             && matches!(
-                self.property_kind(predicate).await,
+                self.property_kind(predicate, crate::ExpectedProperty::Annotation)
+                    .await,
                 Ok(PropertyKind::Annotation)
             )
         {

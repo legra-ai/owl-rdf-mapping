@@ -1,17 +1,24 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
+mod leftovers;
+mod referenced;
+mod role;
+
 use crate::bounded::Budget;
 use crate::decode::Decoder;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, iri, structural_predicate};
+use crate::encode::{OWL, RDF, iri_ref, term_ref};
+use crate::implied::AddedDeclaration;
+use crate::redundant::RedundantType;
+use leftovers::Leftovers;
+use referenced::OntologyReference;
+use role::{Evidence, Role, Selection};
 
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 use crate::{
     CancellationToken, DeclarationLookup, HeaderItem, Limits, MappingError, Pattern, RdfRead,
     ReadError, TripleCursor,
 };
-use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, OntologyId};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Triple};
 
 /// One structural item of an ontology document.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,169 +56,6 @@ impl DocumentEntry {
     }
 }
 
-/// What a subject node is, judged from its own outgoing triples.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Role {
-    /// The subject of `rdf:type owl:Ontology`.
-    Ontology,
-    /// An `owl:Axiom`/`owl:Annotation` reification descriptor.
-    Descriptor,
-    /// The blank node of an n-ary axiom form, with its type.
-    NaryAxiom(Iri<String>),
-    /// A blank class expression, data range, list, or inverse property.
-    Structural,
-    /// A named resource or an anonymous individual.
-    Resource,
-}
-
-/// How the document reader treats one triple.
-enum Selection {
-    OntologyRoot,
-    HeaderRoot,
-    AxiomRoot,
-    Consumed,
-}
-
-impl Role {
-    const NARY_TYPES: [&'static str; 4] = [
-        "AllDisjointClasses",
-        "AllDisjointProperties",
-        "AllDifferent",
-        "NegativePropertyAssertion",
-    ];
-    const STRUCTURAL_TYPES: [(&'static str, &'static str); 6] = [
-        (OWL, "Restriction"),
-        (OWL, "Class"),
-        (RDFS, "Datatype"),
-        (RDF, "List"),
-        (OWL, "Axiom"),
-        (OWL, "Annotation"),
-    ];
-    /// Predicates whose triple is an axiom even on a structural subject.
-    const AXIOM_PREDICATES: [(&'static str, &'static str); 11] = [
-        (RDFS, "subClassOf"),
-        (OWL, "equivalentClass"),
-        (OWL, "disjointWith"),
-        (OWL, "disjointUnionOf"),
-        (RDFS, "subPropertyOf"),
-        (RDFS, "domain"),
-        (RDFS, "range"),
-        (OWL, "propertyChainAxiom"),
-        (OWL, "hasKey"),
-        (OWL, "equivalentProperty"),
-        (OWL, "propertyDisjointWith"),
-    ];
-
-    /// The constraining facets of the OWL 2 datatype map (Structural
-    /// Specification §4): XSD facets and `rdf:langRange`. A blank node
-    /// carrying one is a facet descriptor of a datatype restriction.
-    fn is_facet(predicate: &Iri<String>) -> bool {
-        const FACETS: [&str; 11] = [
-            "length",
-            "minLength",
-            "maxLength",
-            "pattern",
-            "minInclusive",
-            "minExclusive",
-            "maxInclusive",
-            "maxExclusive",
-            "totalDigits",
-            "fractionDigits",
-            "langRange",
-        ];
-        let local = predicate.as_str().strip_prefix(XSD).or_else(|| {
-            predicate
-                .as_str()
-                .strip_prefix(RDF)
-                .filter(|local| *local == "langRange")
-        });
-        local.is_some_and(|local| FACETS.contains(&local))
-    }
-
-    fn is_axiom_predicate(predicate: &Iri<String>) -> bool {
-        Self::AXIOM_PREDICATES
-            .iter()
-            .any(|(ns, local)| predicate == name(ns, local))
-    }
-
-    /// Mapping §3: which triples start an item and which belong to the
-    /// structure of another item's root.
-    fn select(&self, triple: &Triple) -> Selection {
-        let typed = |ns: &str, local: &str| {
-            triple.predicate() == name(RDF, "type") && triple.object() == name(ns, local)
-        };
-        match self {
-            Self::Ontology if typed(OWL, "Ontology") => Selection::OntologyRoot,
-            Self::Ontology => Selection::HeaderRoot,
-            Self::Descriptor => Selection::Consumed,
-            Self::NaryAxiom(kind)
-                if triple.predicate() == name(RDF, "type")
-                    && triple.object() == &Term::Iri(kind.clone()) =>
-            {
-                Selection::AxiomRoot
-            }
-            Self::NaryAxiom(_) => Selection::Consumed,
-            Self::Structural
-                if Self::is_axiom_predicate(triple.predicate())
-                    || matches!(triple.object(), Term::Iri(kind)
-                        if triple.predicate() == name(RDF, "type")
-                            && crate::assertions::characteristic_type(kind).is_some()) =>
-            {
-                Selection::AxiomRoot
-            }
-            Self::Structural => Selection::Consumed,
-            Self::Resource => Selection::AxiomRoot,
-        }
-    }
-}
-
-/// Facts about a blank node gathered in one streaming pass.
-#[derive(Default)]
-struct Evidence {
-    descriptor: bool,
-    nary: Option<Iri<String>>,
-    structural: bool,
-}
-
-impl Evidence {
-    fn observe(&mut self, row: &Triple) {
-        let predicate = row.predicate();
-        if predicate == name(OWL, "annotatedSource") {
-            self.descriptor = true;
-        } else if predicate == name(RDF, "type") {
-            if let Term::Iri(kind) = row.object() {
-                if let Some(local) = kind.as_str().strip_prefix(OWL)
-                    && Role::NARY_TYPES.contains(&local)
-                {
-                    self.nary = Some(kind.clone());
-                }
-                if Role::STRUCTURAL_TYPES
-                    .iter()
-                    .any(|(ns, local)| kind == name(ns, local))
-                {
-                    self.structural = true;
-                }
-            }
-        } else if (structural_predicate(predicate) && !Role::is_axiom_predicate(predicate))
-            || Role::is_facet(predicate)
-        {
-            self.structural = true;
-        }
-    }
-
-    fn role(self) -> Role {
-        if self.descriptor {
-            Role::Descriptor
-        } else if let Some(kind) = self.nary {
-            Role::NaryAxiom(kind)
-        } else if self.structural {
-            Role::Structural
-        } else {
-            Role::Resource
-        }
-    }
-}
-
 /// Reverse-map a whole ontology document graph (Mapping §3) as a pull-based
 /// asynchronous stream of [`DocumentEntry`] values.
 ///
@@ -222,7 +66,9 @@ impl Evidence {
 /// Triples of blank class expressions, data ranges, lists, inverse property
 /// expressions and reification descriptors are consumed by their root and
 /// not reported separately. Items arrive in the order of their main triples
-/// in the scan; none is buffered.
+/// in the scan; none is buffered, except the one declaration Mapping
+/// Table 6 adds beside an OWL 1 DL characteristic type, which follows the
+/// item of that type.
 ///
 /// Memory stays bounded independent of the document size: the reader keeps
 /// the scan cursor, the first ontology subject, and the role of the most
@@ -235,9 +81,13 @@ impl Evidence {
 ///
 /// A refused root is reported as an entry carrying its [`MappingError`] and
 /// the stream continues. Backend failures and cancellation end the stream.
-/// Bounded memory rules out tracking which triples were consumed, so the
-/// reader does not report structural triples that no root reaches (§3's
-/// "no triples left" condition for OWL 2 DL).
+/// Every triple an item maps, the item's main triple and the rows its
+/// decode read, is marked consumed in the graph ([`RdfRead::end_consumption`]);
+/// a refused item's triples are marked too, as its refusal reports them.
+/// After the scan, each triple left unmarked is reported as an entry
+/// refused with [`MappingError::Unconsumed`]: Mapping §3 admits a graph as
+/// OWL 2 DL only when no triple is left over. A backend that keeps no
+/// marks reports none.
 pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     graph: &'a R,
     declarations: &'a D,
@@ -246,6 +96,12 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     scan: Option<R::Cursor<'a>>,
     ontology: Option<Subject>,
     recent: Option<(Subject, Role)>,
+    /// The declaration Table 6 adds beside the previous main triple.
+    added: Option<DocumentEntry>,
+    /// Whether the missing header was reported at the end of the scan.
+    refused_headerless: bool,
+    /// The final pass over the triples no item consumed.
+    leftovers: Leftovers<R::Cursor<'a>>,
 }
 
 impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
@@ -264,31 +120,72 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             scan: None,
             ontology: None,
             recent: None,
+            added: None,
+            refused_headerless: false,
+            leftovers: Leftovers::Pending,
         }
     }
 
     /// The next entry, or `None` after the last triple of the document.
     pub async fn next(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+        if let Some(entry) = self.added.take() {
+            return Ok(Some(entry));
+        }
         loop {
             self.check()?;
             let Some(triple) = self.scanned().await? else {
-                return Ok(None);
+                return self.ended().await;
             };
+            // Classifying the subject may scan again; keep this row's mark.
+            self.graph.hold_scanned();
             let role = self.role(triple.subject()).await?;
-            let outcome = match role.select(&triple) {
-                Selection::Consumed => continue,
+            let selection = role.select(&triple);
+            let redundant = matches!(selection, Selection::AxiomRoot)
+                && RedundantType::is_redundant(self.graph, self.limits, &triple).await?;
+            // Consumed by the type it accompanies (Mapping Table 6), or
+            // removed with the header (Table 5).
+            if redundant || matches!(selection, Selection::Dropped) {
+                self.graph
+                    .consume_scanned()
+                    .await
+                    .map_err(ReadError::Access)?;
+                continue;
+            }
+            if matches!(selection, Selection::Consumed) {
+                continue;
+            }
+            self.graph.begin_consumption();
+            let outcome = match selection {
+                Selection::Consumed | Selection::Dropped => unreachable!("skipped above"),
                 Selection::OntologyRoot => self.ontology(&triple).await,
                 Selection::HeaderRoot => match self.decoder(&triple)?.header_triple().await {
-                    Ok(None) => continue,
+                    Ok(None) => {
+                        self.consume(true).await?;
+                        continue;
+                    }
                     Ok(Some(item)) => Ok(item),
                     Err(error) => Err(error),
                 },
-                Selection::AxiomRoot => self
-                    .decoder(&triple)?
-                    .graph_axiom()
-                    .await
-                    .map(|axiom| DocumentItem::Axiom(Box::new(axiom))),
+                Selection::AxiomRoot => {
+                    let axiom = self.decoder(&triple)?.graph_axiom().await;
+                    self.consume(!matches!(axiom, Err(ReadError::Access(_))))
+                        .await?;
+                    if axiom.is_ok()
+                        && let Some(added) =
+                            AddedDeclaration::of(self.graph, self.limits, &triple).await?
+                    {
+                        self.added = Some(DocumentEntry {
+                            root: triple.clone(),
+                            outcome: Ok(DocumentItem::Axiom(Box::new(added))),
+                        });
+                    }
+                    axiom.map(|axiom| DocumentItem::Axiom(Box::new(axiom)))
+                }
             };
+            if !matches!(selection, Selection::AxiomRoot) {
+                self.consume(!matches!(outcome, Err(ReadError::Access(_))))
+                    .await?;
+            }
             return match outcome {
                 Ok(item) => Ok(Some(DocumentEntry {
                     root: triple,
@@ -304,6 +201,22 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 Err(access) => Err(access),
             };
         }
+    }
+
+    /// The end of the scan: Mapping §3.1.2 requires exactly one ontology
+    /// header, so a document without one ends with a typed refusal, once.
+    async fn ended(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+        if let Some(leftover) = self.leftover().await? {
+            return Ok(Some(DocumentEntry {
+                root: leftover,
+                outcome: Err(MappingError::Unconsumed),
+            }));
+        }
+        if self.ontology.is_none() && !self.refused_headerless {
+            self.refused_headerless = true;
+            return Err(MappingError::MissingOntologyHeader.into());
+        }
+        Ok(None)
     }
 
     fn check(&self) -> Result<(), MappingError> {
@@ -375,30 +288,29 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         cancellation: &CancellationToken,
         subject: &Subject,
     ) -> Result<Role, ReadError<R::Error>> {
-        let ontology_type = Term::Iri(iri(OWL, "Ontology"));
         if matches!(subject, Subject::Iri(_)) {
             let mut cursor = graph
                 .query(
                     Pattern {
-                        subject: Some(subject.clone()),
-                        predicate: Some(iri(RDF, "type")),
-                        object: Some(ontology_type),
+                        subject: Some(subject),
+                        predicate: Some(iri_ref(RDF, "type")),
+                        object: Some(term_ref(OWL, "Ontology")),
                     },
                     limits.max_term_bytes,
                 )
                 .await
                 .map_err(ReadError::Access)?;
             let found = cursor.next().await.map_err(ReadError::Access)?;
-            return Ok(if found.is_some() {
-                Role::Ontology
+            return if found.is_some() {
+                Self::ontology_role(graph, limits, cancellation, subject).await
             } else {
-                Role::Resource
-            });
+                Ok(Role::Resource)
+            };
         }
         let mut cursor = graph
             .query(
                 Pattern {
-                    subject: Some(subject.clone()),
+                    subject: Some(subject),
                     ..Pattern::default()
                 },
                 limits.max_term_bytes,
@@ -410,11 +322,32 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             if cancellation.is_cancelled() {
                 return Err(MappingError::Cancelled.into());
             }
-            if row.predicate() == name(RDF, "type") && row.object() == &ontology_type {
-                return Ok(Role::Ontology);
+            if row.predicate() == name(RDF, "type") && row.object() == term_ref(OWL, "Ontology") {
+                drop(cursor);
+                return Self::ontology_role(graph, limits, cancellation, subject).await;
             }
             evidence.observe(&row);
         }
         Ok(evidence.role())
+    }
+
+    /// Mapping §3.1.2 Table 4: a subject typed `owl:Ontology` is a header
+    /// unless another ontology names it through an ontology property.
+    async fn ontology_role(
+        graph: &R,
+        limits: &Limits,
+        cancellation: &CancellationToken,
+        subject: &Subject,
+    ) -> Result<Role, ReadError<R::Error>> {
+        Ok(
+            if OntologyReference::new(graph, limits, cancellation)
+                .is_referenced(subject)
+                .await?
+            {
+                Role::ReferencedOntology
+            } else {
+                Role::Ontology
+            },
+        )
     }
 }

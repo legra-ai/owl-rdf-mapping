@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_fs_io::{DirectoryEntryKind, DirectoryReader};
 use iri_rfc3987::Iri;
+use owl_rdf_mapping::index::IndexCodecError;
 
 use crate::error::RunError;
 
@@ -12,9 +13,23 @@ use crate::error::RunError;
 pub struct Document {
     path: PathBuf,
     relative: PathBuf,
+    size: u64,
 }
 
 impl Document {
+    /// The failure of interning this document into memory.
+    pub fn memory_index_failed(&self, source: IndexCodecError) -> RunError {
+        RunError::MemoryIndex {
+            path: self.path.clone(),
+            source,
+        }
+    }
+
+    /// Size in bytes when discovered.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     /// Absolute path.
     pub fn path(&self) -> &Path {
         &self.path
@@ -43,7 +58,7 @@ impl Document {
     }
 }
 
-/// Every `*.rdf` document below a root, in a stable order.
+/// Every `*.rdf` document below a root, largest first, in a stable order.
 #[derive(Debug, Clone)]
 pub struct Corpus {
     // bounded: one path per document of the checkout (hundreds for FIBO).
@@ -72,16 +87,45 @@ impl Corpus {
                     {
                         let path = entry.path().to_owned();
                         let relative = path.strip_prefix(&root).unwrap_or(&path).to_owned();
-                        documents.push(Document { path, relative });
+                        let size = async_fs_io::metadata(&path).await?.len();
+                        documents.push(Document {
+                            path,
+                            relative,
+                            size,
+                        });
                     }
                     _ => {}
                 }
             }
         }
-        documents.sort_by(|left, right| left.relative.cmp(&right.relative));
+        // Largest first: the biggest documents are the critical path of a
+        // pass, so they start before the pool fills with small ones.
+        documents.sort_by(|left, right| {
+            right
+                .size
+                .cmp(&left.size)
+                .then_with(|| left.relative.cmp(&right.relative))
+        });
         Ok(Self {
             documents: documents.into(),
         })
+    }
+
+    /// Create every directory the documents' renderings go to below
+    /// `output`, each once.
+    pub async fn prepare_output(&self, output: &Path) -> Result<(), RunError> {
+        // bounded: one path per directory of the checkout.
+        let mut directories: Vec<PathBuf> = self
+            .documents
+            .iter()
+            .filter_map(|document| document.output(output).parent().map(Path::to_owned))
+            .collect();
+        directories.sort_unstable();
+        directories.dedup();
+        for directory in directories {
+            async_fs_io::ensure_dir(&directory).await?;
+        }
+        Ok(())
     }
 
     /// Number of documents.

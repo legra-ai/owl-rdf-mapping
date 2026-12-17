@@ -6,6 +6,7 @@ use owl_structural_model::{
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::encoder::Encoder;
+use super::relation::RelationOperands;
 use super::terms::{OWL, RDF, RDFS, iri};
 use super::vocabulary::{annotation_term, subject};
 use crate::bounded::Budget;
@@ -256,6 +257,62 @@ impl<S: TripleSink> Encoder<'_, S> {
                 let list = self.chain(chain.as_slice()).await?;
                 Triple::new(subject(&sup)?, iri(OWL, "propertyChainAxiom"), list)
             }
+            Axiom::EquivalentClasses {
+                classes,
+                annotations,
+            } => {
+                let operands = RelationOperands::Classes(classes.as_slice());
+                self.pairwise(operands, "equivalentClass", annotations.as_slice())
+                    .await?
+            }
+            Axiom::SameIndividual {
+                individuals,
+                annotations,
+            } => {
+                let operands = RelationOperands::Individuals(individuals.as_slice());
+                self.pairwise(operands, "sameAs", annotations.as_slice())
+                    .await?
+            }
+            Axiom::DifferentIndividuals { individuals, .. } => {
+                let operands = RelationOperands::Individuals(individuals.as_slice());
+                if individuals.as_slice().len() == 2 {
+                    self.pairwise(operands, "differentFrom", &[]).await?
+                } else {
+                    self.members(operands, "AllDifferent").await?
+                }
+            }
+            Axiom::InverseObjectProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.pairwise(operands, "inverseOf", annotations.as_slice())
+                    .await?
+            }
+            Axiom::EquivalentObjectProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.pairwise(operands, "equivalentProperty", annotations.as_slice())
+                    .await?
+            }
+            Axiom::EquivalentDataProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::DataProperties(properties.as_slice());
+                self.pairwise(operands, "equivalentProperty", annotations.as_slice())
+                    .await?
+            }
+            Axiom::DisjointObjectProperties { properties, .. } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.disjoint_properties(operands).await?
+            }
+            Axiom::DisjointDataProperties { properties, .. } => {
+                let operands = RelationOperands::DataProperties(properties.as_slice());
+                self.disjoint_properties(operands).await?
+            }
             Axiom::Declaration { entity, .. } => {
                 map_named_axiom(
                     &Axiom::<owl_structural_model::OwlLiteral>::declaration(entity.clone()),
@@ -284,6 +341,9 @@ impl<S: TripleSink> Encoder<'_, S> {
                 Axiom::NegativeObjectPropertyAssertion { .. }
                     | Axiom::NegativeDataPropertyAssertion { .. }
             ) || matches!(axiom, Axiom::DisjointClasses { classes, .. } if classes.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DifferentIndividuals { individuals, .. } if individuals.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DisjointObjectProperties { properties, .. } if properties.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DisjointDataProperties { properties, .. } if properties.as_slice().len() > 2)
             {
                 root.subject().clone()
             } else {

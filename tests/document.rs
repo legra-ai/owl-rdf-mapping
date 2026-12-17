@@ -144,6 +144,7 @@ fn a_second_ontology_header_is_refused() {
 #[test]
 fn every_axiom_is_found_from_its_main_triple_and_structure_is_consumed() {
     let rows = vec![
+        triple(ontology(), RDF, "type", Term::Iri(vocab(OWL, "Ontology"))),
         declaration("urn:A", "Class"),
         declaration("urn:B", "Class"),
         declaration("urn:p", "ObjectProperty"),
@@ -191,8 +192,8 @@ fn every_axiom_is_found_from_its_main_triple_and_structure_is_consumed() {
     };
     let axiom = |axiom: Axiom| DocumentItem::Axiom(Box::new(axiom));
     assert_eq!(
-        items(rows),
-        vec![
+        items(rows)[1..],
+        [
             axiom(Axiom::declaration(Entity::class(iri("urn:A")))),
             axiom(Axiom::declaration(Entity::class(iri("urn:B")))),
             axiom(Axiom::declaration(Entity::object_property(iri("urn:p")))),
@@ -232,6 +233,7 @@ fn every_axiom_is_found_from_its_main_triple_and_structure_is_consumed() {
 #[test]
 fn a_refused_root_does_not_end_the_document() {
     let rows = vec![
+        triple(ontology(), RDF, "type", Term::Iri(vocab(OWL, "Ontology"))),
         triple(
             Subject::Iri(iri("urn:x")),
             "urn:",
@@ -241,12 +243,13 @@ fn a_refused_root_does_not_end_the_document() {
         declaration("urn:A", "Class"),
     ];
     let entries = read_all(rows).unwrap();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 3);
+    assert!(matches!(entries[0].1, Ok(DocumentItem::Ontology(_))));
     assert!(matches!(
-        &entries[0].1,
-        Err(MappingError::PropertyTyping(property)) if property == "urn:undeclared"
+        &entries[1].1,
+        Err(MappingError::PropertyTyping { property, .. }) if property == "urn:undeclared"
     ));
-    assert!(matches!(entries[1].1, Ok(DocumentItem::Axiom(_))));
+    assert!(matches!(entries[2].1, Ok(DocumentItem::Axiom(_))));
 }
 
 /// Cancellation ends the document stream as a terminal error.
@@ -261,4 +264,23 @@ fn cancellation_is_terminal() {
         run(reader.next()),
         Err(ReadError::Mapping(MappingError::Cancelled))
     ));
+}
+
+/// Mapping §3.1.2: "It MUST be possible to match exactly one such pattern
+/// [Table 4] to G in exactly one way." A graph without an ontology header
+/// is not an ontology document: its axioms stream, then the reader ends
+/// with a typed refusal.
+#[test]
+fn missing_header_ends_with_a_refusal() {
+    let rows = vec![declaration("urn:C", "Class")];
+    let graph = Graph::new(rows);
+    let limits = Limits::default();
+    let cancellation = CancellationToken::default();
+    let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
+    assert!(run(reader.next()).unwrap().is_some());
+    assert!(matches!(
+        run(reader.next()),
+        Err(ReadError::Mapping(MappingError::MissingOntologyHeader))
+    ));
+    assert!(matches!(run(reader.next()), Ok(None)));
 }

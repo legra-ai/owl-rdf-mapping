@@ -1,0 +1,23 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xml:base="urn:table5" >
+    <owl:Ontology/>
+    <owl:Class rdf:about="urn:table5#C">
+      <rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+      <rdfs:subClassOf>
+        <owl:Restriction>
+          <rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+          <owl:onProperty rdf:resource="urn:table5#p"/>
+          <owl:someValuesFrom rdf:resource="urn:table5#C"/>
+        </owl:Restriction>
+      </rdfs:subClassOf>
+    </owl:Class>
+    <owl:ObjectProperty rdf:about="urn:table5#p">
+      <rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+    </owl:ObjectProperty>
+    <owl:DatatypeProperty rdf:about="urn:table5#d">
+      <rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+    </owl:DatatypeProperty>
+</rdf:RDF>

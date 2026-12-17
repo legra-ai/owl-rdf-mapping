@@ -106,13 +106,20 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         for operand in operands {
             self.budget.node(1)?;
             match &operand {
-                Term::Iri(name) => match self.property_kind(name).await? {
+                Term::Iri(name) => match self
+                    .property_kind(name, crate::ExpectedProperty::ObjectOrData)
+                    .await?
+                {
                     PropertyKind::Object => {
                         object.push(ObjectPropertyExpression::named(name.clone()))
                     }
                     PropertyKind::Data => data.push(name.clone()),
                     PropertyKind::Annotation => {
-                        return Err(MappingError::PropertyTyping(name.to_string()).into());
+                        return Err(MappingError::property_typing(
+                            crate::ExpectedProperty::ObjectOrData,
+                            name,
+                        )
+                        .into());
                     }
                 },
                 _ => object.push(self.property(&operand, 1).await?),
@@ -151,7 +158,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         self.budget.node(1)?;
         let rows = self
             .rows(Pattern {
-                subject: Some(node.clone()),
+                subject: Some(&node),
                 ..Pattern::default()
             })
             .await?;

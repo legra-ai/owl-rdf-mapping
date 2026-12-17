@@ -4,9 +4,9 @@
 //! parsing on every use dominated reverse mapping. [`iri`] serves a
 //! pre-parsed copy, and [`Name`] compares a namespace and local name against
 //! an IRI without building one.
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use hashbrown::HashMap;
 use iri_rfc3987::Iri;
 use rdf_structural_model::Term;
 
@@ -108,33 +108,72 @@ const OWL_TERMS: &[&str] = &[
     "withRestrictions",
 ];
 
-/// The pre-parsed vocabulary, by namespace then local name. Immutable once
-/// built.
-static TERMS: LazyLock<HashMap<&'static str, HashMap<&'static str, Iri<String>>>> =
-    LazyLock::new(|| {
-        [(RDF, RDF_TERMS), (RDFS, RDFS_TERMS), (OWL, OWL_TERMS)]
-            .into_iter()
-            .map(|(namespace, locals)| {
-                let parsed = locals
-                    .iter()
-                    .map(|local| (*local, parse(namespace, local)))
-                    .collect();
-                (namespace, parsed)
-            })
+/// One pre-parsed vocabulary term, as an IRI and as an RDF term.
+struct VocabularyTerm {
+    iri: Iri<String>,
+    term: Term,
+}
+
+impl VocabularyTerm {
+    fn parse(namespace: &str, local: &str) -> Self {
+        let iri = parse(namespace, local);
+        Self {
+            term: Term::Iri(iri.clone()),
+            iri,
+        }
+    }
+}
+
+/// The namespaces of the pre-parsed vocabulary, in [`TERMS`] order.
+const NAMESPACES: [&str; 3] = [RDF, RDFS, OWL];
+
+/// The pre-parsed vocabulary: one table of local names per entry of
+/// [`NAMESPACES`]. Immutable once built.
+static TERMS: LazyLock<[HashMap<&'static str, VocabularyTerm>; 3]> = LazyLock::new(|| {
+    [(RDF, RDF_TERMS), (RDFS, RDFS_TERMS), (OWL, OWL_TERMS)].map(|(namespace, locals)| {
+        locals
+            .iter()
+            .map(|local| (*local, VocabularyTerm::parse(namespace, local)))
             .collect()
-    });
+    })
+});
 
 fn parse(namespace: &str, local: &str) -> Iri<String> {
     Iri::parse_owned(format!("{namespace}{local}")).expect("constant absolute RDF vocabulary")
 }
 
+fn listed(namespace: &str, local: &str) -> Option<&'static VocabularyTerm> {
+    // A namespace is matched by comparison: three short-circuiting
+    // comparisons are cheaper than hashing the namespace.
+    let table = NAMESPACES.iter().position(|known| *known == namespace)?;
+    TERMS[table].get(local)
+}
+
 /// The vocabulary IRI `namespace` + `local`, served from the parsed table.
 pub(crate) fn iri(namespace: &str, local: &str) -> Iri<String> {
-    TERMS
-        .get(namespace)
-        .and_then(|terms| terms.get(local))
-        .cloned()
-        .unwrap_or_else(|| parse(namespace, local))
+    listed(namespace, local).map_or_else(|| parse(namespace, local), |term| term.iri.clone())
+}
+
+/// The listed vocabulary IRI `namespace` + `local`, borrowed from the
+/// parsed table for a probe pattern.
+///
+/// # Panics
+/// When the term is not listed: the mapping only probes listed terms.
+pub(crate) fn iri_ref(namespace: &str, local: &str) -> &'static Iri<String> {
+    &listed(namespace, local)
+        .expect("a probed vocabulary term is listed")
+        .iri
+}
+
+/// The listed vocabulary IRI `namespace` + `local` as an RDF term,
+/// borrowed from the parsed table for a probe pattern.
+///
+/// # Panics
+/// When the term is not listed: the mapping only probes listed terms.
+pub(crate) fn term_ref(namespace: &str, local: &str) -> &'static Term {
+    &listed(namespace, local)
+        .expect("a probed vocabulary term is listed")
+        .term
 }
 
 /// A vocabulary IRI named by namespace and local name, compared without

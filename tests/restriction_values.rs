@@ -2,7 +2,9 @@
 
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
+use owl_rdf_mapping::{
+    CancellationToken, ExpectedProperty, Limits, MappingError, ReadError, read_axiom,
+};
 use owl_structural_model::{Axiom, ClassExpression, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 use support::map_axiom;
@@ -136,7 +138,7 @@ fn refuses_malformed_self_values_multiple_operators_and_data_property_typing() {
     let (root, graph) = fixture("hasValue", Term::Iri(iri("urn:Alice")), "DatatypeProperty");
     assert!(matches!(
         decode(&root, &graph),
-        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+        Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
     ));
 }
 
@@ -221,7 +223,10 @@ fn data_has_value_preserves_literal_identity_and_requires_local_data_property_ty
     let mut rows = mapped.triples;
     assert!(matches!(
         decode(&mapped.root, &Graph::new(rows.clone())),
-        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+        Err(ReadError::Mapping(MappingError::PropertyTyping {
+            expected: ExpectedProperty::Data,
+            ..
+        }))
     ));
     rows.push(declaration("urn:p", "DatatypeProperty"));
     assert_eq!(
@@ -231,6 +236,20 @@ fn data_has_value_preserves_literal_identity_and_requires_local_data_property_ty
     rows.push(declaration("urn:p", "ObjectProperty"));
     assert!(matches!(
         decode(&mapped.root, &Graph::new(rows)),
-        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+        Err(ReadError::Mapping(MappingError::PropertyTyping {
+            expected: ExpectedProperty::Data,
+            ..
+        }))
     ));
+}
+
+/// The refusal names the property kind the pattern accepts: a literal
+/// `owl:hasValue` needs a data property, not an object property.
+#[test]
+fn literal_has_value_refusal_names_the_data_property_kind() {
+    let error = MappingError::property_typing(ExpectedProperty::Data, &iri("urn:p"));
+    assert_eq!(
+        error.to_string(),
+        "data property declaration required or conflicting: urn:p"
+    );
 }

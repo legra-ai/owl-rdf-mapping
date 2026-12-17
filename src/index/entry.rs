@@ -1,15 +1,34 @@
 //! One ranked entry of a triple index.
 use rdf_structural_model::{GraphName, Quad, Subject, Triple};
 
-use super::{IndexEdge, PhaseRank};
+use super::{EntryOrdinal, IndexEdge, PhaseRank};
 
 /// An edge stored under its subject at a rank of one graph.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// An entry served by an index carries its [`EntryOrdinal`]; equality and
+/// hashing ignore it, so an entry equals the one [`Self::of`] builds.
+#[derive(Debug, Clone)]
 pub struct IndexEntry {
     graph: GraphName,
     rank: PhaseRank,
     subject: Subject,
     edge: IndexEdge,
+    ordinal: Option<EntryOrdinal>,
+}
+
+impl PartialEq for IndexEntry {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.graph, self.rank, &self.subject, &self.edge)
+            == (&other.graph, other.rank, &other.subject, &other.edge)
+    }
+}
+
+impl Eq for IndexEntry {}
+
+impl std::hash::Hash for IndexEntry {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (&self.graph, self.rank, &self.subject, &self.edge).hash(state);
+    }
 }
 
 impl IndexEntry {
@@ -24,7 +43,22 @@ impl IndexEntry {
             rank,
             subject,
             edge,
+            ordinal: None,
         }
+    }
+
+    /// This entry as served at `ordinal` of an index.
+    #[must_use]
+    pub fn at(mut self, ordinal: EntryOrdinal) -> Self {
+        self.ordinal = Some(ordinal);
+        self
+    }
+
+    /// Where the index that served this entry holds it; `None` for an
+    /// entry built from a quad.
+    #[must_use]
+    pub fn ordinal(&self) -> Option<EntryOrdinal> {
+        self.ordinal
     }
 
     /// The entries one quad contributes: its own edge, plus a backlink under
@@ -44,6 +78,11 @@ impl IndexEntry {
             IndexEdge::Outgoing { predicate, object },
         );
         (own, backlink)
+    }
+
+    /// The entry's graph, rank, subject and edge.
+    pub(super) fn into_parts(self) -> (GraphName, PhaseRank, Subject, IndexEdge) {
+        (self.graph, self.rank, self.subject, self.edge)
     }
 
     /// The graph holding the entry.

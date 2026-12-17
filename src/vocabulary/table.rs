@@ -1,7 +1,7 @@
 //! The in-memory table, bounded by the number of declared entities.
 use crate::encode::name;
-use std::collections::HashMap;
 
+use hashbrown::HashMap;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -35,7 +35,9 @@ impl VocabularyTable {
         if triple.predicate() != name(RDF, "type") {
             return;
         }
-        if let Some(kind) = declaration_kind(class) {
+        if let Some(kind) =
+            declaration_kind(class).or_else(|| crate::reserved::ImpliedDeclaration::kind(class))
+        {
             self.declare_text(entity.as_str(), DeclaredKinds::empty().with(kind));
         }
     }

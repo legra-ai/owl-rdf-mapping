@@ -21,12 +21,12 @@ pub(crate) struct Decoder<'a, R: RdfRead, D> {
 }
 
 /// An open graph-scoped cursor whose every row is checked and charged.
-pub(super) struct RowStream<'a, R: RdfRead + 'a> {
+pub(super) struct RowStream<'a, 'p, R: RdfRead + 'a> {
     cursor: R::Cursor<'a>,
-    pattern: Pattern,
+    pattern: Pattern<'p>,
 }
 
-impl<'a, R: RdfRead> RowStream<'a, R> {
+impl<'a, R: RdfRead> RowStream<'a, '_, R> {
     /// Pull the next matching row, charging it to `budget` before returning it.
     pub(super) async fn next(
         &mut self,
@@ -46,14 +46,14 @@ impl<'a, R: RdfRead> RowStream<'a, R> {
 
 impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// Open a lazy cursor; the query is charged to the budget.
-    pub(super) async fn stream(
+    pub(super) async fn stream<'p>(
         &mut self,
-        pattern: Pattern,
-    ) -> Result<RowStream<'a, R>, ReadError<R::Error>> {
+        pattern: Pattern<'p>,
+    ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error>> {
         self.budget.query()?;
         let reader: &'a R = self.reader;
         let cursor = reader
-            .query(pattern.clone(), self.budget.limits.max_term_bytes)
+            .query(pattern, self.budget.limits.max_term_bytes)
             .await
             .map_err(ReadError::Access)?;
         self.budget.check(0)?;
@@ -62,7 +62,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
 
     pub(crate) async fn rows(
         &mut self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
     ) -> Result<Vec<Triple>, ReadError<R::Error>> {
         let mut stream = self.stream(pattern).await?;
         // bounded: every retained row is charged to the per-call triple/byte budget.
@@ -77,7 +77,10 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     }
 
     /// Pull rows only until the first match; the cursor is dropped unread after it.
-    pub(crate) async fn contains(&mut self, pattern: Pattern) -> Result<bool, ReadError<R::Error>> {
+    pub(crate) async fn contains(
+        &mut self,
+        pattern: Pattern<'_>,
+    ) -> Result<bool, ReadError<R::Error>> {
         let mut stream = self.stream(pattern).await?;
         Ok(stream.next(&mut self.budget).await?.is_some())
     }
@@ -86,12 +89,18 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// types. A declaration type is answered first by the caller's
     /// declaration lookup, which also covers declarations made outside the
     /// graph; the graph is queried only when the lookup does not hold it.
+    /// The built-in entities are implicitly declared (Structural
+    /// Specification §5.8, Table 5), and the OWL 1 types of Mapping Table 6
+    /// imply their declarations.
     pub(crate) async fn has_type(
         &mut self,
         entity: &Iri<String>,
         class: Iri<String>,
     ) -> Result<bool, ReadError<R::Error>> {
         if let Some(kind) = crate::assertions::declaration_kind(&class) {
+            if crate::reserved::BuiltinEntity::kind(entity) == Some(kind) {
+                return Ok(true);
+            }
             self.budget.query()?;
             let external = self
                 .declarations
@@ -103,26 +112,43 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
                 return Ok(external.contains(kind));
             }
         }
-        self.contains(Pattern {
-            subject: Some(Subject::Iri(entity.clone())),
-            predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
-            object: Some(Term::Iri(class)),
-        })
-        .await
+        let implying = crate::assertions::declaration_kind(&class)
+            .into_iter()
+            .flat_map(crate::reserved::ImpliedDeclaration::types)
+            .map(|implied: &'static Term| -> &Term { implied });
+        let (subject, class) = (Subject::Iri(entity.clone()), Term::Iri(class));
+        for class in std::iter::once(&class).chain(implying) {
+            let typed = self
+                .contains(Pattern {
+                    subject: Some(&subject),
+                    predicate: Some(crate::encode::iri_ref(crate::encode::RDF, "type")),
+                    object: Some(class),
+                })
+                .await?;
+            if typed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    /// The complete outgoing edge set of one structural node, minus the root.
+    /// The complete outgoing edge set of one structural node, minus the root
+    /// and minus the node's own axioms (Table 16: a blank class expression
+    /// may be the subject of `rdfs:subClassOf`, `owl:disjointWith`, ...),
+    /// which are separate main triples. The OWL 1 DL redundant types of
+    /// Mapping Table 5 are dropped.
     pub(crate) async fn outgoing(
         &mut self,
         node: &Subject,
     ) -> Result<Vec<Triple>, ReadError<R::Error>> {
         let mut rows = self
             .rows(Pattern {
-                subject: Some(node.clone()),
+                subject: Some(node),
                 ..Pattern::default()
             })
             .await?;
-        rows.retain(|row| row != self.main);
+        rows.retain(|row| row != self.main && !crate::encode::axiom_predicate(row.predicate()));
+        crate::redundant::RedundantType::prune(&mut rows);
         Ok(rows)
     }
 }

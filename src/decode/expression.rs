@@ -3,64 +3,11 @@ use super::{Decoder, allowed, nonnegative_integer, one, optional};
 use crate::DeclarationLookup;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
-use crate::{MappingError, RdfRead, ReadError};
+use crate::{MappingError, RdfRead};
 use owl_structural_model::{ClassExpression, DataRange, ObjectPropertyExpression, VocabularyTerm};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
-    pub(super) async fn class_constructor(
-        &mut self,
-        rows: &[Triple],
-        depth: usize,
-        path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error>> {
-        allowed(
-            rows,
-            &[
-                (RDF, "type"),
-                (OWL, "intersectionOf"),
-                (OWL, "unionOf"),
-                (OWL, "complementOf"),
-                (OWL, "oneOf"),
-            ],
-        )?;
-        let intersection = optional(rows, OWL, "intersectionOf")?;
-        let union = optional(rows, OWL, "unionOf")?;
-        let complement = optional(rows, OWL, "complementOf")?;
-        let enumeration = optional(rows, OWL, "oneOf")?;
-        match (intersection, union, complement, enumeration) {
-            (Some(list), None, None, None) | (None, Some(list), None, None) => {
-                let members = self.class_list(list, depth + 1, path).await?;
-                let build = if intersection.is_some() {
-                    ClassExpression::object_intersection_of
-                } else {
-                    ClassExpression::object_union_of
-                };
-                build(members).map_err(|_| {
-                    MappingError::Malformed("class list requires at least two operands").into()
-                })
-            }
-            (None, None, Some(inner), None) => Ok(ClassExpression::object_complement_of(
-                self.expression(inner.clone(), depth + 1, path).await?,
-            )),
-            (None, None, None, Some(list)) => {
-                let mut tail = list.clone();
-                // bounded: each list cell and its member are charged to the node budget.
-                let mut visited = Vec::new();
-                let mut members = Vec::new();
-                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                    self.budget.node(depth + 1)?;
-                    members.push(crate::assertions::individual(&member)?);
-                }
-                ClassExpression::object_one_of(members).map_err(|_| {
-                    MappingError::Malformed("object enumeration requires at least one individual")
-                        .into()
-                })
-            }
-            _ => Err(MappingError::Malformed("exactly one class constructor required").into()),
-        }
-    }
-
     pub(crate) fn expression<'a>(
         &'a mut self,
         value: Term,
@@ -164,7 +111,12 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 let property = if let Term::Iri(name) = property {
                     use crate::assertions::PropertyKind;
                     self.budget.node(depth + 1)?;
-                    match self.property_kind(name).await? {
+                    let expected = match (on_class, on_data_range) {
+                        (Some(_), _) => crate::ExpectedProperty::Object,
+                        (None, Some(_)) => crate::ExpectedProperty::Data,
+                        (None, None) => crate::ExpectedProperty::ObjectOrData,
+                    };
+                    match self.property_kind(name, expected).await? {
                         PropertyKind::Data if on_class.is_none() => {
                             let range = match on_data_range {
                                 Some(range) => self.data_range(range, depth + 1, path).await?,
@@ -193,7 +145,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                         PropertyKind::Object if on_data_range.is_none() => {
                             ObjectPropertyExpression::named(name.clone())
                         }
-                        _ => return Err(MappingError::PropertyTyping(name.to_string()).into()),
+                        _ => return Err(MappingError::property_typing(expected, name).into()),
                     }
                 } else {
                     if on_data_range.is_some() {
@@ -257,7 +209,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             let typed_property =
                 if let (Some((filler, existential)), Term::Iri(name)) = (quantifier, property) {
                     self.budget.node(depth + 1)?;
-                    match self.property_kind(name).await? {
+                    match self
+                        .property_kind(name, crate::ExpectedProperty::ObjectOrData)
+                        .await?
+                    {
                         crate::assertions::PropertyKind::Data => {
                             let expression = self
                                 .data_quantifier(vec![name.clone()], filler, existential, depth + 1)
@@ -269,7 +224,11 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                             Some(ObjectPropertyExpression::named(name.clone()))
                         }
                         crate::assertions::PropertyKind::Annotation => {
-                            return Err(MappingError::PropertyTyping(name.to_string()).into());
+                            return Err(MappingError::property_typing(
+                                crate::ExpectedProperty::ObjectOrData,
+                                name,
+                            )
+                            .into());
                         }
                     }
                 } else {
@@ -283,13 +242,20 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                         MappingError::Malformed("data restriction property must be IRI").into(),
                     );
                 };
-                match self.property_kind(property).await? {
+                match self
+                    .property_kind(property, crate::ExpectedProperty::Data)
+                    .await?
+                {
                     PropertyKind::Data => {}
                     PropertyKind::Object => {
                         return Err(MappingError::Malformed("individual resource required").into());
                     }
                     PropertyKind::Annotation => {
-                        return Err(MappingError::PropertyTyping(property.to_string()).into());
+                        return Err(MappingError::property_typing(
+                            crate::ExpectedProperty::Data,
+                            property,
+                        )
+                        .into());
                     }
                 }
                 self.budget.node(depth + 1)?;

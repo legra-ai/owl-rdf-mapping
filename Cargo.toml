@@ -1,6 +1,6 @@
 [package]
 name = "owl-rdf-mapping"
-version = "0.0.21"
+version = "0.0.22"
 edition = "2024"
 rust-version = "1.99.1"
 description = "OWL 2 structural axioms and RDF graph mapping"
@@ -14,6 +14,7 @@ blake3 = "1"
 ciborium = "0.2"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hashbrown = "0.17.2"
 iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.29"
 rdf-structural-model = "0.7.32"
@@ -26,7 +27,6 @@ thiserror = "2"
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
-hashbrown = "0.17.2"
 libc = "0.2"
 horned-owl = "7.1.0"
 horned-pretty-rdf = "2.0.4"
@@ -34,7 +34,7 @@ owl-functional-codec = "0.0.3"
 owl-manchester-codec = "0.0.4"
 oxrdf = "0.3.0"
 oxrdfio = "0.2.0"
-rdf-xml-codec = "0.0.7"
+rdf-xml-codec = "0.0.9"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 

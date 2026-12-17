@@ -5,6 +5,7 @@ mod cached;
 mod error;
 mod fingerprint;
 mod key;
+mod memory;
 mod store;
 mod vocabulary;
 
@@ -13,6 +14,7 @@ pub use cached::{CacheOutcome, CachedIndexError};
 pub use error::CacheError;
 pub use fingerprint::{CanonicalPath, EdgeBytes, InputFingerprint};
 pub use key::{CacheKey, CachePurpose, MapperVersion};
+pub use memory::CachedMemoryIndexError;
 pub use store::{CacheBudget, IndexCache};
 pub use vocabulary::CachedVocabularyError;
 
