@@ -404,13 +404,36 @@ properties over n > 2 operands read back as n-1 binary axioms.
 
 ## FIBO to Manchester syntax
 
-`examples/fibo_to_manchester` maps a whole ontology closure: pass 1 parses
-each RDF/XML document (`rdf-xml-codec`) into its declaration table, cached
-per document; pass 2 parses each document straight into a `MemoryQuadIndex`
-(a document over 64 MiB goes to its cached governed run instead), maps it
-typed by the united table through `CoveringDeclarations`, and writes it with
-`owl-manchester-codec`. Parsing a document again is cheaper than decoding a
-cached run. An annotation assertion about an entity whose frame
-the writer has closed reopens the frame with the entity's declaration. See
-`benches/fibo/SOURCE.md` for the pinned corpus.
+`examples/fibo_to_manchester` maps a whole ontology closure. Pass 1 parses
+each RDF/XML document once (`rdf-xml-codec`) into its declaration table and,
+for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached per
+document as checked images. A larger document is indexed by the sort
+governor into a cached governed run. Pass 2 loads each index, maps it typed
+by the united table through `CoveringDeclarations`, and writes it with
+`owl-manchester-codec`. Documents run in parallel, largest first. An
+annotation assertion about an entity whose frame the writer has closed
+reopens the frame with the entity's declaration. `benches/fibo/SOURCE.md`
+pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
+
+### Performance
+
+FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
+documents, 89 MB. Apple M3 Max, 16 cores,
+128 GiB, macOS; the machine was shared, load average 8-16 during the runs.
+Each figure is the median of five runs of `/usr/bin/time -l` (wall time,
+peak resident set, instructions retired); OWLAPI ran twice.
+
+| Converter | Wall | Peak RSS | Instructions | Written |
+|---|---:|---:|---:|---:|
+| owl-rdf-mapping, warm cache | 0.25 s | 50 MiB | 11.3 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 0.42 s | 62 MiB | 19.5 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.32 s | 60 MiB | 13.7 G | 158,768 items |
+| OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
+
+Cold means an empty cache directory: every document is parsed and indexed.
+Warm means a second run on the same cache: declaration tables and indexes
+are loaded from their images. horned-owl has no cache, so each of its runs
+parses everything. OWLAPI's time goes to loading: with the whole closure in
+one manager it repeatedly orders the loaded ontologies by their identifiers.
+The corpus files stay in the operating system's page cache in every run.
 
