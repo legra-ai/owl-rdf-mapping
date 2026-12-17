@@ -5,9 +5,10 @@
 //! requires exactly one value for structural fields, so a node can only be
 //! judged once all of its edges are known. Membership questions (typing,
 //! descriptor discovery) stream instead and retain nothing.
-use crate::DeclarationLookup;
+use crate::{DeclarationLookup, DeclaredKinds};
 use iri_rfc3987::Iri;
-use rdf_structural_model::{Subject, Term, Triple};
+use owl_structural_model::EntityKind;
+use rdf_structural_model::{Subject, Triple};
 
 use crate::bounded::Budget;
 use crate::{MappingError, Pattern, RdfRead, ReadError, TripleCursor};
@@ -85,51 +86,66 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         Ok(stream.next(&mut self.budget).await?.is_some())
     }
 
-    /// Probe one exact `rdf:type` statement without retaining the entity's
-    /// types. A declaration type is answered first by the caller's
-    /// declaration lookup, which also covers declarations made outside the
-    /// graph; the graph is queried only when the lookup does not hold it.
-    /// The built-in entities are implicitly declared (Structural
-    /// Specification §5.8, Table 5), and the OWL 1 types of Mapping Table 6
-    /// imply their declarations.
-    pub(crate) async fn has_type(
+    /// Whether `entity` is declared as `kind`; see [`Self::declared_as`].
+    pub(crate) async fn is_declared(
         &mut self,
         entity: &Iri<String>,
-        class: Iri<String>,
+        kind: EntityKind,
     ) -> Result<bool, ReadError<R::Error>> {
-        if let Some(kind) = crate::assertions::declaration_kind(&class) {
-            if crate::reserved::BuiltinEntity::kind(entity) == Some(kind) {
-                return Ok(true);
-            }
-            self.budget.query()?;
-            let external = self
-                .declarations
-                .declared_kinds(entity)
-                .await
-                .map_err(ReadError::Access)?;
-            self.budget.check(0)?;
-            if external.contains(kind) || self.declarations.covers_graph() {
-                return Ok(external.contains(kind));
+        let wanted = DeclaredKinds::empty().with(kind);
+        Ok(self.declared_as(entity, wanted).await?.contains(kind))
+    }
+
+    /// Which of the `wanted` kinds `entity` is declared as, without
+    /// retaining its types. The built-in entities are implicitly declared
+    /// (Structural Specification §5.8, Table 5). The caller's declaration
+    /// lookup, which also covers declarations made outside the graph, is
+    /// asked once for every kind; the graph is probed only for a kind the
+    /// lookup does not hold and does not cover: its declaration type, then
+    /// the OWL 1 types of Mapping Table 6 that imply it.
+    pub(crate) async fn declared_as(
+        &mut self,
+        entity: &Iri<String>,
+        wanted: DeclaredKinds,
+    ) -> Result<DeclaredKinds, ReadError<R::Error>> {
+        let mut found = crate::reserved::BuiltinEntity::kind(entity)
+            .map_or(DeclaredKinds::empty(), |kind| {
+                DeclaredKinds::empty().with(kind)
+            })
+            .intersection(wanted);
+        if found == wanted {
+            return Ok(found);
+        }
+        self.budget.query()?;
+        let external = self
+            .declarations
+            .declared_kinds(entity)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        found = found.union(external.intersection(wanted));
+        if found == wanted || self.declarations.covers_graph() {
+            return Ok(found);
+        }
+        let subject = Subject::Iri(entity.clone());
+        for kind in wanted.difference(found).kinds() {
+            let declaration = crate::assertions::declaration_type(kind);
+            let implying = crate::reserved::ImpliedDeclaration::types(kind);
+            for class in std::iter::once(declaration).chain(implying) {
+                let typed = self
+                    .contains(Pattern {
+                        subject: Some(&subject),
+                        predicate: Some(crate::encode::iri_ref(crate::encode::RDF, "type")),
+                        object: Some(class),
+                    })
+                    .await?;
+                if typed {
+                    found = found.with(kind);
+                    break;
+                }
             }
         }
-        let implying = crate::assertions::declaration_kind(&class)
-            .into_iter()
-            .flat_map(crate::reserved::ImpliedDeclaration::types)
-            .map(|implied: &'static Term| -> &Term { implied });
-        let (subject, class) = (Subject::Iri(entity.clone()), Term::Iri(class));
-        for class in std::iter::once(&class).chain(implying) {
-            let typed = self
-                .contains(Pattern {
-                    subject: Some(&subject),
-                    predicate: Some(crate::encode::iri_ref(crate::encode::RDF, "type")),
-                    object: Some(class),
-                })
-                .await?;
-            if typed {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(found)
     }
 
     /// The complete outgoing edge set of one structural node, minus the root

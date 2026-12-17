@@ -4,7 +4,9 @@ use crate::DeclarationLookup;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
 use crate::{MappingError, RdfRead};
-use owl_structural_model::{ClassExpression, DataRange, ObjectPropertyExpression, VocabularyTerm};
+use owl_structural_model::{
+    ClassExpression, DataRange, EntityKind, ObjectPropertyExpression, VocabularyTerm,
+};
 use rdf_structural_model::{Subject, Term};
 
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
@@ -19,7 +21,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             if let Term::Iri(v) = value {
                 if v == iri(RDFS, "Literal")
                     || owl_structural_model::OwlDatatype::from_iri(&v).is_some()
-                    || self.has_type(&v, iri(RDFS, "Datatype")).await?
+                    || self.is_declared(&v, EntityKind::Datatype).await?
                 {
                     return Err(MappingError::Malformed("datatype used as class expression").into());
                 }

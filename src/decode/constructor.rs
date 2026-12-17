@@ -5,7 +5,7 @@ use crate::encode::name;
 use crate::encode::{OWL, RDF, iri, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, ClassExpression};
+use owl_structural_model::{Axiom, ClassExpression, EntityKind};
 use rdf_structural_model::{Subject, Term, Triple};
 
 /// The predicate of one class constructor: `owl:intersectionOf`,
@@ -131,7 +131,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         let Subject::Iri(class) = root.subject() else {
             return Err(MappingError::Malformed("class constructor on a non-class node").into());
         };
-        if !self.has_type(class, iri(OWL, "Class")).await? {
+        if !self.is_declared(class, EntityKind::Class).await? {
             return Err(MappingError::Malformed(
                 "OWL 1 class constructor requires an owl:Class declaration of its subject",
             )
