@@ -53,6 +53,7 @@ fn typed_named_object_and_data_subproperties_round_trip() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -88,7 +89,7 @@ fn refuses_mixed_and_ambiguous_property_typing() {
         let mut rows = vec![root.clone()];
         rows.extend(declarations);
         assert!(matches!(
-            run(read_axiom(&root, &Graph::new(rows), &limits, &cancel)),
+            run(read_axiom(&root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
             Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == offending_operand
         ));
     }
@@ -156,6 +157,7 @@ fn inverse_simple_subproperty_operands_preserve_order_and_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows.clone()),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -164,7 +166,7 @@ fn inverse_simple_subproperty_operands_preserve_order_and_annotations() {
         );
         rows.push(declaration("urn:super", "DatatypeProperty"));
         assert!(matches!(
-            run(read_axiom(&mapped.root, &Graph::new(rows), &limits, &cancel)),
+            run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
             Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:super"
         ));
     }

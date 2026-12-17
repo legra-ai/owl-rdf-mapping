@@ -1,5 +1,6 @@
 //! RDF lists: class lists, disjointness descriptors, chains and keys.
 use super::{Decoder, allowed, one};
+use crate::DeclarationLookup;
 use crate::encode::{OWL, RDF, iri, subject};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{
@@ -8,7 +9,7 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn next_list_member(
         &mut self,
         tail: &mut Term,

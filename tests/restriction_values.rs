@@ -52,6 +52,7 @@ fn decode(root: &Triple, graph: &Graph<'_>) -> Result<Axiom, ReadError<std::conv
     run(read_axiom(
         root,
         graph,
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))

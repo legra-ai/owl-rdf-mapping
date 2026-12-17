@@ -146,9 +146,53 @@ Nested annotations are reified with blank nodes named in the caller's scope.
 The caller chooses the destination graph; import resolution and axiom
 translation are separate operations.
 
+## Whole-document reverse mapping
+
+`DocumentReader` reverse-maps one ontology document graph (Mapping §3) as a
+pull-based asynchronous stream: each `next().await` yields one
+`DocumentEntry`, the main triple plus either a `DocumentItem` or the typed
+`MappingError` that refused that root. A refusal does not end the stream;
+backend failures and cancellation do. The reader selects main triples
+itself, so callers never guess which triples start an axiom:
+
+- the ontology header (§3.1.2) yields `DocumentItem::Ontology` with the
+  ontology and version IRI, then a `HeaderItem::Import` per `owl:imports` and
+  a `HeaderItem::Annotation` per ontology annotation, including
+  `owl:Annotation`-reified nested annotations. A second ontology header is
+  refused;
+- every other main triple yields `DocumentItem::Axiom`, decoded exactly as
+  `read_axiom` would;
+- triples of blank class expressions, data ranges, lists, inverse property
+  expressions, n-ary axiom nodes and reification descriptors belong to their
+  root and are not reported separately.
+
+Memory is bounded regardless of document size. The reader holds one scan
+cursor, the first ontology subject and the role of the most recent subject,
+and decodes each item under a fresh `Limits` budget. It never collects the
+document or its axioms. The mapping genuinely needs lookups over the
+document graph: declarations, a blank node's role (its outgoing triples,
+streamed once and not retained) and the structure below each root. Those
+lookups go through `RdfRead` and stay inside the one document. Because it
+keeps no set of consumed triples, the reader does not report structural
+triples that no root reaches.
+
+## Declaration context
+
+Typing comes from declarations (§3.1.3). Declarations in the selected
+graph are read from it. Declarations made elsewhere, such as in the imports
+closure, come from a caller-supplied `DeclarationLookup`, which answers
+`declared_kinds` for one IRI at a time. The two sources are united, and a
+conflict between them is refused like a local conflict. Pass
+`DocumentDeclarations` when the document is the whole context. The lookup is
+deliberately minimal. A future ontology registry or pool in
+`owl-structural-model` can implement it over persistent storage, so callers
+need not hold a closure-wide declaration set in memory or layer foreign
+triples under the document.
+
 ## Rooted reverse mapping
 
-`read_axiom` accepts one explicit main triple and an asynchronous `RdfRead`.
+`read_axiom` accepts one explicit main triple, an asynchronous `RdfRead` and a
+`DeclarationLookup`.
 The triple must occur in the selected graph. The reader opens a lazy,
 graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
 retained rows, recursive expansion, query count and cumulative work. Backends

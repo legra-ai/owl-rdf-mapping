@@ -199,6 +199,7 @@ async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys(
         read_axiom(
             annotation_root,
             &graphs["urn:foreign"],
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )
@@ -206,16 +207,29 @@ async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys(
         Ok(Axiom::DataPropertyAssertion { .. })
     ));
     assert!(matches!(
-        read_axiom(&roots[13], &graphs["urn:foreign"], &limits, &cancellation).await,
+        read_axiom(
+            &roots[13],
+            &graphs["urn:foreign"],
+            &owl_rdf_mapping::DocumentDeclarations,
+            &limits,
+            &cancellation
+        )
+        .await,
         Err(ReadError::Mapping(MappingError::Malformed(
             "main triple missing from graph"
         )))
     ));
     let mut recovered = Vec::new();
     for (root, original) in roots.iter().zip(&axioms) {
-        let axiom = read_axiom(root, graph, &limits, &cancellation)
-            .await
-            .unwrap();
+        let axiom = read_axiom(
+            root,
+            graph,
+            &owl_rdf_mapping::DocumentDeclarations,
+            &limits,
+            &cancellation,
+        )
+        .await
+        .unwrap();
         assert_eq!(&axiom, *original);
         recovered.push(axiom);
     }
@@ -266,9 +280,15 @@ async fn document_round_trip_preserves_restrictions_annotations_chains_and_keys(
     let mut decoded_again = Vec::new();
     for root in &roots {
         decoded_again.push(
-            read_axiom(root, graph, &limits, &cancellation)
-                .await
-                .unwrap(),
+            read_axiom(
+                root,
+                graph,
+                &owl_rdf_mapping::DocumentDeclarations,
+                &limits,
+                &cancellation,
+            )
+            .await
+            .unwrap(),
         );
     }
     assert_eq!(reparsed, decoded_again);
@@ -302,14 +322,27 @@ async fn negative_assertions_round_trip_from_owl_xml_through_selected_rdf_graph(
                 Term::Iri(iri("http://www.w3.org/2002/07/owl#ObjectProperty")),
             );
             assert!(matches!(
-                read_axiom(&mapped.root, &graph, &limits, &cancel).await,
+                read_axiom(
+                    &mapped.root,
+                    &graph,
+                    &owl_rdf_mapping::DocumentDeclarations,
+                    &limits,
+                    &cancel
+                )
+                .await,
                 Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
             ));
             graph.insert(typed);
             assert_eq!(
-                read_axiom(&mapped.root, &graph, &limits, &cancel)
-                    .await
-                    .unwrap(),
+                read_axiom(
+                    &mapped.root,
+                    &graph,
+                    &owl_rdf_mapping::DocumentDeclarations,
+                    &limits,
+                    &cancel
+                )
+                .await
+                .unwrap(),
                 *axiom
             );
             count += 1;
@@ -368,7 +401,15 @@ async fn shared_anonymous_individual_survives_xml_to_rdf_and_back() {
     assert_eq!(roots[2].subject(), roots[3].subject());
     for (root, axiom) in roots.iter().zip(parsed) {
         assert_eq!(
-            read_axiom(root, &graph, &limits, &cancel).await.unwrap(),
+            read_axiom(
+                root,
+                &graph,
+                &owl_rdf_mapping::DocumentDeclarations,
+                &limits,
+                &cancel
+            )
+            .await
+            .unwrap(),
             axiom
         );
     }
@@ -427,7 +468,15 @@ async fn data_restrictions_preserve_lexical_literals_and_datatypes_through_rdf()
         && matches!(row.object(), Term::Literal(value) if value.lexical() == "001")));
     for (root, axiom) in roots.iter().zip(expected) {
         assert_eq!(
-            read_axiom(root, &graph, &limits, &cancel).await.unwrap(),
+            read_axiom(
+                root,
+                &graph,
+                &owl_rdf_mapping::DocumentDeclarations,
+                &limits,
+                &cancel
+            )
+            .await
+            .unwrap(),
             axiom
         );
     }

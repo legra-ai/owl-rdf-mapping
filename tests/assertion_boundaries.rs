@@ -31,7 +31,13 @@ fn decode(
         declaration("urn:p", "ObjectProperty"),
         declaration("urn:d", "DatatypeProperty"),
     ]);
-    run(read_axiom(&mapped.root, &Graph::new(rows), limits, token))
+    run(read_axiom(
+        &mapped.root,
+        &Graph::new(rows),
+        &owl_rdf_mapping::DocumentDeclarations,
+        limits,
+        token,
+    ))
 }
 #[test]
 fn data_assertion_literals_preserve_lexical_datatype_and_language_metadata() {
@@ -83,6 +89,7 @@ fn unsupported_data_literal_encodings_are_refused_on_both_directions() {
             run(read_axiom(
                 &root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &Limits::default(),
                 &CancellationToken::default()
             )),

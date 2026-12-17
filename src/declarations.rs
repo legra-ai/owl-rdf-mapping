@@ -1,0 +1,87 @@
+//! Caller-supplied declaration context from outside the selected document.
+use std::future::Future;
+
+use iri_rfc3987::Iri;
+use owl_structural_model::EntityKind;
+
+/// The entity kinds an IRI is declared as: a set of at most six kinds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct DeclaredKinds(u8);
+
+impl DeclaredKinds {
+    /// No declaration.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    /// This set plus `kind`.
+    #[must_use]
+    pub const fn with(self, kind: EntityKind) -> Self {
+        Self(self.0 | Self::bit(kind))
+    }
+
+    /// The union of both sets.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// True when `kind` is declared.
+    #[must_use]
+    pub const fn contains(self, kind: EntityKind) -> bool {
+        self.0 & Self::bit(kind) != 0
+    }
+
+    /// True when no kind is declared.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    const fn bit(kind: EntityKind) -> u8 {
+        match kind {
+            EntityKind::Class => 1,
+            EntityKind::ObjectProperty => 2,
+            EntityKind::DataProperty => 4,
+            EntityKind::AnnotationProperty => 8,
+            EntityKind::NamedIndividual => 16,
+            EntityKind::Datatype => 32,
+        }
+    }
+}
+
+impl FromIterator<EntityKind> for DeclaredKinds {
+    fn from_iter<T: IntoIterator<Item = EntityKind>>(iter: T) -> Self {
+        iter.into_iter().fold(Self::empty(), Self::with)
+    }
+}
+
+/// Asynchronous lookup of declarations made outside the selected document,
+/// typically in its imports closure.
+///
+/// The reverse mapping types properties, classes and datatypes from their
+/// declarations (Mapping §3.1.3 and §3.2). Declarations in the selected
+/// document graph are read from that graph; this lookup supplies the rest,
+/// one IRI at a time, so no caller has to materialize a closure-wide set or
+/// layer foreign triples under the document. The result for an IRI is the
+/// union of both sources. A future ontology registry or pool can implement
+/// this trait over persistent storage. `E` is the graph reader's error type,
+/// so lookup failures surface as `ReadError::Access`.
+pub trait DeclarationLookup<E> {
+    /// The kinds `entity` is declared as outside the document.
+    fn declared_kinds(
+        &self,
+        entity: &Iri<String>,
+    ) -> impl Future<Output = Result<DeclaredKinds, E>>;
+}
+
+/// No declaration context beyond the selected document itself.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DocumentDeclarations;
+
+impl<E> DeclarationLookup<E> for DocumentDeclarations {
+    async fn declared_kinds(&self, _entity: &Iri<String>) -> Result<DeclaredKinds, E> {
+        Ok(DeclaredKinds::empty())
+    }
+}

@@ -1,4 +1,5 @@
 //! Positive assertion typing and the non-injective RDF inverse normalization.
+use crate::DeclarationLookup;
 use crate::decode::{Decoder, one, optional};
 use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
@@ -160,7 +161,7 @@ pub(crate) fn object_property_characteristic(
     })
 }
 
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(crate) async fn negative_assertion(&mut self) -> Result<Axiom, ReadError<R::Error>> {
         let node = self.main.subject();
         if !matches!(node, Subject::BlankNode(_)) {

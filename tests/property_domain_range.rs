@@ -87,6 +87,7 @@ fn complex_object_range_preserves_inverse_property_and_class_expression() {
         support::run(owl_rdf_mapping::read_axiom(
             &mapped.root,
             &support::Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         ))
@@ -120,6 +121,7 @@ fn decodes_named_object_domains_and_ranges_with_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -146,6 +148,7 @@ fn refuses_wrong_property_typing_and_datatype_classes() {
         let error = run(read_axiom(
             &root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default(),
         ))
@@ -169,6 +172,7 @@ fn refuses_wrong_property_typing_and_datatype_classes() {
         run(read_axiom(
             &root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -234,6 +238,7 @@ fn inverse_object_property_schema_round_trips_the_operand_and_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows.clone()),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -242,7 +247,7 @@ fn inverse_object_property_schema_round_trips_the_operand_and_annotations() {
         );
         rows.push(declaration("urn:property", "DatatypeProperty"));
         assert!(matches!(
-            run(read_axiom(&mapped.root, &Graph::new(rows), &limits, &cancel)),
+            run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
             Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:property"
         ));
     }

@@ -32,6 +32,7 @@ fn decode(root: &Triple, rows: Vec<Triple>) -> Result<Axiom, ReadError<std::conv
     run(read_axiom(
         root,
         &Graph::new(rows),
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))

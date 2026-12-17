@@ -76,6 +76,7 @@ fn qualified_and_unqualified_object_cardinality_use_w3c_rdf_shapes() {
             run(read_axiom(
                 &output.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancellation
             ))
@@ -115,6 +116,7 @@ fn reverse_cardinality_checks_the_literal_value_and_restriction_shape() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows.to_vec()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation,
         ))

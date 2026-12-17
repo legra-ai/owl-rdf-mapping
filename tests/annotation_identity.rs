@@ -66,6 +66,7 @@ fn exact_duplicate_annotations_do_not_create_ambiguous_descriptors() {
     let decoded = run(read_axiom(
         &result.root,
         &Graph::new(result.triples),
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))

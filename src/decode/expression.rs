@@ -1,11 +1,12 @@
 //! Recursive class expressions: constructors and restrictions.
 use super::{Decoder, allowed, nonnegative_integer, one, optional};
+use crate::DeclarationLookup;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
 use crate::{MappingError, RdfRead, ReadError};
 use owl_structural_model::{ClassExpression, DataRange, ObjectPropertyExpression, VocabularyTerm};
 use rdf_structural_model::{Subject, Term, Triple};
 
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn class_constructor(
         &mut self,
         rows: &[Triple],

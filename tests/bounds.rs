@@ -59,7 +59,13 @@ fn each_reverse_budget_accepts_exact_threshold_and_rejects_one_less() {
         let succeeds = |n| {
             let mut limits = Limits::default();
             set(&mut limits, which, n);
-            run(read_axiom(&root, &g, &limits, &token))
+            run(read_axiom(
+                &root,
+                &g,
+                &owl_rdf_mapping::DocumentDeclarations,
+                &limits,
+                &token,
+            ))
         };
         let mut upper = 1;
         while succeeds(upper).is_err() {
@@ -196,7 +202,13 @@ fn dropping_pending_read_releases_cursor_and_does_not_poll_again() {
     let limits = Limits::default();
     let token = CancellationToken::default();
     {
-        let mut future = pin!(read_axiom(&root, &graph, &limits, &token));
+        let mut future = pin!(read_axiom(
+            &root,
+            &graph,
+            &owl_rdf_mapping::DocumentDeclarations,
+            &limits,
+            &token
+        ));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(matches!(future.as_mut().poll(&mut cx), Poll::Pending));
         assert_eq!(graph.polls.get(), 1);
@@ -227,6 +239,7 @@ fn backend_error_retains_original_type() {
         run(read_axiom(
             &root,
             &Failing,
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -241,6 +254,7 @@ fn identical_backend_rows_are_not_distinct_value_ambiguity() {
         run(read_axiom(
             &root,
             &g,
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         ))
@@ -274,6 +288,7 @@ fn unknown_annotation_predicate_is_not_silently_discarded() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -326,6 +341,7 @@ fn missing_or_multiple_descriptor_metadata_is_rejected() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &Limits::default(),
                 &CancellationToken::default()
             ))

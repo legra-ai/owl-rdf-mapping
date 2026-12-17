@@ -1,10 +1,11 @@
 //! Checked OWL axiom and nested annotation reification.
 use super::{Decoder, one};
+use crate::DeclarationLookup;
 use crate::encode::{OWL, RDF, iri, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term, Triple};
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(crate) fn annotations<'a>(
         &'a mut self,
         base: &'a Triple,

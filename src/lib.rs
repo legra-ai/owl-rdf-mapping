@@ -205,4 +205,10 @@ mod preflight;
 
 mod reserved;
 
+mod declarations;
+pub use declarations::{DeclarationLookup, DeclaredKinds, DocumentDeclarations};
+
+mod document;
+pub use document::{DocumentEntry, DocumentItem, DocumentReader};
+
 mod assertions;

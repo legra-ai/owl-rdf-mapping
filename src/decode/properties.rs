@@ -1,5 +1,6 @@
 //! Object-property typing, subproperties, domains and ranges.
 use super::Decoder;
+use crate::DeclarationLookup;
 use crate::encode::term;
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
@@ -8,7 +9,7 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn object_property(
         &mut self,
         property: &Iri<String>,

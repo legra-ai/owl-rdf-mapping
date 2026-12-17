@@ -55,6 +55,7 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows.clone()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         ))
@@ -72,6 +73,7 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
         run(read_axiom(
             &mapped.root,
             &Graph::new(competing),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),
@@ -89,6 +91,7 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows.clone()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limited,
             &cancellation
         )),
@@ -105,6 +108,7 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),

@@ -5,15 +5,18 @@
 //! requires exactly one value for structural fields, so a node can only be
 //! judged once all of its edges are known. Membership questions (typing,
 //! descriptor discovery) stream instead and retain nothing.
+use crate::DeclarationLookup;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use crate::bounded::Budget;
 use crate::{MappingError, Pattern, RdfRead, ReadError, TripleCursor};
 
-pub(crate) struct Decoder<'a, R: RdfRead> {
+pub(crate) struct Decoder<'a, R: RdfRead, D> {
     pub main: &'a Triple,
     pub reader: &'a R,
+    /// Declarations made outside the selected graph.
+    pub declarations: &'a D,
     pub budget: Budget<'a>,
 }
 
@@ -41,7 +44,7 @@ impl<'a, R: RdfRead> RowStream<'a, R> {
     }
 }
 
-impl<'a, R: RdfRead> Decoder<'a, R> {
+impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// Open a lazy cursor; the query is charged to the budget.
     pub(super) async fn stream(
         &mut self,
@@ -79,18 +82,34 @@ impl<'a, R: RdfRead> Decoder<'a, R> {
         Ok(stream.next(&mut self.budget).await?.is_some())
     }
 
-    /// Probe one exact `rdf:type` statement without retaining the entity's types.
+    /// Probe one exact `rdf:type` statement without retaining the entity's
+    /// types. A declaration type is also answered by the caller's
+    /// declaration lookup, for declarations made outside the graph.
     pub(crate) async fn has_type(
         &mut self,
         entity: &Iri<String>,
         class: Iri<String>,
     ) -> Result<bool, ReadError<R::Error>> {
-        self.contains(Pattern {
-            subject: Some(Subject::Iri(entity.clone())),
-            predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
-            object: Some(Term::Iri(class)),
-        })
-        .await
+        let kind = crate::assertions::declaration_kind(&class);
+        if self
+            .contains(Pattern {
+                subject: Some(Subject::Iri(entity.clone())),
+                predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
+                object: Some(Term::Iri(class)),
+            })
+            .await?
+        {
+            return Ok(true);
+        }
+        let Some(kind) = kind else { return Ok(false) };
+        self.budget.query()?;
+        let external = self
+            .declarations
+            .declared_kinds(entity)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        Ok(external.contains(kind))
     }
 
     /// The complete outgoing edge set of one structural node, minus the root.

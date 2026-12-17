@@ -35,6 +35,7 @@ fn decode(root: &Triple, graph: &Graph<'_>) -> Result<Axiom, ReadError<std::conv
     run(read_axiom(
         root,
         graph,
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))
@@ -332,7 +333,13 @@ fn cancellation_after_partial_ready_reads_is_terminal() {
     let token = CancellationToken::default();
     g.cancellation = Some((&token, 3));
     assert_eq!(
-        error(run(read_axiom(&root, &g, &Limits::default(), &token))),
+        error(run(read_axiom(
+            &root,
+            &g,
+            &owl_rdf_mapping::DocumentDeclarations,
+            &Limits::default(),
+            &token
+        ))),
         MappingError::Cancelled
     );
     assert_eq!(g.polls.get(), 3);

@@ -3,6 +3,7 @@ mod annotations;
 mod data_range;
 mod decoder;
 mod expression;
+mod header;
 mod lists;
 mod properties;
 mod read;

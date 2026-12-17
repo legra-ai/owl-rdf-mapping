@@ -1,5 +1,6 @@
 //! Named datatypes and recursive data ranges.
 use super::{Decoder, allowed, one, optional};
+use crate::DeclarationLookup;
 use crate::encode::{OWL, RDF, RDFS, iri, subject, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
@@ -8,7 +9,7 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead> Decoder<'_, R> {
+impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     /// True when the named resource is a datatype: a built-in OWL 2
     /// datatype, `rdfs:Literal`, or a resource typed `rdfs:Datatype`.
     async fn is_datatype(&mut self, name: &Iri<String>) -> Result<bool, ReadError<R::Error>> {
