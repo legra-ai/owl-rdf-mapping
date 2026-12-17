@@ -111,7 +111,10 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         .await
     }
 
-    /// The complete outgoing edge set of one structural node, minus the root.
+    /// The complete outgoing edge set of one structural node, minus the root
+    /// and minus the node's own axioms (Table 16: a blank class expression
+    /// may be the subject of `rdfs:subClassOf`, `owl:disjointWith`, ...),
+    /// which are separate main triples.
     pub(crate) async fn outgoing(
         &mut self,
         node: &Subject,
@@ -122,7 +125,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
                 ..Pattern::default()
             })
             .await?;
-        rows.retain(|row| row != self.main);
+        rows.retain(|row| row != self.main && !crate::encode::axiom_predicate(row.predicate()));
         Ok(rows)
     }
 }

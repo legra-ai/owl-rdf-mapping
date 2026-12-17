@@ -31,6 +31,27 @@ pub(super) fn annotation_term(value: &AnnotationValue) -> Term {
         AnnotationValue::AnonymousIndividual(v) => Term::BlankNode(v.clone()),
     }
 }
+/// Mapping §3.2.5 Table 16: predicates whose triple is an axiom even when
+/// its subject is a blank class expression, data range or property
+/// expression. Such an edge is never part of the subject's structure.
+pub(crate) fn axiom_predicate(p: &Iri<String>) -> bool {
+    Name::any(
+        &[
+            name(RDFS, "subClassOf"),
+            name(OWL, "equivalentClass"),
+            name(OWL, "disjointWith"),
+            name(OWL, "disjointUnionOf"),
+            name(RDFS, "subPropertyOf"),
+            name(RDFS, "domain"),
+            name(RDFS, "range"),
+            name(OWL, "propertyChainAxiom"),
+            name(OWL, "hasKey"),
+            name(OWL, "equivalentProperty"),
+            name(OWL, "propertyDisjointWith"),
+        ],
+        p,
+    )
+}
 pub(crate) fn structural_predicate(p: &Iri<String>) -> bool {
     Name::any(
         &[

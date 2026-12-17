@@ -5,6 +5,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod class_axioms;
 mod document;
 mod table15;
 mod table18;
