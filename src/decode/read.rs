@@ -1,4 +1,5 @@
 //! The public rooted reverse-mapping entry point.
+use super::relations::{IndividualRelation, PropertyRelation};
 use super::{Decoder, object_property_schema};
 use crate::bounded::Budget;
 use crate::encode::{OWL, RDF, RDFS, iri, term};
@@ -70,7 +71,20 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         {
             return decoder.all_disjoint_classes().await;
         }
-        let axiom = if root.predicate() == &iri(OWL, "disjointWith") {
+        if root.predicate() == &iri(RDF, "type")
+            && [iri(OWL, "AllDisjointProperties"), iri(OWL, "AllDifferent")]
+                .iter()
+                .any(|kind| root.object() == &Term::Iri(kind.clone()))
+        {
+            return decoder.nary_relation().await;
+        }
+        let axiom = if root.predicate() == &iri(OWL, "inverseOf") {
+            decoder.inverse_properties().await?
+        } else if let Some(relation) = PropertyRelation::of(root.predicate()) {
+            decoder.property_relation(relation).await?
+        } else if let Some(relation) = IndividualRelation::of(root.predicate()) {
+            decoder.individual_relation(relation)?
+        } else if root.predicate() == &iri(OWL, "disjointWith") {
             let left = decoder
                 .expression(term(root.subject()), 1, &mut Vec::new())
                 .await?;

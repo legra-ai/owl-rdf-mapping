@@ -28,6 +28,7 @@ xsd-datatypes = "0.1.0-alpha.5"
 [dev-dependencies]
 horned-owl = "7.1.0"
 horned-pretty-rdf = "2.0.4"
+owl-functional-codec = "0.0.3"
 oxrdf = "0.3.0"
 oxrdfio = "0.2.0"
 tempfile = "3"
