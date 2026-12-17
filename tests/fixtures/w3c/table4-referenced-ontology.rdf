@@ -1,0 +1,19 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:t="urn:table4#"
+    xml:base="urn:table4" >
+    <!-- The header shape of the WebOnt wine ontology: its prior version is
+         itself typed owl:Ontology. urn:table4-other is linked through an
+         ontology property the document declares. -->
+    <owl:Ontology rdf:about="urn:table4">
+        <owl:priorVersion>
+            <owl:Ontology rdf:about="urn:table4-prior"/>
+        </owl:priorVersion>
+        <t:link>
+            <owl:Ontology rdf:about="urn:table4-other"/>
+        </t:link>
+    </owl:Ontology>
+    <owl:OntologyProperty rdf:about="urn:table4#link"/>
+    <owl:Class rdf:about="urn:table4#C"/>
+</rdf:RDF>

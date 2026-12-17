@@ -111,7 +111,12 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 let property = if let Term::Iri(name) = property {
                     use crate::assertions::PropertyKind;
                     self.budget.node(depth + 1)?;
-                    match self.property_kind(name).await? {
+                    let expected = match (on_class, on_data_range) {
+                        (Some(_), _) => crate::ExpectedProperty::Object,
+                        (None, Some(_)) => crate::ExpectedProperty::Data,
+                        (None, None) => crate::ExpectedProperty::ObjectOrData,
+                    };
+                    match self.property_kind(name, expected).await? {
                         PropertyKind::Data if on_class.is_none() => {
                             let range = match on_data_range {
                                 Some(range) => self.data_range(range, depth + 1, path).await?,
@@ -140,7 +145,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                         PropertyKind::Object if on_data_range.is_none() => {
                             ObjectPropertyExpression::named(name.clone())
                         }
-                        _ => return Err(MappingError::PropertyTyping(name.to_string()).into()),
+                        _ => return Err(MappingError::property_typing(expected, name).into()),
                     }
                 } else {
                     if on_data_range.is_some() {
@@ -204,7 +209,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             let typed_property =
                 if let (Some((filler, existential)), Term::Iri(name)) = (quantifier, property) {
                     self.budget.node(depth + 1)?;
-                    match self.property_kind(name).await? {
+                    match self
+                        .property_kind(name, crate::ExpectedProperty::ObjectOrData)
+                        .await?
+                    {
                         crate::assertions::PropertyKind::Data => {
                             let expression = self
                                 .data_quantifier(vec![name.clone()], filler, existential, depth + 1)
@@ -216,7 +224,11 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                             Some(ObjectPropertyExpression::named(name.clone()))
                         }
                         crate::assertions::PropertyKind::Annotation => {
-                            return Err(MappingError::PropertyTyping(name.to_string()).into());
+                            return Err(MappingError::property_typing(
+                                crate::ExpectedProperty::ObjectOrData,
+                                name,
+                            )
+                            .into());
                         }
                     }
                 } else {
@@ -230,13 +242,20 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                         MappingError::Malformed("data restriction property must be IRI").into(),
                     );
                 };
-                match self.property_kind(property).await? {
+                match self
+                    .property_kind(property, crate::ExpectedProperty::Data)
+                    .await?
+                {
                     PropertyKind::Data => {}
                     PropertyKind::Object => {
                         return Err(MappingError::Malformed("individual resource required").into());
                     }
                     PropertyKind::Annotation => {
-                        return Err(MappingError::PropertyTyping(property.to_string()).into());
+                        return Err(MappingError::property_typing(
+                            crate::ExpectedProperty::Data,
+                            property,
+                        )
+                        .into());
                     }
                 }
                 self.budget.node(depth + 1)?;

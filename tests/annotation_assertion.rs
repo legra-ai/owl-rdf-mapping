@@ -62,7 +62,7 @@ fn maps_standalone_annotations_with_connected_nested_annotations() {
         };
         assert!(matches!(
             read(rows.clone(), &limits),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+            Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
         ));
         rows.push(declaration("urn:annotation", "AnnotationProperty"));
         assert_eq!(read(rows.clone(), &limits).unwrap(), axiom);
@@ -79,7 +79,7 @@ fn maps_standalone_annotations_with_connected_nested_annotations() {
         rows.push(declaration("urn:annotation", "DatatypeProperty"));
         assert!(matches!(
             read(rows, &limits),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+            Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
         ));
     }
 }

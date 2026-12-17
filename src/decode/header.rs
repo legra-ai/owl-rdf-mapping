@@ -63,7 +63,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         }
         if predicate != name(RDF, "type")
             && matches!(
-                self.property_kind(predicate).await,
+                self.property_kind(predicate, crate::ExpectedProperty::Annotation)
+                    .await,
                 Ok(PropertyKind::Annotation)
             )
         {

@@ -65,7 +65,7 @@ fn mixed_key_round_trips_with_authoritative_property_types() {
     rows.push(declaration("urn:code", "ObjectProperty"));
     assert!(matches!(
         run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
-        Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:code"
+        Err(ReadError::Mapping(MappingError::PropertyTyping { property, .. })) if property == "urn:code"
     ));
 }
 

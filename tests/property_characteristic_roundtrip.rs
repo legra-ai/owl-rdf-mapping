@@ -110,7 +110,10 @@ fn reverse_refuses_untyped_conflicting_or_wrong_property_kinds() {
         ))
         .unwrap_err();
         assert!(
-            matches!(error, ReadError::Mapping(MappingError::PropertyTyping(_))),
+            matches!(
+                error,
+                ReadError::Mapping(MappingError::PropertyTyping { .. })
+            ),
             "{error:?}"
         );
     }
@@ -187,7 +190,7 @@ fn inverse_object_characteristics_round_trip_through_expression_nodes() {
                 &limits,
                 &cancel
             )),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+            Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
         ));
     }
 }

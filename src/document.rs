@@ -1,4 +1,5 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
+mod referenced;
 mod role;
 
 use crate::bounded::Budget;
@@ -7,6 +8,7 @@ use crate::encode::name;
 use crate::encode::{OWL, RDF, iri_ref, term_ref};
 use crate::implied::AddedDeclaration;
 use crate::redundant::RedundantType;
+use referenced::OntologyReference;
 use role::{Evidence, Role, Selection};
 
 use crate::{
@@ -263,11 +265,11 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 .await
                 .map_err(ReadError::Access)?;
             let found = cursor.next().await.map_err(ReadError::Access)?;
-            return Ok(if found.is_some() {
-                Role::Ontology
+            return if found.is_some() {
+                Self::ontology_role(graph, limits, cancellation, subject).await
             } else {
-                Role::Resource
-            });
+                Ok(Role::Resource)
+            };
         }
         let mut cursor = graph
             .query(
@@ -285,10 +287,31 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 return Err(MappingError::Cancelled.into());
             }
             if row.predicate() == name(RDF, "type") && row.object() == term_ref(OWL, "Ontology") {
-                return Ok(Role::Ontology);
+                drop(cursor);
+                return Self::ontology_role(graph, limits, cancellation, subject).await;
             }
             evidence.observe(&row);
         }
         Ok(evidence.role())
+    }
+
+    /// Mapping §3.1.2 Table 4: a subject typed `owl:Ontology` is a header
+    /// unless another ontology names it through an ontology property.
+    async fn ontology_role(
+        graph: &R,
+        limits: &Limits,
+        cancellation: &CancellationToken,
+        subject: &Subject,
+    ) -> Result<Role, ReadError<R::Error>> {
+        Ok(
+            if OntologyReference::new(graph, limits, cancellation)
+                .is_referenced(subject)
+                .await?
+            {
+                Role::ReferencedOntology
+            } else {
+                Role::Ontology
+            },
+        )
     }
 }

@@ -331,7 +331,7 @@ async fn negative_assertions_round_trip_from_owl_xml_through_selected_rdf_graph(
                     &cancel
                 )
                 .await,
-                Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+                Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
             ));
             graph.insert(typed);
             assert_eq!(
