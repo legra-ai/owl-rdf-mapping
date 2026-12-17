@@ -125,15 +125,20 @@ async fn map(destination: &mut Destination) -> Result<Triple, Box<dyn std::error
 }
 ```
 
-## Ontology identity and direct imports
+## Ontology header
 
-`map_ontology_header` produces the ontology type, optional version IRI, and
-one import triple per direct import specified by Table 1. A named or versioned
-ontology uses its ontology IRI as the subject. Callers supply a fresh scoped
-blank node for an anonymous ontology. The caller chooses the destination graph
-and pulls import triples one at a time after the identity triples. Import
-resolution, header annotations and full ontology translation are separate
-operations.
+`OntologyHeader::try_new` binds an ontology identity to its RDF subject: a
+named or versioned ontology uses its ontology IRI, and callers supply a fresh
+scoped blank node for an anonymous ontology. `OntologyHeader::emit` is
+asynchronous and sink-based. It writes the ontology type and optional version
+IRI, then pulls a `HeaderItems` stream of direct imports and ontology
+annotations one item at a time. Each triple is awaited into the `TripleSink`
+before the next is formed, and the next item is pulled only after the previous
+item's triples were accepted. Every item is validated and charged against a
+fresh `Limits` budget, so a header of any length streams in bounded memory.
+Nested annotations are reified with blank nodes named in the caller's scope.
+The caller chooses the destination graph; import resolution and axiom
+translation are separate operations.
 
 ## Rooted reverse mapping
 

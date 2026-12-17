@@ -465,6 +465,21 @@ pub(crate) fn validate(
     Ok(())
 }
 
+/// Validate one ontology header annotation before any triple is emitted.
+pub(crate) fn validate_annotation(
+    annotation: &Annotation,
+    scope: &Iri<String>,
+    limits: &Limits,
+    cancel: &CancellationToken,
+) -> Result<(), MappingError> {
+    let mut input = Input {
+        budget: Budget::new(limits, cancel)?,
+        bytes: 0,
+    };
+    input.iri(scope)?;
+    input.annotation(annotation, 1)
+}
+
 pub(crate) fn check_literal(value: &Literal) -> Result<(), MappingError> {
     if value.metadata().datatype().as_str()
         == "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral"
