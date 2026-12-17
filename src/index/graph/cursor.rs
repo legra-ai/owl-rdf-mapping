@@ -4,9 +4,9 @@ use rdf_structural_model::{Subject, Term, Triple};
 
 use super::IndexedReadError;
 use super::scan::HeaderFirstScan;
+use crate::TripleCursor;
 use crate::bounded::{blank_bytes, literal_bytes};
 use crate::index::{IndexEdge, IndexEntry, QuadIndex};
-use crate::{Pattern, TripleCursor};
 
 /// Which stored edges a cursor reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +39,12 @@ impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
 }
 
 /// Rows of one [`crate::Pattern`] pulled one entry at a time.
+///
+/// The index seek answers the pattern exactly (`QuadIndex::outgoing`,
+/// `QuadIndex::backlinks` or the full scan), so the cursor keeps no copy of
+/// it and checks only the term bound.
 pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
     entries: EntrySource<'a, I>,
-    pattern: Pattern,
     filter: EdgeFilter,
     max_term_bytes: usize,
 }
@@ -49,13 +52,11 @@ pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
 impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
     pub(super) fn new(
         entries: EntrySource<'a, I>,
-        pattern: Pattern,
         filter: EdgeFilter,
         max_term_bytes: usize,
     ) -> Self {
         Self {
             entries,
-            pattern,
             filter,
             max_term_bytes,
         }
@@ -99,9 +100,6 @@ impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
             let Some(row) = self.row(entry) else {
                 continue;
             };
-            if !self.pattern.matches(&row) {
-                continue;
-            }
             if !self.within_bound(&row) {
                 return Err(IndexedReadError::TermTooLarge {
                     limit: self.max_term_bytes,

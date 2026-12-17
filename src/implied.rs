@@ -1,6 +1,6 @@
 //! Mapping §3.1.2 Table 6: the declaration an OWL 1 DL characteristic type
 //! adds to the graph beside itself.
-use crate::encode::{OWL, RDF, iri, name};
+use crate::encode::{OWL, RDF, iri, iri_ref, name};
 use crate::reserved::ImpliedDeclaration;
 use crate::{Limits, Pattern, RdfRead, ReadError, TripleCursor};
 use owl_structural_model::{Axiom, Entity, EntityKind};
@@ -32,10 +32,11 @@ impl AddedDeclaration {
             ImpliedDeclaration::earlier_types(class, EntityKind::ObjectProperty),
         );
         for other in present {
+            let other = Term::Iri(other);
             let pattern = Pattern {
-                subject: Some(triple.subject().clone()),
-                predicate: Some(iri(RDF, "type")),
-                object: Some(Term::Iri(other)),
+                subject: Some(triple.subject()),
+                predicate: Some(iri_ref(RDF, "type")),
+                object: Some(&other),
             };
             let mut cursor = graph
                 .query(pattern, limits.max_term_bytes)

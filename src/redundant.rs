@@ -1,6 +1,6 @@
 //! Mapping §3.1.2 Table 5: triples that OWL 1 DL documents carry beside
 //! the triple that matters, removed before the graph is parsed.
-use crate::encode::{OWL, RDF, RDFS, iri, name};
+use crate::encode::{OWL, RDF, RDFS, iri, iri_ref, name};
 use crate::{Limits, Pattern, RdfRead, ReadError, TripleCursor};
 use rdf_structural_model::{Term, Triple};
 
@@ -119,9 +119,9 @@ impl RedundantType {
         };
         for companion in kind.companions() {
             let pattern = Pattern {
-                subject: Some(triple.subject().clone()),
-                predicate: Some(iri(RDF, "type")),
-                object: Some(companion),
+                subject: Some(triple.subject()),
+                predicate: Some(iri_ref(RDF, "type")),
+                object: Some(&companion),
             };
             let mut cursor = graph
                 .query(pattern, limits.max_term_bytes)

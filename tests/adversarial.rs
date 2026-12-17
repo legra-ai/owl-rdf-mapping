@@ -2,7 +2,8 @@
 mod support;
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, read_axiom,
+    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError,
+    TripleCursor, read_axiom,
 };
 use owl_structural_model::{
     Axiom, ClassExpression, ObjectPropertyChain, ObjectPropertyExpression,
@@ -52,7 +53,7 @@ fn ready<F: Future>(future: F) -> F::Output {
 struct Graph(Vec<Triple>);
 struct Cursor<'a> {
     graph: &'a [Triple],
-    pattern: Pattern,
+    pattern: OwnedPattern,
     offset: usize,
 }
 impl TripleCursor for Cursor<'_> {
@@ -72,12 +73,12 @@ impl RdfRead for Graph {
     type Cursor<'a> = Cursor<'a>;
     async fn query(
         &self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
         _max_term_bytes: usize,
     ) -> Result<Self::Cursor<'_>, Self::Error> {
         Ok(Cursor {
             graph: &self.0,
-            pattern,
+            pattern: pattern.owned(),
             offset: 0,
         })
     }

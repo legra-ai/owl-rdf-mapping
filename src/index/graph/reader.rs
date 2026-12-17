@@ -45,23 +45,22 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
 
     async fn query(
         &self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
         max_term_bytes: usize,
     ) -> Result<Self::Cursor<'_>, Self::Error> {
-        let (entries, filter) = match (&pattern.subject, &pattern.predicate, &pattern.object) {
+        let (entries, filter) = match (pattern.subject, pattern.predicate, pattern.object) {
             (None, None, None) => {
                 let scan = Box::new(HeaderFirstScan::new(self.index, self.graph.clone()));
                 let source = EntrySource::Scan(scan);
                 return Ok(IndexedCursor::new(
                     source,
-                    pattern,
                     EdgeFilter::Outgoing,
                     max_term_bytes,
                 ));
             }
             (Some(subject), predicate, object) => (
                 self.index
-                    .outgoing(&self.graph, subject, predicate.as_ref(), object.as_ref())
+                    .outgoing(&self.graph, subject, predicate, object)
                     .await,
                 EdgeFilter::Outgoing,
             ),
@@ -79,6 +78,6 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
             _ => return Err(IndexedReadError::UnindexedPattern),
         };
         let entries = EntrySource::Stream(entries.map_err(IndexedReadError::Index)?);
-        Ok(IndexedCursor::new(entries, pattern, filter, max_term_bytes))
+        Ok(IndexedCursor::new(entries, filter, max_term_bytes))
     }
 }

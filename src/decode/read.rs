@@ -53,9 +53,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         let root = self.main;
         let exists = self
             .contains(Pattern {
-                subject: Some(root.subject().clone()),
-                predicate: Some(root.predicate().clone()),
-                object: Some(root.object().clone()),
+                subject: Some(root.subject()),
+                predicate: Some(root.predicate()),
+                object: Some(root.object()),
             })
             .await?;
         if !exists {

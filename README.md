@@ -220,7 +220,9 @@ graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
 retained rows, recursive expansion, query count and cumulative work. Backends
 must enforce the supplied maximum term-content size before allocating returned
 owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
-resources when a pending future/cursor is dropped. Implementing `query` by first
+resources when a pending future/cursor is dropped. A `Pattern` borrows its
+bound terms, so a probe clones nothing; a cursor that must keep it past
+`query` takes `Pattern::owned` (an `OwnedPattern`). Implementing `query` by first
 collecting a whole graph violates this contract.
 
 Object/data restrictions have overlapping RDF shapes. A literal `owl:hasValue`

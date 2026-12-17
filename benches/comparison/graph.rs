@@ -11,7 +11,7 @@ use std::{
 };
 
 use hashbrown::HashTable;
-use owl_rdf_mapping::{Pattern, RdfRead, TripleCursor};
+use owl_rdf_mapping::{OwnedPattern, Pattern, RdfRead, TripleCursor};
 use rdf_structural_model::{Subject, Term, Triple};
 
 /// Interned triples with subject and object indexes into them.
@@ -101,7 +101,7 @@ impl Graph {
     }
 
     /// Whether row `position` matches `pattern`, comparing interned terms.
-    fn matches(&self, position: usize, pattern: &Pattern) -> bool {
+    fn matches(&self, position: usize, pattern: &OwnedPattern) -> bool {
         let [subject, predicate, object] = self.rows[position];
         pattern
             .subject
@@ -133,7 +133,7 @@ impl Graph {
 
     /// The rows a pattern can match: one index range when it binds the
     /// subject or object, else every row (the document reader's scan).
-    fn candidates(&self, pattern: &Pattern) -> Candidates<'_> {
+    fn candidates(&self, pattern: &OwnedPattern) -> Candidates<'_> {
         let (index, column, term) = match (&pattern.subject, &pattern.object) {
             (Some(subject), _) => (&self.by_subject, 0, subject_term(subject)),
             (None, Some(object)) => (&self.by_object, 2, object.clone()),
@@ -169,7 +169,7 @@ impl Iterator for Candidates<'_> {
 /// The matching rows among the candidates.
 pub struct Cursor<'a> {
     graph: &'a Graph,
-    pattern: Pattern,
+    pattern: OwnedPattern,
     positions: Candidates<'a>,
 }
 
@@ -190,7 +190,8 @@ impl RdfRead for Graph {
     type Error = Infallible;
     type Cursor<'a> = Cursor<'a>;
 
-    async fn query(&self, pattern: Pattern, _: usize) -> Result<Self::Cursor<'_>, Self::Error> {
+    async fn query(&self, pattern: Pattern<'_>, _: usize) -> Result<Self::Cursor<'_>, Self::Error> {
+        let pattern = pattern.owned();
         let positions = self.candidates(&pattern);
         Ok(Cursor {
             graph: self,

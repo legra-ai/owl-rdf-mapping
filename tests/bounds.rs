@@ -187,7 +187,7 @@ impl TripleCursor for PendingCursor<'_> {
 impl RdfRead for PendingGraph {
     type Error = Infallible;
     type Cursor<'a> = PendingCursor<'a>;
-    async fn query(&self, _p: Pattern, _max: usize) -> Result<Self::Cursor<'_>, Self::Error> {
+    async fn query(&self, _p: Pattern<'_>, _max: usize) -> Result<Self::Cursor<'_>, Self::Error> {
         Ok(PendingCursor(self))
     }
 }
@@ -227,7 +227,7 @@ impl TripleCursor for Failing {
 impl RdfRead for Failing {
     type Error = BackendFailure;
     type Cursor<'a> = Failing;
-    async fn query(&self, _p: Pattern, _max: usize) -> Result<Self::Cursor<'_>, Self::Error> {
+    async fn query(&self, _p: Pattern<'_>, _max: usize) -> Result<Self::Cursor<'_>, Self::Error> {
         Ok(Failing)
     }
 }
