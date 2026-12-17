@@ -1,9 +1,9 @@
 //! N-ary relation axioms (Mapping Table 1): the pairwise main-triple chain of
-//! the equivalence axioms, and the `owl:members` descriptors of
+//! the equivalence axioms (classes, properties, individuals), and the `owl:members` descriptors of
 //! `owl:AllDifferent` and `owl:AllDisjointProperties`. Operands are encoded one at a time, immediately before
 //! the main triple that first names them; nothing is buffered.
 use iri_rfc3987::Iri;
-use owl_structural_model::{Annotation, Individual, ObjectPropertyExpression};
+use owl_structural_model::{Annotation, ClassExpression, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{Term, Triple};
 
 use super::encoder::Encoder;
@@ -20,6 +20,8 @@ pub(super) enum RelationOperands<'a> {
     ObjectProperties(&'a [ObjectPropertyExpression]),
     /// Data properties of a property relation.
     DataProperties(&'a [Iri<String>]),
+    /// Class expressions of `EquivalentClasses`.
+    Classes(&'a [ClassExpression]),
 }
 
 impl RelationOperands<'_> {
@@ -29,15 +31,16 @@ impl RelationOperands<'_> {
             Self::Individuals(operands) => operands.len(),
             Self::ObjectProperties(operands) => operands.len(),
             Self::DataProperties(operands) => operands.len(),
+            Self::Classes(operands) => operands.len(),
         }
     }
 
-    /// Whether operands translate to fresh structure (inverse property
-    /// expressions). Such a blank node may be the object of at most one
-    /// triple (Mapping §3), so an operand shared by two pairwise main
-    /// triples is translated once for each.
+    /// Whether operands translate to fresh structure (anonymous class or
+    /// inverse property expressions). Such a blank node may be the object of
+    /// at most one triple (Mapping §3), so an operand shared by two pairwise
+    /// main triples is translated once for each.
     fn translates_to_structure(self) -> bool {
-        matches!(self, Self::ObjectProperties(_))
+        matches!(self, Self::ObjectProperties(_) | Self::Classes(_))
     }
 }
 
@@ -49,15 +52,22 @@ impl<S: TripleSink> Encoder<'_, S> {
         index: usize,
         depth: usize,
     ) -> Result<Term, ReadError<S::Error>> {
-        self.budget.node(depth)?;
         match operands {
+            RelationOperands::Classes(values) => {
+                Box::pin(self.expression(&values[index], depth)).await
+            }
             RelationOperands::Individuals(values) => {
+                self.budget.node(depth)?;
                 Ok(crate::assertions::individual_term(&values[index]))
             }
             RelationOperands::ObjectProperties(values) => {
+                self.budget.node(depth)?;
                 self.property(&values[index], depth).await
             }
-            RelationOperands::DataProperties(values) => Ok(Term::Iri(values[index].clone())),
+            RelationOperands::DataProperties(values) => {
+                self.budget.node(depth)?;
+                Ok(Term::Iri(values[index].clone()))
+            }
         }
     }
 

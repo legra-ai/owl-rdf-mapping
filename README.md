@@ -44,8 +44,11 @@ data quantifiers and datatype definitions. A datatype definition uses
 `owl:equivalentClass` with a named datatype head. Reverse mapping checks the
 head and range in the selected graph. Reverse mapping reads any other
 `owl:equivalentClass` triple as a binary `EquivalentClasses` axiom over two
-supported class expressions (Mapping Table 16). Forward mapping of class
-equivalence remains outside the supported slice. Object properties can be named or inverse expressions. Reverse
+supported class expressions (Mapping Table 16). Forward mapping writes
+`EquivalentClasses` as `owl:equivalentClass`, and over n > 2 operands as the
+Table 1 pairwise chain with every main triple reified; an interior anonymous
+operand is translated once per triple. The chain reads back as n-1 binary
+axioms, not the n-ary one. Object properties can be named or inverse expressions. Reverse
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.

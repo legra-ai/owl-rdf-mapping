@@ -257,6 +257,14 @@ impl<S: TripleSink> Encoder<'_, S> {
                 let list = self.chain(chain.as_slice()).await?;
                 Triple::new(subject(&sup)?, iri(OWL, "propertyChainAxiom"), list)
             }
+            Axiom::EquivalentClasses {
+                classes,
+                annotations,
+            } => {
+                let operands = RelationOperands::Classes(classes.as_slice());
+                self.pairwise(operands, "equivalentClass", annotations.as_slice())
+                    .await?
+            }
             Axiom::SameIndividual {
                 individuals,
                 annotations,
