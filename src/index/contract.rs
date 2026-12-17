@@ -16,10 +16,10 @@ pub trait QuadIndexWriter {
     type Index: QuadIndex<Error = Self::Error>;
 
     /// Add one quad. RDF set semantics apply: repeated quads are kept once.
-    fn insert(&mut self, quad: Quad) -> impl Future<Output = Result<(), Self::Error>>;
+    fn insert(&mut self, quad: Quad) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Sort, deduplicate and seal the accepted quads.
-    fn seal(self) -> impl Future<Output = Result<Self::Index, Self::Error>>;
+    fn seal(self) -> impl Future<Output = Result<Self::Index, Self::Error>> + Send;
 }
 
 /// A sealed dataset index sorted by (graph, [`super::PhaseRank`], subject).
@@ -30,22 +30,22 @@ pub trait QuadIndex {
     /// Backend failure.
     type Error;
     /// The stream of distinct stored graph names, in sort order.
-    type Graphs<'a>: Stream<Item = Result<GraphName, Self::Error>> + Unpin
+    type Graphs<'a>: Stream<Item = Result<GraphName, Self::Error>> + Unpin + Send
     where
         Self: 'a;
     /// An ordered stream of entries.
-    type Entries<'a>: Stream<Item = Result<IndexEntry, Self::Error>> + Unpin
+    type Entries<'a>: Stream<Item = Result<IndexEntry, Self::Error>> + Unpin + Send
     where
         Self: 'a;
 
     /// Stream every graph name that holds at least one entry.
-    fn graphs(&self) -> impl Future<Output = Result<Self::Graphs<'_>, Self::Error>>;
+    fn graphs(&self) -> impl Future<Output = Result<Self::Graphs<'_>, Self::Error>> + Send;
 
     /// Stream every entry of `graph` in sort order.
     fn roots(
         &self,
         graph: &GraphName,
-    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>>;
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
 
     /// Seek the group of `subject` in `graph`: its edges at every rank, in
     /// rank order, including reification backlinks. An absent subject yields
@@ -54,5 +54,5 @@ pub trait QuadIndex {
         &self,
         graph: &GraphName,
         subject: &Subject,
-    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>>;
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
 }

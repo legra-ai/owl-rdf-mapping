@@ -327,24 +327,31 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         {
             return Ok(role.clone());
         }
-        let role = self.classify(subject).await?;
+        let role = Self::classify(self.graph, self.limits, self.cancellation, subject).await?;
         self.recent = Some((subject.clone(), role.clone()));
         Ok(role)
     }
 
     /// Judge a subject by streaming its outgoing triples once, retaining none.
-    async fn classify(&self, subject: &Subject) -> Result<Role, ReadError<R::Error>> {
+    ///
+    /// An associated function over the borrowed context, so its future never
+    /// holds the reader (whose scan cursor need not be `Sync`).
+    async fn classify(
+        graph: &R,
+        limits: &Limits,
+        cancellation: &CancellationToken,
+        subject: &Subject,
+    ) -> Result<Role, ReadError<R::Error>> {
         let ontology_type = Term::Iri(iri(OWL, "Ontology"));
         if matches!(subject, Subject::Iri(_)) {
-            let mut cursor = self
-                .graph
+            let mut cursor = graph
                 .query(
                     Pattern {
                         subject: Some(subject.clone()),
                         predicate: Some(iri(RDF, "type")),
                         object: Some(ontology_type),
                     },
-                    self.limits.max_term_bytes,
+                    limits.max_term_bytes,
                 )
                 .await
                 .map_err(ReadError::Access)?;
@@ -355,20 +362,21 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 Role::Resource
             });
         }
-        let mut cursor = self
-            .graph
+        let mut cursor = graph
             .query(
                 Pattern {
                     subject: Some(subject.clone()),
                     ..Pattern::default()
                 },
-                self.limits.max_term_bytes,
+                limits.max_term_bytes,
             )
             .await
             .map_err(ReadError::Access)?;
         let mut evidence = Evidence::default();
         while let Some(row) = cursor.next().await.map_err(ReadError::Access)? {
-            self.check()?;
+            if cancellation.is_cancelled() {
+                return Err(MappingError::Cancelled.into());
+            }
             if row.predicate() == &iri(RDF, "type") && row.object() == &ontology_type {
                 return Ok(Role::Ontology);
             }

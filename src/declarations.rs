@@ -68,12 +68,12 @@ impl FromIterator<EntityKind> for DeclaredKinds {
 /// union of both sources. A future ontology registry or pool can implement
 /// this trait over persistent storage. `E` is the graph reader's error type,
 /// so lookup failures surface as `ReadError::Access`.
-pub trait DeclarationLookup<E> {
+pub trait DeclarationLookup<E>: Sync {
     /// The kinds `entity` is declared as outside the document.
     fn declared_kinds(
         &self,
         entity: &Iri<String>,
-    ) -> impl Future<Output = Result<DeclaredKinds, E>>;
+    ) -> impl Future<Output = Result<DeclaredKinds, E>> + Send;
 }
 
 /// No declaration context beyond the selected document itself.

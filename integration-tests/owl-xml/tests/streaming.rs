@@ -5,7 +5,6 @@ use owl_rdf_mapping::{CancellationToken, Limits, TripleSink, emit_axiom};
 use owl_xml_codec::{Config, OntologyEvent, read};
 use rdf_structural_model::{Subject, Term, Triple};
 use std::{
-    cell::Cell,
     convert::Infallible,
     future::{Future, pending},
     num::NonZeroUsize,
@@ -250,5 +249,21 @@ impl TripleSink for RejectedDestination {
     type Error = &'static str;
     async fn emit(&mut self, _triple: Triple) -> Result<(), Self::Error> {
         Err("destination unavailable")
+    }
+}
+
+/// A `Send + Sync` stand-in for `std::cell::Cell`: the mapper's futures are `Send`.
+#[derive(Debug, Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+#[allow(dead_code)]
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
     }
 }

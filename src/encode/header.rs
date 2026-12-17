@@ -35,7 +35,7 @@ pub enum HeaderItem {
 /// polled again.
 pub trait HeaderItems {
     type Error;
-    fn next(&mut self) -> impl Future<Output = Result<Option<HeaderItem>, Self::Error>>;
+    fn next(&mut self) -> impl Future<Output = Result<Option<HeaderItem>, Self::Error>> + Send;
 }
 
 /// Header mapping failure: structure, item source, or destination sink.

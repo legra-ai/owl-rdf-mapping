@@ -56,9 +56,9 @@ impl Pattern {
 }
 /// Lazy cursor over distinct matching triples. Do not materialize a graph in `next`.
 /// Dropping the read future/cursor must release any outstanding access resources.
-pub trait TripleCursor {
-    type Error;
-    fn next(&mut self) -> impl Future<Output = Result<Option<Triple>, Self::Error>>;
+pub trait TripleCursor: Send {
+    type Error: Send;
+    fn next(&mut self) -> impl Future<Output = Result<Option<Triple>, Self::Error>> + Send;
 }
 /// Async access to a caller-selected graph. Queries must be lazy and obey the pattern.
 /// The mapper bounds polls and retained rows. The backend MUST enforce
@@ -66,21 +66,21 @@ pub trait TripleCursor {
 /// before allocating an owned returned row, and bound its own I/O buffers.
 /// Cancellation is cooperative around awaits; drop a pending read future to
 /// interrupt pending I/O promptly. Counts and bytes measure content, not String capacity.
-pub trait RdfRead {
-    type Error;
-    type Cursor<'a>: TripleCursor<Error = Self::Error>
+pub trait RdfRead: Sync {
+    type Error: Send;
+    type Cursor<'a>: TripleCursor<Error = Self::Error> + Send
     where
         Self: 'a;
     fn query(
         &self,
         pattern: Pattern,
         max_term_bytes: usize,
-    ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>>;
+    ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
 }
 /// Awaited output provides backpressure, without buffering an ontology.
-pub trait TripleSink {
-    type Error;
-    fn emit(&mut self, triple: Triple) -> impl Future<Output = Result<(), Self::Error>>;
+pub trait TripleSink: Send {
+    type Error: Send;
+    fn emit(&mut self, triple: Triple) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 /// Structural mapping failure, distinct from backend failures.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -217,7 +217,7 @@ fn charge(
 }
 
 pub(crate) type ReadFuture<'a, T, E> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E>>> + 'a>>;
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E>>> + Send + 'a>>;
 
 pub(crate) fn blank_bytes(value: &BlankNodeId) -> Result<usize, MappingError> {
     value
