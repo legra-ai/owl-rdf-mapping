@@ -10,10 +10,7 @@ use std::{
 };
 
 use owl_rdf_mapping::{Pattern, RdfRead, TripleCursor};
-use rdf_structural_model::{Subject, Term, Triple};
-
-const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const OWL_ONTOLOGY: &str = "http://www.w3.org/2002/07/owl#Ontology";
+use rdf_structural_model::Triple;
 
 /// Parsed triples with subject and object indexes into them.
 pub struct Graph {
@@ -43,43 +40,52 @@ impl Graph {
         }
     }
 
-    /// The main triple of every axiom: each statement about a named subject,
-    /// apart from the ontology header.
-    pub fn roots(&self) -> impl Iterator<Item = &Triple> {
-        self.rows.iter().filter(|row| {
-            matches!(row.subject(), Subject::Iri(_))
-                && !(row.predicate().as_str() == RDF_TYPE
-                    && matches!(row.object(), Term::Iri(class) if class.as_str() == OWL_ONTOLOGY))
-        })
-    }
-
     fn hash(&self, term: &impl Hash) -> u64 {
         self.hasher.hash_one(term)
     }
 
-    fn candidates(&self, pattern: &Pattern) -> &[u32] {
-        let found = match (&pattern.subject, &pattern.object) {
+    /// The rows a pattern can match: one index entry when it binds the
+    /// subject or object, else every row (the document reader's scan).
+    fn candidates(&self, pattern: &Pattern) -> Candidates<'_> {
+        let entry = match (&pattern.subject, &pattern.object) {
             (Some(subject), _) => self.by_subject.get(&self.hash(subject)),
             (None, Some(object)) => self.by_object.get(&self.hash(object)),
-            (None, None) => unreachable!("the mapper always binds a subject or an object"),
+            (None, None) => return Candidates::Scan(0..self.rows.len()),
         };
-        found.map_or(&[], Vec::as_slice)
+        Candidates::Entry(entry.map_or(&[][..], Vec::as_slice).iter())
     }
 }
 
-/// The matching rows among one index entry.
+/// Row positions to test against a pattern.
+enum Candidates<'a> {
+    Entry(std::slice::Iter<'a, u32>),
+    Scan(std::ops::Range<usize>),
+}
+
+impl Iterator for Candidates<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Self::Entry(positions) => positions.next().map(|&position| position as usize),
+            Self::Scan(positions) => positions.next(),
+        }
+    }
+}
+
+/// The matching rows among the candidates.
 pub struct Cursor<'a> {
     graph: &'a Graph,
     pattern: Pattern,
-    positions: std::slice::Iter<'a, u32>,
+    positions: Candidates<'a>,
 }
 
 impl TripleCursor for Cursor<'_> {
     type Error = Infallible;
 
     async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
-        for &position in self.positions.by_ref() {
-            let row = &self.graph.rows[position as usize];
+        for position in self.positions.by_ref() {
+            let row = &self.graph.rows[position];
             if self.pattern.matches(row) {
                 return Ok(Some(row.clone()));
             }
@@ -93,7 +99,7 @@ impl RdfRead for Graph {
     type Cursor<'a> = Cursor<'a>;
 
     async fn query(&self, pattern: Pattern, _: usize) -> Result<Self::Cursor<'_>, Self::Error> {
-        let positions = self.candidates(&pattern).iter();
+        let positions = self.candidates(&pattern);
         Ok(Cursor {
             graph: self,
             pattern,

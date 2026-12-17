@@ -1,11 +1,13 @@
-//! This crate's side: the asynchronous reverse mapping `read_axiom` over an
-//! indexed graph, and the asynchronous forward mapping `emit_axiom`.
+//! This crate's side: the asynchronous whole-document reverse mapping
+//! `DocumentReader` over an indexed graph, and the asynchronous forward
+//! mapping `OntologyHeader::emit` and `emit_axiom`.
 
 use std::convert::Infallible;
 
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, TripleSink, emit_axiom, map_ontology_header, read_axiom,
+    CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, HeaderItem, HeaderItems,
+    Limits, OntologyHeader, TripleSink, emit_axiom,
 };
 use owl_structural_model::{Axiom, OntologyId};
 use rdf_structural_model::Triple;
@@ -13,19 +15,21 @@ use tokio::runtime::Runtime;
 
 use crate::{convert, corpus::ONTOLOGY, graph::Graph};
 
-/// Every axiom of the graph built from `triples`, read through `read_axiom`.
+/// Every axiom of the document graph built from `triples`; the header
+/// items are read and dropped. Any refused root fails the benchmark.
 pub fn read(runtime: &Runtime, triples: Vec<Triple>) -> Vec<Axiom> {
     runtime.block_on(async {
         let graph = Graph::index(triples);
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
+        let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
         let mut axioms = Vec::new();
-        for root in graph.roots() {
-            axioms.push(
-                read_axiom(root, &graph, &limits, &cancellation)
-                    .await
-                    .unwrap(),
-            );
+        while let Some(entry) = reader.next().await.unwrap() {
+            let (root, outcome) = entry.into_parts();
+            match outcome.unwrap_or_else(|error| panic!("{root:?}: {error}")) {
+                DocumentItem::Axiom(axiom) => axioms.push(*axiom),
+                DocumentItem::Ontology(_) | DocumentItem::Header(_) => {}
+            }
         }
         axioms
     })
@@ -54,22 +58,36 @@ impl TripleSink for Counter {
     }
 }
 
+/// The corpus header has no imports or annotations.
+struct NoItems;
+
+impl HeaderItems for NoItems {
+    type Error = Infallible;
+
+    async fn next(&mut self) -> Result<Option<HeaderItem>, Self::Error> {
+        Ok(None)
+    }
+}
+
 /// The triples of the ontology header and of every axiom.
 pub fn write(runtime: &Runtime, axioms: &[Axiom]) -> usize {
     runtime.block_on(async {
         let ontology = Iri::parse_owned(ONTOLOGY.to_owned()).unwrap();
-        let header = map_ontology_header(&OntologyId::named(ontology), None, [])
-            .unwrap()
-            .count();
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
         let mut sink = Counter::default();
+        let scope = Iri::parse_owned("urn:bench:header".to_owned()).unwrap();
+        OntologyHeader::try_new(&OntologyId::named(ontology), None)
+            .unwrap()
+            .emit(&mut NoItems, scope, &limits, &cancellation, &mut sink)
+            .await
+            .unwrap();
         for (index, axiom) in axioms.iter().enumerate() {
             let scope = Iri::parse_owned(format!("urn:bench:axiom:{index}")).unwrap();
             emit_axiom(axiom, scope, &limits, &cancellation, &mut sink)
                 .await
                 .unwrap();
         }
-        header + sink.0
+        sink.0
     })
 }
