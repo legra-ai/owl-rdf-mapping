@@ -307,3 +307,18 @@ async fn a_run_torn_inside_its_body_fails_its_digest() {
         Err(GovernedIndexError::Corrupt("run digest"))
     ));
 }
+
+#[tokio::test]
+async fn a_memory_index_image_reads_back_and_refuses_damage() {
+    let expected = reference().await;
+    let image = expected.to_image().expect("image");
+    let restored = crate::index::MemoryQuadIndex::from_image(&image).expect("reads back");
+    assert_same(&restored, &expected).await;
+    assert_eq!(restored.to_image().expect("image"), image);
+    for at in [0, image.len() / 2, image.len() - 1] {
+        let mut damaged = image.clone();
+        damaged[at] ^= 1;
+        assert!(crate::index::MemoryQuadIndex::from_image(&damaged).is_err());
+    }
+    assert!(crate::index::MemoryQuadIndex::from_image(&image[..image.len() - 1]).is_err());
+}

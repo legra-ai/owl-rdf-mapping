@@ -14,6 +14,16 @@ impl TermId {
     /// An id that names no value, for an absent key component.
     pub(super) const NONE: Self = Self(u32::MAX);
 
+    /// The id as stored.
+    pub(super) fn to_bits(self) -> u32 {
+        self.0
+    }
+
+    /// An id read back from a stored index.
+    pub(super) fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
     fn index(self) -> usize {
         self.0 as usize
     }
@@ -72,6 +82,47 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
         self.table
             .find(hash, |id| self.values[id.index()] == *value)
             .copied()
+    }
+
+    /// An interner over `values` already in sealed order, as loaded from a
+    /// stored index.
+    pub(super) fn from_sealed(values: Vec<T>) -> Result<Self, IndexCodecError> {
+        if u32::try_from(values.len()).is_err() {
+            return Err(IndexCodecError::Decode(
+                "more than 2^32 distinct terms".into(),
+            ));
+        }
+        let mut interner = Self {
+            values,
+            ..Self::default()
+        };
+        let (values, hasher) = (&interner.values, &interner.hasher);
+        for (index, value) in values.iter().enumerate() {
+            let hash = hasher.hash_one(value);
+            if interner
+                .table
+                .find(hash, |id| values[id.index()] == *value)
+                .is_some()
+            {
+                return Err(IndexCodecError::Decode("a stored term repeats".into()));
+            }
+            interner
+                .table
+                .insert_unique(hash, TermId(index as u32), |id| {
+                    hasher.hash_one(&values[id.index()])
+                });
+        }
+        Ok(interner)
+    }
+
+    /// Every value, in id order.
+    pub(super) fn values(&self) -> &[T] {
+        &self.values
+    }
+
+    /// Whether `id` names a stored value.
+    pub(super) fn holds(&self, id: TermId) -> bool {
+        id.index() < self.values.len()
     }
 
     /// The interned value of `id`.

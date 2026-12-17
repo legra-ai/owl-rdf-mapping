@@ -25,6 +25,13 @@ pub enum CachePurpose {
     Index,
     /// The declaration table collected from the input.
     Declarations,
+    /// The image of an in-memory index.
+    MemoryIndex,
+}
+
+impl CachePurpose {
+    /// Every purpose, each with its own extension.
+    pub const ALL: [Self; 3] = [Self::Index, Self::Declarations, Self::MemoryIndex];
 }
 
 impl CachePurpose {
@@ -32,6 +39,7 @@ impl CachePurpose {
         match self {
             Self::Index => "index",
             Self::Declarations => "declarations",
+            Self::MemoryIndex => "memory-index",
         }
     }
 
@@ -41,6 +49,7 @@ impl CachePurpose {
         match self {
             Self::Index => "run",
             Self::Declarations => "decl",
+            Self::MemoryIndex => "mix",
         }
     }
 }

@@ -3,6 +3,7 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::interner::{Interner, TermId};
+use super::persist::{ImageReader, ImageWriter};
 use crate::index::{EdgeClass, IndexCodecError, IndexEdge, IndexEntry, PhaseRank};
 
 /// One entry as interned ids. Ids are renumbered into canonical encoding
@@ -70,6 +71,34 @@ impl Terms {
         keys.sort_unstable();
         keys.dedup();
         Ok(())
+    }
+
+    /// Append every term table to an image.
+    pub(super) fn write(&self, image: &mut ImageWriter) -> Result<(), IndexCodecError> {
+        image.table(&self.graphs)?;
+        image.table(&self.subjects)?;
+        image.table(&self.predicates)?;
+        image.table(&self.objects)
+    }
+
+    /// Read every term table of an image.
+    pub(super) fn read(image: &mut ImageReader<'_>) -> Result<Self, IndexCodecError> {
+        Ok(Self {
+            graphs: image.table()?,
+            subjects: image.table()?,
+            predicates: image.table()?,
+            objects: image.table()?,
+        })
+    }
+
+    /// Whether every id of `key` names a stored term of its table.
+    pub(super) fn holds(&self, key: &CompactKey) -> bool {
+        let edge = if key.class == EdgeClass::AnnotatedBy {
+            self.subjects.holds(key.first) && key.second == TermId::NONE
+        } else {
+            self.predicates.holds(key.first) && self.objects.holds(key.second)
+        };
+        self.graphs.holds(key.graph) && self.subjects.holds(key.subject) && edge
     }
 
     /// The id of a stored graph.

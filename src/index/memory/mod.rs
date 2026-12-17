@@ -2,6 +2,7 @@
 mod entries;
 mod index;
 mod interner;
+mod persist;
 mod terms;
 mod writer;
 

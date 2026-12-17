@@ -29,8 +29,8 @@ const IN_MEMORY_DOCUMENT_BYTES: u64 = 64 << 20;
 
 /// A document's index and where it came from.
 pub enum DocumentIndex {
-    /// Parsed into memory on this run.
-    Memory(MemoryQuadIndex),
+    /// In memory, loaded from its cached image or built on a miss.
+    Memory(MemoryQuadIndex, CacheOutcome),
     /// A governed run file, built on a cache miss.
     Sealed(SealedQuadIndex, CacheOutcome),
 }
@@ -85,7 +85,8 @@ impl Ingest {
         let started = Instant::now();
         let size = document.size();
         let index = if size <= IN_MEMORY_DOCUMENT_BYTES {
-            DocumentIndex::Memory(Self::memory(document).await?)
+            let (index, outcome) = self.memory(document).await?;
+            DocumentIndex::Memory(index, outcome)
         } else {
             let (index, outcome) = self.sealed(document, size).await?;
             DocumentIndex::Sealed(index, outcome)
@@ -96,7 +97,20 @@ impl Ingest {
         })
     }
 
-    async fn memory(document: &Document) -> Result<MemoryQuadIndex, RunError> {
+    async fn memory(
+        &self,
+        document: &Document,
+    ) -> Result<(MemoryQuadIndex, CacheOutcome), RunError> {
+        self.cache
+            .memory_index(document.path(), || Self::parse_into_memory(document))
+            .await
+            .map_err(|source| RunError::MemoryCache {
+                path: document.path().to_owned(),
+                source: Box::new(source),
+            })
+    }
+
+    async fn parse_into_memory(document: &Document) -> Result<MemoryQuadIndex, RunError> {
         let failed = |source| RunError::MemoryIndex {
             path: document.path().to_owned(),
             source,

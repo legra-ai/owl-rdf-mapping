@@ -170,7 +170,7 @@ impl IndexCache {
         let mut residents = Vec::new();
         while let Some(entry) = reader.next().await? {
             let published = entry.path().extension().is_some_and(|extension| {
-                [CachePurpose::Index, CachePurpose::Declarations]
+                CachePurpose::ALL
                     .iter()
                     .any(|purpose| extension == purpose.extension())
             });

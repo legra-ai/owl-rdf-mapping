@@ -74,10 +74,10 @@ pub struct Report {
 /// Where a converted document's index came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexSource {
-    /// Parsed into memory on this run.
-    Memory,
+    /// An in-memory index, loaded from its cached image or built on a miss.
+    Memory(CacheOutcome),
     /// A governed run file from the cache, or built on a miss.
-    Cache(CacheOutcome),
+    Run(CacheOutcome),
 }
 
 impl Report {
@@ -113,8 +113,12 @@ impl Report {
 
     /// Record one converted document.
     pub fn document(&mut self, rendered: Rendered, source: IndexSource, indexing: Duration) {
-        self.index_hits += usize::from(source == IndexSource::Cache(CacheOutcome::Hit));
-        self.in_memory += usize::from(source == IndexSource::Memory);
+        let (memory, outcome) = match source {
+            IndexSource::Memory(outcome) => (true, outcome),
+            IndexSource::Run(outcome) => (false, outcome),
+        };
+        self.index_hits += usize::from(outcome == CacheOutcome::Hit);
+        self.in_memory += usize::from(memory);
         self.indexing += indexing;
         self.rendering += rendered.elapsed;
         self.counts.absorb(rendered.counts);
@@ -161,7 +165,7 @@ impl fmt::Display for Report {
             )?;
             writeln!(
                 f,
-                "  parse + index    {:.3} s summed over documents",
+                "  load or index    {:.3} s summed over documents",
                 self.indexing.as_secs_f64()
             )?;
             writeln!(
