@@ -76,10 +76,10 @@ async fn main() -> Result<(), RunError> {
     match arguments.converter {
         Converter::Mapper => {
             let ingest = ingest::Ingest::open(&arguments.cache).await?;
-            let vocabulary = pass1::collect(&corpus, &ingest, &mut report).await?;
+            let (vocabulary, documents) = pass1::collect(&corpus, &ingest, &mut report).await?;
             let output = arguments.output.clone();
             corpus.prepare_output(&output).await?;
-            pass2::convert(&corpus, &ingest, &vocabulary, output, &mut report).await?;
+            pass2::convert(&documents, &ingest, &vocabulary, output, &mut report).await?;
         }
         Converter::Horned => horned::convert(&corpus, &arguments.output, &mut report).await?,
     }

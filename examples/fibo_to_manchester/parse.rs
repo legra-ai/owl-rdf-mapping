@@ -23,17 +23,15 @@ enum DocumentInput {
 }
 
 impl DocumentInput {
-    /// Open `document` of `size` bytes; a small one is read in the same
-    /// blocking job as its open.
+    /// Open `document` of `size` bytes; a small one is opened, read and
+    /// closed in one blocking job.
     async fn open(document: &Document, size: u64) -> Result<Self, RunError> {
-        let file = AsyncFile::open(document.path()).await?;
         if size > WHOLE_READ_BYTES {
-            return Ok(Self::Streamed(file));
+            return Ok(Self::Streamed(AsyncFile::open(document.path()).await?));
         }
         let limit = usize::try_from(WHOLE_READ_BYTES).unwrap_or(usize::MAX);
-        let bytes = file
-            .with_blocking_io(move |file| file.read_bounded(limit))
-            .await?;
+        let path = document.path().to_owned();
+        let bytes = async_fs_io::with_blocking_fs(move |fs| fs.read_bounded(&path, limit)).await?;
         Ok(Self::Whole(Cursor::new(bytes)))
     }
 }

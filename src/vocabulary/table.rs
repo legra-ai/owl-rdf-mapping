@@ -47,7 +47,7 @@ impl VocabularyTable {
         self.declare_text(entity.as_str(), kinds);
     }
 
-    fn declare_text(&mut self, entity: &str, kinds: DeclaredKinds) {
+    pub(super) fn declare_text(&mut self, entity: &str, kinds: DeclaredKinds) {
         match self.kinds.get_mut(entity) {
             Some(entry) => *entry = entry.union(kinds),
             None => {

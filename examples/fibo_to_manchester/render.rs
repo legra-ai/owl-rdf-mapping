@@ -7,7 +7,7 @@ use async_fs_io::AsyncFile;
 use owl_manchester_codec::{DocumentEvent, ManchesterWriter, RenderLimits, WriteError};
 use owl_rdf_mapping::index::{GraphDocumentReader, IndexedGraph, QuadIndex};
 use owl_rdf_mapping::vocabulary::VocabularyTable;
-use owl_rdf_mapping::{CancellationToken, DocumentItem, HeaderItem, Limits};
+use owl_rdf_mapping::{CancellationToken, CoveringDeclarations, DocumentItem, HeaderItem, Limits};
 use owl_structural_model::{AnnotationSubject, Axiom, Entity, EntityKind};
 use rdf_structural_model::GraphName;
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -129,7 +129,10 @@ async fn write_document<I: QuadIndex>(
         .with_blank_scope(document.scope());
     let graph = IndexedGraph::new(index, GraphName::Default);
     let (limits, cancellation) = (Limits::default(), CancellationToken::default());
-    let mut reader = GraphDocumentReader::new(&graph, vocabulary, &limits, &cancellation);
+    // The united table holds every declaration of every document, this one
+    // included, so typing probes never need the graph.
+    let declarations = CoveringDeclarations::new(vocabulary);
+    let mut reader = GraphDocumentReader::new(&graph, &declarations, &limits, &cancellation);
     let mut counts = DocumentCounts::default();
     while let Some(entry) = reader.next().await.map_err(|error| RunError::Mapping {
         path: path(),

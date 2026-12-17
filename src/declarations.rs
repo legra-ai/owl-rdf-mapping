@@ -27,6 +27,32 @@ impl DeclaredKinds {
         Self(self.0 | other.0)
     }
 
+    /// The kinds in both sets.
+    #[must_use]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// The kinds of this set not in `other`.
+    #[must_use]
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// Every kind in the set.
+    pub(crate) fn kinds(self) -> impl Iterator<Item = EntityKind> {
+        [
+            EntityKind::Class,
+            EntityKind::ObjectProperty,
+            EntityKind::DataProperty,
+            EntityKind::AnnotationProperty,
+            EntityKind::NamedIndividual,
+            EntityKind::Datatype,
+        ]
+        .into_iter()
+        .filter(move |kind| self.contains(*kind))
+    }
+
     /// True when `kind` is declared.
     #[must_use]
     pub const fn contains(self, kind: EntityKind) -> bool {

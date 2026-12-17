@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex, mpsc};
 
-use crate::corpus::{Corpus, Document};
 use crate::error::RunError;
 
 /// Threads in the pool: the available parallelism.
@@ -17,22 +16,23 @@ pub fn parallelism() -> usize {
     std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get)
 }
 
-/// Run `job` on every document of `corpus` across the pool, handing each
-/// result to `sink` on the calling task as it completes. The first error
-/// is returned once every thread has stopped.
-pub async fn for_each<J, Fut, T>(
-    corpus: &Corpus,
+/// Run `job` on every document of `documents` across the pool, in order,
+/// handing each result to `sink` on the calling task as it completes. The
+/// first error is returned once every thread has stopped.
+pub async fn for_each<D, J, Fut, T>(
+    documents: &[D],
     job: J,
     mut sink: impl FnMut(T) -> Result<(), RunError>,
 ) -> Result<(), RunError>
 where
-    J: Fn(Document) -> Fut + Send + Sync + 'static,
+    D: Clone + Send + 'static,
+    J: Fn(D) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<T, RunError>>,
     T: Send + 'static,
 {
     let workers = parallelism();
     let job = Arc::new(job);
-    let (documents, queue) = mpsc::channel::<Document>(workers);
+    let (queued, queue) = mpsc::channel::<D>(workers);
     let queue = Arc::new(Mutex::new(queue));
     let (results, mut outcomes) = mpsc::channel(workers);
     let threads: Vec<_> = (0..workers)
@@ -57,8 +57,8 @@ where
         .collect();
     drop(results);
     let feed = async move {
-        for document in corpus.documents().iter().cloned() {
-            if documents.send(document).await.is_err() {
+        for document in documents.iter().cloned() {
+            if queued.send(document).await.is_err() {
                 break;
             }
         }

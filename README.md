@@ -358,8 +358,11 @@ including the `owl:annotatedSource` backlinks of its reification
 descriptors. `MemoryQuadIndex` is the in-memory implementation: every
 distinct term is interned once, entries are fixed-size keys of term ids
 renumbered into the run order, and a group seek is a hash lookup of the
-subject plus a binary search over integers. Use it for documents known to
-fit in memory; it serves entries in exactly the order a run file does.
+subject plus a lookup of its key range (per rank, the first key of every
+subject id when the index holds one graph). Its image stores each term as a
+tag byte and length-prefixed UTF-8 parts under a BLAKE3 digest. Use it for
+documents known to fit in memory; it serves entries in exactly the order a
+run file does.
 
 `GovernedQuadIndexWriter` is the default implementation. Its sort is planned
 and admitted by a process-wide `sort_governor::SorterHandle` (in memory when
@@ -377,7 +380,11 @@ mtime and ctime, device and inode, owner, group and mode, the first and last
 1000 bytes) plus the mapper and index format versions. A hit skips parsing
 and sorting; eviction keeps the directory within a `CacheBudget` of entries
 and bytes, scanning the directory only when the tracked occupancy may
-exceed it.
+exceed it. A document entry holds a memory index image and its declaration
+table in one file, so a lookup of the declarations reads only the trailer
+and the table. It is written at its key path in one job, without the
+rename a run takes: one still being written or torn by a crash fails its
+trailer or digest and is rebuilt.
 
 `index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
 subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
@@ -409,7 +416,7 @@ properties over n > 2 operands read back as n-1 binary axioms.
 `examples/fibo_to_manchester` maps a whole ontology closure. Pass 1 parses
 each RDF/XML document once (`rdf-xml-codec`) into its declaration table and,
 for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached per
-document as checked images. A larger document is indexed by the sort
+document in one checked entry. A larger document is indexed by the sort
 governor into a cached governed run. Pass 2 loads each index, maps it typed
 by the united table through `CoveringDeclarations`, and writes it with
 `owl-manchester-codec`. Documents run in parallel, largest first. An
@@ -420,27 +427,30 @@ pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
 ### Performance
 
 FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
-documents, 89 MB. Apple M3 Max, 16 cores,
-128 GiB, macOS; the machine was shared with other builds. Our runs and
-horned-owl's were interleaved at load average 62-65, which inflates wall
-time several-fold (at load average 23-61 the warm case took 0.29 s), so compare
-the rows with each other, and instructions retired across runs; OWLAPI ran
-twice, earlier, at load average 23-61.
-Each figure is the median of five runs of `/usr/bin/time -l` (wall time,
-peak resident set, instructions retired).
-Our figures include the OWL 2 DL consumption check (Mapping §3): every
-triple an item's decode reads is marked in a bit per index entry, unused
-blank class expressions and data ranges are translated, and one walk over
-the marks reports each leftover triple as `MappingError::Unconsumed`. On
-this corpus the check costs 0.58 G instructions (4.5% warm) and finds no
-leftover.
+documents, 89 MB. Apple M3 Max, 16 cores, 128 GiB, macOS; the machine was
+shared with other builds (load average up to 54 during the runs), which
+makes wall time noisy: compare instructions retired across runs, and wall
+time only within a round. Each figure is the median of five rounds; a round
+runs our cold case, our warm case and horned-owl back to back under
+`/usr/bin/time -l` (wall time, peak resident set, instructions retired,
+which count kernel work too). OWLAPI ran twice, earlier, at load average
+23-61. Our figures include the OWL 2 DL consumption check (Mapping §3):
+every triple an item's decode reads is marked in a bit per index entry,
+unused blank class expressions and data ranges are translated, and one walk
+over the marks reports each leftover triple as `MappingError::Unconsumed`;
+it finds no leftover on this corpus.
 
 | Converter | Wall | Peak RSS | Instructions | Written |
 |---|---:|---:|---:|---:|
-| owl-rdf-mapping, warm cache | 0.67 s | 48 MiB | 13.4 G | 271,818 items |
-| owl-rdf-mapping, cold cache | 1.05 s | 62 MiB | 21.4 G | 271,818 items |
-| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.70 s | 59 MiB | 13.8 G | 158,768 items |
+| owl-rdf-mapping, warm cache | 0.22 s | 52 MiB | 9.6 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 0.45 s | 61 MiB | 15.4 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.26 s | 60 MiB | 13.6 G | 158,768 items |
 | OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
+
+Of the cold run's instructions, about 5.0 G parse RDF/XML in
+`rdf-xml-codec` 0.0.9 and about 2.2 G render Manchester syntax in
+`owl-manchester-codec`; the rest is indexing, the cache and the reverse
+mapping.
 
 Cold means an empty cache directory: every document is parsed and indexed.
 Warm means a second run on the same cache: declaration tables and indexes

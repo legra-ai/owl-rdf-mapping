@@ -3,7 +3,7 @@ use super::relations::{IndividualRelation, PropertyRelation};
 use super::{ClassConstructor, Decoder, object_property_schema};
 use crate::bounded::Budget;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, iri, term};
+use crate::encode::{OWL, RDF, RDFS, term};
 use crate::{
     CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError,
 };
@@ -80,9 +80,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             return decoder.all_disjoint_classes().await;
         }
         if root.predicate() == name(RDF, "type")
-            && [iri(OWL, "AllDisjointProperties"), iri(OWL, "AllDifferent")]
-                .iter()
-                .any(|kind| root.object() == &Term::Iri(kind.clone()))
+            && (root.object() == name(OWL, "AllDisjointProperties")
+                || root.object() == name(OWL, "AllDifferent"))
         {
             return decoder.nary_relation().await;
         }

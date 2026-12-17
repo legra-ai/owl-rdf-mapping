@@ -4,6 +4,7 @@ use std::hash::{BuildHasher, Hash};
 use hashbrown::{DefaultHashBuilder, HashTable};
 use serde::Serialize;
 
+use super::encoded::{EncodedValues, Renumbering};
 use crate::index::IndexCodecError;
 
 /// The id of one distinct interned value.
@@ -133,28 +134,16 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
     /// Renumber ids into canonical encoding order; returns the map from old
     /// to new ids. Each distinct value is encoded once.
     pub(super) fn seal(&mut self) -> Result<Renumbering, IndexCodecError> {
-        // bounded: one encoding per distinct value in one arena, dropped on return.
-        let mut arena = Vec::new();
-        let mut spans = Vec::with_capacity(self.values.len());
-        for value in &self.values {
-            let start = arena.len();
-            ciborium::into_writer(value, &mut arena)
-                .map_err(|error| IndexCodecError::Encode(error.to_string()))?;
-            spans.push(start..arena.len());
-        }
-        let mut order: Vec<usize> = (0..self.values.len()).collect();
-        order.sort_unstable_by(|left, right| {
-            arena[spans[*left].clone()].cmp(&arena[spans[*right].clone()])
-        });
-        drop((arena, spans));
-        let mut renumbered = vec![TermId::NONE; self.values.len()];
-        for (new, old) in order.iter().enumerate() {
-            renumbered[*old] = TermId(new as u32);
-        }
+        let encoded = EncodedValues::of(&self.values)?;
         let mut slots: Vec<Option<T>> = self.values.drain(..).map(Some).collect();
-        self.values = order
+        self.values = encoded
+            .order()
             .iter()
-            .map(|old| slots[*old].take().expect("each old id is placed once"))
+            .map(|old| {
+                slots[old.index()]
+                    .take()
+                    .expect("each old id is placed once")
+            })
             .collect();
         let (values, hasher) = (&self.values, &self.hasher);
         self.table.clear();
@@ -164,20 +153,12 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
                 hasher.hash_one(&values[id.index()])
             });
         }
-        Ok(Renumbering(renumbered))
+        Ok(encoded.renumbering())
     }
-}
 
-/// Old id to new id after [`Interner::seal`].
-pub(super) struct Renumbering(Vec<TermId>);
-
-impl Renumbering {
-    /// The new id of `old`; [`TermId::NONE`] stays absent.
-    pub(super) fn apply(&self, old: TermId) -> TermId {
-        if old == TermId::NONE {
-            old
-        } else {
-            self.0[old.index()]
-        }
+    /// Every value encoded once, in sorted order, without rebuilding this
+    /// interner: an index that is only imaged need not be sealed.
+    pub(super) fn encode(&self) -> Result<EncodedValues, IndexCodecError> {
+        EncodedValues::of(&self.values)
     }
 }

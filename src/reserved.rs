@@ -4,6 +4,11 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{EntityKind, OwlDatatype, VocabularyTerm};
 use rdf_structural_model::Term;
 
+/// The prefix every reserved IRI of the RDF, RDFS, OWL and XSD
+/// vocabularies starts with: an IRI without it is no built-in entity, which
+/// one comparison settles for almost every IRI of an ontology.
+const W3C: &str = "http://www.w3.org/";
+
 /// The built-in annotation properties of OWL 2.
 ///
 /// [OWL 2 Structural Specification §5.5] and the declaration table of
@@ -30,11 +35,12 @@ impl BuiltinAnnotationProperty {
 
     /// True when `iri` names a built-in annotation property.
     pub(crate) fn contains(iri: &Iri<String>) -> bool {
-        Self::MEMBERS.iter().any(|(namespace, local)| {
-            iri.as_str()
-                .strip_prefix(namespace)
-                .is_some_and(|rest| rest == *local)
-        })
+        iri.as_str().starts_with(W3C)
+            && Self::MEMBERS.iter().any(|(namespace, local)| {
+                iri.as_str()
+                    .strip_prefix(namespace)
+                    .is_some_and(|rest| rest == *local)
+            })
     }
 }
 
@@ -60,6 +66,9 @@ impl BuiltinEntity {
 
     /// The kind of the implicit declaration of `iri`, if it is built in.
     pub(crate) fn kind(iri: &Iri<String>) -> Option<EntityKind> {
+        if !iri.as_str().starts_with(W3C) {
+            return None;
+        }
         if BuiltinAnnotationProperty::contains(iri) {
             return Some(EntityKind::AnnotationProperty);
         }
@@ -128,5 +137,24 @@ impl ImpliedDeclaration {
     /// declaration rather than kept beside it.
     pub(crate) fn replaces_triple(class: &Iri<String>) -> bool {
         class.as_str().strip_prefix(OWL) == Some("OntologyProperty")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use owl_structural_model::{OwlDatatype, VocabularyTerm};
+
+    use super::{BuiltinAnnotationProperty, BuiltinEntity, W3C};
+
+    #[test]
+    fn every_builtin_iri_starts_with_the_w3c_prefix() {
+        let annotations = BuiltinAnnotationProperty::MEMBERS.iter().map(|(ns, _)| *ns);
+        let named = BuiltinEntity::NAMED.iter().map(|(_, ns, _)| *ns);
+        for namespace in annotations.chain(named) {
+            assert!(namespace.starts_with(W3C), "{namespace}");
+        }
+        for datatype in OwlDatatype::catalog() {
+            assert!(datatype.as_str().starts_with(W3C), "{}", datatype.as_str());
+        }
     }
 }

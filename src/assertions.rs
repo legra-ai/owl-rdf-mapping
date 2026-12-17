@@ -2,8 +2,8 @@
 use crate::DeclarationLookup;
 use crate::decode::{Decoder, one, optional};
 use crate::encode::{Name, name};
-use crate::encode::{OWL, RDF, RDFS, iri};
-use crate::{ExpectedProperty, MappingError, Pattern, RdfRead, ReadError};
+use crate::encode::{OWL, RDF, RDFS, term_ref};
+use crate::{DeclaredKinds, ExpectedProperty, MappingError, Pattern, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, EntityKind, Individual,
@@ -24,6 +24,19 @@ pub(crate) fn declaration_kind(value: &Iri<String>) -> Option<EntityKind> {
     .find(|(_, ns, local)| value == name(ns, local))
     .map(|v| v.0)
 }
+/// The `rdf:type` object that declares an entity of `kind` (Mapping Table
+/// 7), the inverse of [`declaration_kind`].
+pub(crate) fn declaration_type(kind: EntityKind) -> &'static Term {
+    match kind {
+        EntityKind::Class => term_ref(OWL, "Class"),
+        EntityKind::ObjectProperty => term_ref(OWL, "ObjectProperty"),
+        EntityKind::DataProperty => term_ref(OWL, "DatatypeProperty"),
+        EntityKind::AnnotationProperty => term_ref(OWL, "AnnotationProperty"),
+        EntityKind::NamedIndividual => term_ref(OWL, "NamedIndividual"),
+        EntityKind::Datatype => term_ref(RDFS, "Datatype"),
+    }
+}
+
 pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
     declaration_kind(value).is_some()
         || characteristic_type(value).is_some()
@@ -282,12 +295,15 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         if crate::reserved::BuiltinAnnotationProperty::contains(property) {
             return Ok(PropertyKind::Annotation);
         }
+        let property_kinds = DeclaredKinds::empty()
+            .with(EntityKind::ObjectProperty)
+            .with(EntityKind::DataProperty)
+            .with(EntityKind::AnnotationProperty);
+        let kinds = self.declared_as(property, property_kinds).await?;
         match (
-            self.has_type(property, iri(OWL, "ObjectProperty")).await?,
-            self.has_type(property, iri(OWL, "DatatypeProperty"))
-                .await?,
-            self.has_type(property, iri(OWL, "AnnotationProperty"))
-                .await?,
+            kinds.contains(EntityKind::ObjectProperty),
+            kinds.contains(EntityKind::DataProperty),
+            kinds.contains(EntityKind::AnnotationProperty),
         ) {
             (true, false, false) => Ok(PropertyKind::Object),
             (false, true, false) => Ok(PropertyKind::Data),
@@ -304,9 +320,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         }
         let datatype = value == name(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(value).is_some()
-            || self.has_type(value, iri(RDFS, "Datatype")).await?;
+            || self.is_declared(value, EntityKind::Datatype).await?;
         let class = Name::any(&[name(OWL, "Thing"), name(OWL, "Nothing")], value)
-            || self.has_type(value, iri(OWL, "Class")).await?;
+            || self.is_declared(value, EntityKind::Class).await?;
         if !class || datatype {
             return Err(MappingError::ClassTyping(value.to_string()).into());
         }

@@ -35,7 +35,7 @@ pub enum RunError {
         /// The document.
         path: PathBuf,
         /// The cache or image failure.
-        source: Box<owl_rdf_mapping::cache::CachedMemoryIndexError<RunError>>,
+        source: Box<owl_rdf_mapping::cache::CachedDocumentError<RunError>>,
     },
     /// Interning a document into its in-memory index failed.
     #[error("{path}: in-memory index: {source}")]

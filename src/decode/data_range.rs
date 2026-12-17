@@ -2,11 +2,12 @@
 use super::{Decoder, allowed, one, optional};
 use crate::DeclarationLookup;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, iri, subject, term};
+use crate::encode::{OWL, RDF, RDFS, subject, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, FacetRestriction, ObjectPropertyExpression, VocabularyTerm,
+    Axiom, ClassExpression, DataRange, EntityKind, FacetRestriction, ObjectPropertyExpression,
+    VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term};
 
@@ -19,7 +20,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         {
             return Ok(true);
         }
-        self.has_type(datatype, iri(RDFS, "Datatype")).await
+        self.is_declared(datatype, EntityKind::Datatype).await
     }
 
     /// Mapping §3.2.5 Table 16: `x owl:equivalentClass y` is a datatype
@@ -57,8 +58,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         };
         let known = datatype == name(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(datatype).is_some()
-            || self.has_type(datatype, iri(RDFS, "Datatype")).await?;
-        if !known || self.has_type(datatype, iri(OWL, "Class")).await? {
+            || self.is_declared(datatype, EntityKind::Datatype).await?;
+        if !known || self.is_declared(datatype, EntityKind::Class).await? {
             return Err(MappingError::DatatypeTyping(datatype.to_string()).into());
         }
         Ok(datatype.clone())

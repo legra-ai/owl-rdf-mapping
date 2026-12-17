@@ -1,5 +1,8 @@
 //! The in-memory index: interned terms and compact sorted keys.
+mod codec;
+mod encoded;
 mod entries;
+mod groups;
 mod index;
 mod interner;
 mod persist;
@@ -8,4 +11,5 @@ mod writer;
 
 pub use entries::{MemoryEntries, MemoryGraphs};
 pub use index::MemoryQuadIndex;
+pub use persist::MemoryIndexImage;
 pub use writer::MemoryQuadIndexWriter;
