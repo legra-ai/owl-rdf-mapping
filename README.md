@@ -354,15 +354,19 @@ descriptors. `MemoryQuadIndex` is the in-memory reference implementation.
 and admitted by a process-wide `sort_governor::SorterHandle` (in memory when
 small, spilled otherwise); sealing streams the sorted keys into a run file
 with a sparse offset index (one sample per 64 records) for `O(log n)` subject
-seeks, written under a temporary name and renamed into place. A sealed run of
-at most `ResidencyLimit` records is served from memory, larger runs from disk.
+seeks, written under a temporary name and renamed into place. A run is
+derived data and is not synced; its footer carries a BLAKE3 digest of the
+body, checked on open, so a run a crash left torn is rejected and rebuilt.
+A sealed run of at most `ResidencyLimit` records is served from memory,
+decoded once on first read, larger runs from disk.
 
 `cache::IndexCache` keeps sealed runs in a configurable directory under a
 BLAKE3 key over a cheap `InputFingerprint` (canonical path, size, nanosecond
 mtime and ctime, device and inode, owner, group and mode, the first and last
 1000 bytes) plus the mapper and index format versions. A hit skips parsing
 and sorting; eviction keeps the directory within a `CacheBudget` of entries
-and bytes.
+and bytes, scanning the directory only when the tracked occupancy may
+exceed it.
 
 `index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
 subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
@@ -376,3 +380,14 @@ The reverse mapping also reads `owl:inverseOf`, `owl:equivalentProperty`,
 `owl:propertyDisjointWith`, `owl:sameAs`, `owl:differentFrom`, and the
 `owl:AllDisjointProperties` and `owl:AllDifferent` descriptors (Mapping
 Tables 16 and 17), typing property operands by their declarations.
+
+## FIBO to Manchester syntax
+
+`examples/fibo_to_manchester` maps a whole ontology closure: pass 1 parses
+each RDF/XML document once (`rdf-xml-codec`) into its governed quad index
+and declaration table, both cached; pass 2 maps every cached index, typed by
+the united table through `CoveringDeclarations`, and writes it with
+`owl-manchester-codec`. An annotation assertion about an entity whose frame
+the writer has closed reopens the frame with the entity's declaration. See
+`benches/fibo/SOURCE.md` for the pinned corpus.
+

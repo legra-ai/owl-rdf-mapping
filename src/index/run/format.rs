@@ -11,7 +11,7 @@ use crate::index::IndexKey;
 
 pub(super) const MAGIC: [u8; 8] = *b"ORMQIDX\0";
 pub(super) const HEADER_LEN: u64 = 12;
-pub(super) const FOOTER_LEN: u64 = 32;
+pub(super) const FOOTER_LEN: u64 = 64;
 /// One sample is kept for this many records: seeks scan at most this many.
 pub(super) const SPARSE_STRIDE: u64 = 64;
 /// Upper bound of one encoded record, refusing corrupt length prefixes.
@@ -28,7 +28,7 @@ pub struct IndexFormatVersion(u32);
 
 impl IndexFormatVersion {
     /// The layout written by this crate.
-    pub const CURRENT: Self = Self(2);
+    pub const CURRENT: Self = Self(3);
 
     /// The numeric version.
     #[must_use]
@@ -66,6 +66,10 @@ pub(super) struct Footer {
     pub records_end: u64,
     pub samples: u64,
     pub records: u64,
+    /// BLAKE3 of every byte before the footer. A run is written without
+    /// a sync (it is derived and rebuildable); the digest is how a reader
+    /// knows a run survived intact.
+    pub digest: [u8; 32],
 }
 
 impl Footer {
@@ -74,7 +78,8 @@ impl Footer {
         bytes[..8].copy_from_slice(&self.records_end.to_le_bytes());
         bytes[8..16].copy_from_slice(&self.samples.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.records.to_le_bytes());
-        bytes[24..].copy_from_slice(&MAGIC);
+        bytes[24..56].copy_from_slice(&self.digest);
+        bytes[56..].copy_from_slice(&MAGIC);
         bytes
     }
 
@@ -82,11 +87,12 @@ impl Footer {
         let word = |at: usize| -> Option<u64> {
             Some(u64::from_le_bytes(bytes[at..at + 8].try_into().ok()?))
         };
-        (bytes[24..] == MAGIC).then_some(())?;
+        (bytes[56..] == MAGIC).then_some(())?;
         Some(Self {
             records_end: word(0)?,
             samples: word(8)?,
             records: word(16)?,
+            digest: bytes[24..56].try_into().ok()?,
         })
     }
 }

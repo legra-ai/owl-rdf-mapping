@@ -212,3 +212,23 @@ async fn truncated_or_foreign_files_are_refused() {
         Err(GovernedIndexError::Corrupt(_))
     ));
 }
+
+#[tokio::test]
+async fn a_run_torn_inside_its_body_fails_its_digest() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("index.run");
+    drop(governed(path.clone(), ResidencyLimit::DISK).await);
+    let mut bytes = async_fs_io::read_bounded(&path, 1 << 24)
+        .await
+        .expect("read");
+    // A record byte past the header: the footer still parses.
+    bytes[20] ^= 0xff;
+    let torn = directory.path().join("torn.run");
+    async_fs_io::write_bytes(&torn, &bytes)
+        .await
+        .expect("write");
+    assert!(matches!(
+        SealedQuadIndex::open(&torn, ResidencyLimit::DISK).await,
+        Err(GovernedIndexError::Corrupt("run digest"))
+    ));
+}
