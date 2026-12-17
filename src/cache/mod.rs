@@ -7,6 +7,7 @@ mod entry_file;
 mod error;
 mod fingerprint;
 mod key;
+mod pack;
 mod store;
 mod vocabulary;
 

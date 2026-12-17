@@ -1,8 +1,9 @@
 //! Root selection for the document reader (Mapping §3): what a subject
 //! node is and how each of its triples is treated.
+use crate::Row;
 use crate::encode::{OWL, RDF, RDFS, axiom_predicate, name, structural_predicate};
 use iri_rfc3987::Iri;
-use rdf_structural_model::{Term, Triple};
+use rdf_structural_model::Term;
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
@@ -80,7 +81,7 @@ impl Role {
 
     /// Mapping §3: which triples start an item and which belong to the
     /// structure of another item's root.
-    pub(super) fn select(&self, triple: &Triple) -> Selection {
+    pub(super) fn select(&self, triple: &Row<'_>) -> Selection {
         let typed = |ns: &str, local: &str| {
             triple.predicate() == name(RDF, "type") && triple.object() == name(ns, local)
         };
@@ -120,7 +121,7 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
-    pub(super) fn observe(&mut self, row: &Triple) {
+    pub(super) fn observe(&mut self, row: &Row<'_>) {
         let predicate = row.predicate();
         if predicate == name(OWL, "annotatedSource") {
             self.descriptor = true;

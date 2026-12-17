@@ -163,7 +163,8 @@ multi-threaded runtime: a generic consumer can `tokio::spawn` them.
 
 `DocumentReader` reverse-maps one ontology document graph (Mapping §3) as a
 pull-based asynchronous stream: each `next().await` yields one
-`DocumentEntry`, the main triple plus either a `DocumentItem` or the typed
+`DocumentEntry`, the main triple (a `Row` lending the graph's terms) plus
+either a `DocumentItem` or the typed
 `MappingError` that refused that root. A refusal does not end the stream;
 backend failures and cancellation do. The reader selects main triples
 itself, so callers never guess which triples start an axiom:
@@ -219,10 +220,16 @@ always ask the lookup first, so a declared entity costs one lookup.
 `DeclarationLookup`.
 The triple must occur in the selected graph. The reader opens a lazy,
 graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
-retained rows, recursive expansion, query count and cumulative work. Backends
-must enforce the supplied maximum term-content size before allocating returned
-owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
-resources when a pending future/cursor is dropped. A `Pattern` borrows its
+retained rows, recursive expansion, query count and cumulative work. A cursor
+yields `Row<'a>` values: a backend that keeps its terms for the read, as an
+in-memory index keeps the terms it interned per document, lends them
+(`Row::lent`, `Row::of`), so serving a row copies three references and no
+string; a backend that builds its terms per row shares them (`Row::shared`).
+Owned terms are made only where the mapping hands them on: into an axiom,
+or by `Row::to_triple`. Backends must enforce the supplied maximum
+term-content size before returning a row, obey the exact `Pattern`, bound
+their own I/O buffers, and release resources when a pending future/cursor
+is dropped. A `Pattern` borrows its
 bound terms, so a probe clones nothing; a cursor that must keep it past
 `query` takes `Pattern::owned` (an `OwnedPattern`). Implementing `query` by first
 collecting a whole graph violates this contract.
@@ -380,16 +387,27 @@ mtime and ctime, device and inode, owner, group and mode, the first and last
 1000 bytes) plus the mapper and index format versions. A hit skips parsing
 and sorting; eviction keeps the directory within a `CacheBudget` of entries
 and bytes, scanning the directory only when the tracked occupancy may
-exceed it. A document entry holds a memory index image and its declaration
-table in one file, so a lookup of the declarations reads only the trailer
-and the table. It is written at its key path in one job, without the
-rename a run takes: one still being written or torn by a crash fails its
-trailer or digest and is rebuilt.
+exceed it. Every document entry, a memory index image and its declaration
+table, is one record of a single pack file, `documents.pack`, keyed by the
+same fingerprint key. The cache scans the record headers once, at its first
+document lookup; a lookup is then a map probe and a read is one positional
+read through a reused handle, and a publication appends one record. A
+record frames the table before the image under a header check, and each
+section carries its own BLAKE3 digest, so a lookup of the declarations
+reads only the header and the table. A tail torn by a crash ends the scan
+and is cut off, and a record whose header or section fails its check is
+forgotten and rebuilt. Eviction counts each record as an entry, oldest
+first among records and files alike, and rewrites the pack without the
+evicted records; a pack whose forgotten and superseded records take as
+much room as the live ones is rewritten too.
 
 `index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
 subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
 seeks the backlinks under `x`, and the full scan streams the graph in index
-order. `index::GraphDocumentReader` runs the whole-document reverse mapping
+order. A `QuadIndex` serves each entry as a `ServedEntry` at its ordinal:
+`MemoryQuadIndex` lends the terms it interned, so a served row is three
+references into the document's term tables; a disk-resident run shares the
+triple it decoded. `index::GraphDocumentReader` runs the whole-document reverse mapping
 over it and tags each entry with its source graph (`GraphEntry`), so quad
 readers (TriG, N-Quads, JSON-LD datasets) can feed the index directly; index a
 dataset with `GraphScope::Union` to map the union of its graphs.
@@ -415,11 +433,12 @@ properties over n > 2 operands read back as n-1 binary axioms.
 
 `examples/fibo_to_manchester` maps a whole ontology closure. Pass 1 parses
 each RDF/XML document once (`rdf-xml-codec`) into its declaration table and,
-for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached per
-document in one checked entry. A larger document is indexed by the sort
+for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached as
+one checked record of the cache's pack file. A larger document is indexed by the sort
 governor into a cached governed run. Pass 2 loads each index, maps it typed
 by the united table through `CoveringDeclarations`, and writes it with
-`owl-manchester-codec`. Documents run in parallel, largest first. An
+`owl-manchester-codec`. Documents run in parallel on half the hardware
+threads, largest first. An
 annotation assertion about an entity whose frame the writer has closed
 reopens the frame with the entity's declaration. `benches/fibo/SOURCE.md`
 pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
@@ -428,10 +447,11 @@ pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
 
 FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
 documents, 89 MB. Apple M3 Max, 16 cores, 128 GiB, macOS; the machine was
-shared with other builds (load average up to 54 during the runs), which
+shared with other builds (load average 12-19 during the runs), which
 makes wall time noisy: compare instructions retired across runs, and wall
 time only within a round. Each figure is the median of five rounds; a round
-runs our cold case, our warm case and horned-owl back to back under
+runs our cold case, our warm case and horned-owl back to back, on the
+same thread pool, under
 `/usr/bin/time -l` (wall time, peak resident set, instructions retired,
 which count kernel work too). OWLAPI ran twice, earlier, at load average
 23-61. Our figures include the OWL 2 DL consumption check (Mapping §3):
@@ -442,13 +462,14 @@ it finds no leftover on this corpus.
 
 | Converter | Wall | Peak RSS | Instructions | Written |
 |---|---:|---:|---:|---:|
-| owl-rdf-mapping, warm cache | 0.22 s | 52 MiB | 9.6 G | 271,818 items |
-| owl-rdf-mapping, cold cache | 0.45 s | 61 MiB | 15.4 G | 271,818 items |
-| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.26 s | 60 MiB | 13.6 G | 158,768 items |
+| owl-rdf-mapping, warm cache | 0.13 s | 49 MiB | 7.4 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 0.21 s | 57 MiB | 12.4 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.20 s | 60 MiB | 13.2 G | 158,768 items |
 | OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
 
-Of the cold run's instructions, about 5.0 G parse RDF/XML in
-`rdf-xml-codec` 0.0.9 and about 2.2 G render Manchester syntax in
+Of the cold run's busy samples, about a quarter (about 3.0 G
+instructions) parse RDF/XML in `rdf-xml-codec` 0.0.10 and about a seventh
+(about 1.8 G) render Manchester syntax in
 `owl-manchester-codec`; the rest is indexing, the cache and the reverse
 mapping.
 

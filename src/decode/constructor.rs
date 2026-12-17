@@ -1,12 +1,13 @@
 //! Boolean class constructors and enumerations (Mapping Tables 13, 15, 18).
 use super::{Decoder, allowed, optional};
 use crate::DeclarationLookup;
+use crate::Row;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, iri, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, ClassExpression, EntityKind};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 /// The predicate of one class constructor: `owl:intersectionOf`,
 /// `owl:unionOf`, `owl:complementOf` or `owl:oneOf`.
@@ -48,7 +49,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     /// `owl:Class` node, from its retained outgoing edges.
     pub(super) async fn class_constructor(
         &mut self,
-        rows: &[Triple],
+        rows: &[Row<'_>],
         depth: usize,
         path: &mut Vec<Subject>,
     ) -> Result<ClassExpression, ReadError<R::Error>> {

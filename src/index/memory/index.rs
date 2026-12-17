@@ -11,8 +11,8 @@ use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
 use crate::index::{
-    EdgeClass, EntryOrdinal, GraphScope, IndexCodecError, IndexEntry, IndexKey, PhaseRank,
-    QuadIndex,
+    EdgeClass, EntryOrdinal, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex,
+    ServedEntry,
 };
 
 /// A sealed, sorted, deduplicated in-memory index.
@@ -89,10 +89,9 @@ impl MemoryQuadIndex {
     }
 
     /// The entry at `position` of the key order.
-    fn entry_at(&self, position: usize) -> IndexEntry {
+    fn served_at(&self, position: usize) -> ServedEntry<'_> {
         self.terms
-            .entry(&self.keys[position])
-            .at(EntryOrdinal::new(position as u64))
+            .served(&self.keys[position], EntryOrdinal::new(position as u64))
     }
 
     /// The position of `key`, a reference into this index's keys.
@@ -153,11 +152,14 @@ impl QuadIndex for MemoryQuadIndex {
         Ok(positions.start as u64..positions.end as u64)
     }
 
-    async fn entry_at(&self, ordinal: EntryOrdinal) -> Result<Option<IndexEntry>, Self::Error> {
+    async fn entry_at(
+        &self,
+        ordinal: EntryOrdinal,
+    ) -> Result<Option<ServedEntry<'_>>, Self::Error> {
         Ok(usize::try_from(ordinal.get())
             .ok()
             .filter(|position| *position < self.keys.len())
-            .map(|position| self.entry_at(position)))
+            .map(|position| self.served_at(position)))
     }
 
     fn spill_directory(&self) -> Option<&std::path::Path> {

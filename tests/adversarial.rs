@@ -2,7 +2,7 @@
 mod support;
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError,
+    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError, Row,
     TripleCursor, read_axiom,
 };
 use owl_structural_model::{
@@ -56,13 +56,13 @@ struct Cursor<'a> {
     pattern: OwnedPattern,
     offset: usize,
 }
-impl TripleCursor for Cursor<'_> {
+impl<'a> TripleCursor<'a> for Cursor<'a> {
     type Error = std::convert::Infallible;
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         while let Some(row) = self.graph.get(self.offset) {
             self.offset += 1;
             if self.pattern.matches(row) {
-                return Ok(Some(row.clone()));
+                return Ok(Some(Row::of(row)));
             }
         }
         Ok(None)

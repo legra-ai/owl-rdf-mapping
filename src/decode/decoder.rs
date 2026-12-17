@@ -8,13 +8,13 @@
 use crate::{DeclarationLookup, DeclaredKinds};
 use iri_rfc3987::Iri;
 use owl_structural_model::EntityKind;
-use rdf_structural_model::{Subject, Triple};
+use rdf_structural_model::Subject;
 
 use crate::bounded::Budget;
-use crate::{MappingError, Pattern, RdfRead, ReadError, TripleCursor};
+use crate::{MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor};
 
 pub(crate) struct Decoder<'a, R: RdfRead, D> {
-    pub main: &'a Triple,
+    pub main: &'a Row<'a>,
     pub reader: &'a R,
     /// Declarations made outside the selected graph.
     pub declarations: &'a D,
@@ -32,13 +32,13 @@ impl<'a, R: RdfRead> RowStream<'a, '_, R> {
     pub(super) async fn next(
         &mut self,
         budget: &mut Budget<'_>,
-    ) -> Result<Option<Triple>, ReadError<R::Error>> {
+    ) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
         budget.check(0)?;
         let next = self.cursor.next().await.map_err(ReadError::Access)?;
         budget.check(0)?;
         let Some(row) = next else { return Ok(None) };
         budget.triple(&row)?;
-        if !self.pattern.matches(&row) {
+        if !self.pattern.admits(&row) {
             return Err(MappingError::Malformed("backend returned nonmatching row").into());
         }
         Ok(Some(row))
@@ -64,7 +64,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     pub(crate) async fn rows(
         &mut self,
         pattern: Pattern<'_>,
-    ) -> Result<Vec<Triple>, ReadError<R::Error>> {
+    ) -> Result<Vec<Row<'a>>, ReadError<R::Error>> {
         let mut stream = self.stream(pattern).await?;
         // bounded: every retained row is charged to the per-call triple/byte budget.
         let mut rows = Vec::new();
@@ -156,7 +156,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     pub(crate) async fn outgoing(
         &mut self,
         node: &Subject,
-    ) -> Result<Vec<Triple>, ReadError<R::Error>> {
+    ) -> Result<Vec<Row<'a>>, ReadError<R::Error>> {
         let mut rows = self
             .rows(Pattern {
                 subject: Some(node),

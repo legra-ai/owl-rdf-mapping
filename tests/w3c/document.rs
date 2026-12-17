@@ -71,7 +71,8 @@ impl Fixture {
         // bounded: one W3C test document.
         let mut entries = Vec::new();
         while let Some(entry) = run(reader.next()).unwrap() {
-            entries.push(entry.into_parts());
+            let (root, outcome) = entry.into_parts();
+            entries.push((root.to_triple(), outcome));
         }
         entries
     }
@@ -100,7 +101,8 @@ impl Fixture {
         // bounded: one W3C test document.
         let mut entries = Vec::new();
         while let Some(entry) = reader.next().await.unwrap() {
-            entries.push(entry.into_parts());
+            let (root, outcome) = entry.into_parts();
+            entries.push((root.to_triple(), outcome));
         }
         entries
     }

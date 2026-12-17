@@ -11,7 +11,7 @@ use std::{
 };
 
 use hashbrown::HashTable;
-use owl_rdf_mapping::{OwnedPattern, Pattern, RdfRead, TripleCursor};
+use owl_rdf_mapping::{OwnedPattern, Pattern, RdfRead, Row, TripleCursor};
 use rdf_structural_model::{Subject, Term, Triple};
 
 /// Interned triples with subject and object indexes into them.
@@ -173,13 +173,13 @@ pub struct Cursor<'a> {
     positions: Candidates<'a>,
 }
 
-impl TripleCursor for Cursor<'_> {
+impl<'a> TripleCursor<'a> for Cursor<'a> {
     type Error = Infallible;
 
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         for position in self.positions.by_ref() {
             if self.graph.matches(position, &self.pattern) {
-                return Ok(Some(self.graph.triple(position)));
+                return Ok(Some(Row::shared(self.graph.triple(position))));
             }
         }
         Ok(None)

@@ -3,7 +3,7 @@ use rdf_structural_model::{BlankNodeId, GraphName, Quad, Subject, Term, Triple};
 
 use super::{
     GraphScope, IndexEdge, IndexEntry, MemoryQuadIndex, MemoryQuadIndexWriter, PhaseRank,
-    QuadIndex, QuadIndexWriter,
+    QuadIndex, QuadIndexWriter, ServedEntry,
 };
 use crate::encode::{OWL, RDF, RDFS, iri};
 
@@ -60,10 +60,16 @@ fn default_graph(triples: Vec<Triple>) -> impl Iterator<Item = Quad> {
         .map(|triple| Quad::new(triple, GraphName::Default))
 }
 
-fn collect<S: futures_core::Stream<Item = Result<IndexEntry, E>> + Unpin, E: std::fmt::Debug>(
-    stream: S,
-) -> Vec<IndexEntry> {
-    ready(stream.map(|entry| entry.expect("entry")).collect())
+fn collect<'a, S, E>(stream: S) -> Vec<IndexEntry>
+where
+    S: futures_core::Stream<Item = Result<ServedEntry<'a>, E>> + Unpin,
+    E: std::fmt::Debug,
+{
+    ready(
+        stream
+            .map(|entry| entry.expect("entry").to_entry())
+            .collect(),
+    )
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! Mapping §3.1.2 Table 5: triples that OWL 1 DL documents carry beside
 //! the triple that matters, removed before the graph is parsed.
+use crate::Row;
 use crate::encode::{OWL, RDF, RDFS, iri, iri_ref, name};
 use crate::{Limits, Pattern, RdfRead, ReadError, TripleCursor};
-use rdf_structural_model::{Term, Triple};
+use rdf_structural_model::Term;
 
 /// One `rdf:type` object that Table 5 removes when a companion is present.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,12 +77,12 @@ impl RedundantType {
     }
 
     /// Remove the redundant `rdf:type` triples from one node's edge set.
-    pub(crate) fn prune(rows: &mut Vec<Triple>) {
-        let typed = |rows: &[Triple], class: &Term| {
+    pub(crate) fn prune(rows: &mut Vec<Row<'_>>) {
+        let typed = |rows: &[Row<'_>], class: &Term| {
             rows.iter()
                 .any(|row| row.predicate() == name(RDF, "type") && row.object() == class)
         };
-        let has = |rows: &[Triple], local: &str| {
+        let has = |rows: &[Row<'_>], local: &str| {
             rows.iter().any(|row| row.predicate() == name(RDF, local))
         };
         // bounded: at most the four Table 5 types.
@@ -109,7 +110,7 @@ impl RedundantType {
     pub(crate) async fn is_redundant<R: RdfRead>(
         graph: &R,
         limits: &Limits,
-        triple: &Triple,
+        triple: &Row<'_>,
     ) -> Result<bool, ReadError<R::Error>> {
         if triple.predicate() != name(RDF, "type") {
             return Ok(false);

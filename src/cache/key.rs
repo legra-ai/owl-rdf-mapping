@@ -85,6 +85,16 @@ impl CacheKey {
         Self(*hasher.finalize().as_bytes())
     }
 
+    /// The key's bytes.
+    pub(super) fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// The key of stored bytes.
+    pub(super) fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// The cache file name of this key for `purpose`.
     #[must_use]
     pub fn file_name(self, purpose: CachePurpose) -> String {

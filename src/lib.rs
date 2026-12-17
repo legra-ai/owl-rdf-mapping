@@ -209,6 +209,8 @@ mod preflight;
 
 mod implied;
 mod redundant;
+mod row;
+pub use row::Row;
 mod reserved;
 
 mod declarations;

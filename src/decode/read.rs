@@ -5,7 +5,7 @@ use crate::bounded::Budget;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, term};
 use crate::{
-    CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError,
+    CancellationToken, DeclarationLookup, Limits, MappingError, Pattern, RdfRead, ReadError, Row,
 };
 use owl_structural_model::{Axiom, Entity, EntityKind, SubObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term, Triple};
@@ -36,8 +36,9 @@ pub async fn read_axiom<R: RdfRead, D: DeclarationLookup<R::Error>>(
     limits: &Limits,
     cancellation: &CancellationToken,
 ) -> Result<Axiom, ReadError<R::Error>> {
+    let root = Row::of(root);
     Decoder {
-        main: root,
+        main: &root,
         reader: graph,
         declarations,
         budget: Budget::new(limits, cancellation)?,

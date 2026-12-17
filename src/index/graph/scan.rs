@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use rdf_structural_model::{GraphName, Subject};
 
 use super::IndexedReadError;
-use crate::index::{IndexEntry, PhaseRank, QuadIndex};
+use crate::index::{PhaseRank, QuadIndex, ServedEntry};
 
 /// At most this many ontology subjects are held while scanning a graph; a
 /// document has one ontology header and the reverse mapping refuses a second.
@@ -17,12 +17,12 @@ enum Phase<'a, I: QuadIndex + 'a> {
         at: usize,
         group: Option<I::Entries<'a>>,
         rest: I::Entries<'a>,
-        peeked: Option<IndexEntry>,
+        peeked: Option<ServedEntry<'a>>,
     },
     /// Emitting every remaining entry not of an ontology subject.
     Rest {
         rest: I::Entries<'a>,
-        peeked: Option<IndexEntry>,
+        peeked: Option<ServedEntry<'a>>,
     },
     Done,
 }
@@ -47,7 +47,9 @@ impl<'a, I: QuadIndex + 'a> HeaderFirstScan<'a, I> {
         }
     }
 
-    pub(super) async fn next(&mut self) -> Result<Option<IndexEntry>, IndexedReadError<I::Error>> {
+    pub(super) async fn next(
+        &mut self,
+    ) -> Result<Option<ServedEntry<'a>>, IndexedReadError<I::Error>> {
         loop {
             match &mut self.phase {
                 Phase::Start => self.start().await?,
@@ -89,7 +91,10 @@ impl<'a, I: QuadIndex + 'a> HeaderFirstScan<'a, I> {
                         },
                     };
                     if entry.rank() != PhaseRank::Header
-                        && !self.ontologies.contains(entry.subject())
+                        && !self
+                            .ontologies
+                            .iter()
+                            .any(|ontology| entry.is_about(ontology))
                     {
                         return Ok(Some(entry));
                     }
@@ -113,13 +118,17 @@ impl<'a, I: QuadIndex + 'a> HeaderFirstScan<'a, I> {
                 peeked = Some(entry);
                 break;
             }
-            if !self.ontologies.contains(entry.subject()) {
+            if !self
+                .ontologies
+                .iter()
+                .any(|ontology| entry.is_about(ontology))
+            {
                 if self.ontologies.len() == MAX_ONTOLOGIES {
                     return Err(IndexedReadError::TooManyOntologies {
                         limit: MAX_ONTOLOGIES,
                     });
                 }
-                self.ontologies.push(entry.subject().clone());
+                self.ontologies.push(entry.group_subject().into_owned());
             }
         }
         self.phase = Phase::Groups {

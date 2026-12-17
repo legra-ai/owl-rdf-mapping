@@ -1,14 +1,14 @@
 //! A lazy cursor over the index entries matching one pattern.
 use futures_util::StreamExt;
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 use super::IndexedReadError;
 use super::consumption::Consumption;
 use super::scan::HeaderFirstScan;
 use super::unconsumed::UnconsumedScan;
-use crate::TripleCursor;
 use crate::bounded::{blank_bytes, literal_bytes};
-use crate::index::{IndexEdge, IndexEntry, QuadIndex};
+use crate::index::{QuadIndex, ServedEdge, ServedEntry};
+use crate::{Row, TripleCursor};
 
 /// Which stored edges a cursor reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub(super) enum EntrySource<'a, I: QuadIndex + 'a> {
 }
 
 impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
-    async fn next(&mut self) -> Result<Option<IndexEntry>, IndexedReadError<I::Error>> {
+    async fn next(&mut self) -> Result<Option<ServedEntry<'a>>, IndexedReadError<I::Error>> {
         match self {
             Self::Stream(stream) => stream
                 .next()
@@ -71,8 +71,7 @@ impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
     }
 
     /// Note that the row of the entry at `ordinal` was served.
-    fn serve(&self, ordinal: Option<crate::index::EntryOrdinal>) {
-        let Some(ordinal) = ordinal else { return };
+    fn serve(&self, ordinal: crate::index::EntryOrdinal) {
         match self.entries {
             EntrySource::Scan(_) => self.consumption.scanned(ordinal),
             EntrySource::Stream(_) => self.consumption.served(ordinal),
@@ -80,17 +79,17 @@ impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
         }
     }
 
-    fn row(&self, entry: IndexEntry) -> Option<Triple> {
+    fn row(&self, entry: ServedEntry<'a>) -> Option<Row<'a>> {
         match (self.filter, entry.edge()) {
-            (EdgeFilter::Outgoing, IndexEdge::Outgoing { .. }) => entry.into_graph_triple(),
-            (EdgeFilter::Backlinks, IndexEdge::AnnotatedBy(_)) => Some(entry.triple()),
+            (EdgeFilter::Outgoing, ServedEdge::Outgoing(row))
+            | (EdgeFilter::Backlinks, ServedEdge::AnnotatedBy(row)) => Some(row.clone()),
             _ => None,
         }
     }
 
     /// Every term within `max_term_bytes`, measured as the mapper's budget
     /// measures it; a triple term is left for the mapper to refuse.
-    fn within_bound(&self, row: &Triple) -> bool {
+    fn within_bound(&self, row: &Row<'_>) -> bool {
         let measure = |bytes: Result<usize, crate::MappingError>| bytes.unwrap_or(usize::MAX);
         let subject = match row.subject() {
             Subject::Iri(value) => value.as_str().len(),
@@ -110,10 +109,10 @@ impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
     }
 }
 
-impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
+impl<'a, I: QuadIndex + 'a> TripleCursor<'a> for IndexedCursor<'a, I> {
     type Error = IndexedReadError<I::Error>;
 
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         while let Some(entry) = self.entries.next().await? {
             let ordinal = entry.ordinal();
             let Some(row) = self.row(entry) else {

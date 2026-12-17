@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use iri_rfc3987::Iri;
-use owl_rdf_mapping::{CancellationToken, OwnedPattern, Pattern, RdfRead, TripleCursor};
+use owl_rdf_mapping::{CancellationToken, OwnedPattern, Pattern, RdfRead, Row, TripleCursor};
 use rdf_structural_model::{Subject, Term, Triple};
 use std::{
     convert::Infallible,
@@ -64,9 +64,9 @@ pub struct Cursor<'a> {
     pattern: OwnedPattern,
     index: usize,
 }
-impl TripleCursor for Cursor<'_> {
+impl<'a> TripleCursor<'a> for Cursor<'a> {
     type Error = Infallible;
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         let polls = self.graph.polls.get() + 1;
         self.graph.polls.set(polls);
         if let Some((token, at)) = self.graph.cancellation
@@ -77,7 +77,7 @@ impl TripleCursor for Cursor<'_> {
         while let Some(row) = self.graph.rows.get(self.index) {
             self.index += 1;
             if self.pattern.matches(row) {
-                return Ok(Some(row.clone()));
+                return Ok(Some(Row::of(row)));
             }
         }
         Ok(None)

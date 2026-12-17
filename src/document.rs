@@ -15,10 +15,10 @@ use role::{Evidence, Role, Selection};
 
 use crate::{
     CancellationToken, DeclarationLookup, HeaderItem, Limits, MappingError, Pattern, RdfRead,
-    ReadError, TripleCursor,
+    ReadError, Row, TripleCursor,
 };
 use owl_structural_model::{Axiom, OntologyId};
-use rdf_structural_model::{Subject, Triple};
+use rdf_structural_model::Subject;
 
 /// One structural item of an ontology document.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,15 +33,18 @@ pub enum DocumentItem {
 
 /// The outcome of one main triple: an item, or the typed refusal of that
 /// root. A refusal does not end the document.
+///
+/// The root is the row the reader served, lending the graph's terms for
+/// `'a`; [`Row::to_triple`] owns it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DocumentEntry {
-    root: Triple,
+pub struct DocumentEntry<'a> {
+    root: Row<'a>,
     outcome: Result<DocumentItem, MappingError>,
 }
 
-impl DocumentEntry {
+impl<'a> DocumentEntry<'a> {
     /// The main triple the item was read from.
-    pub fn root(&self) -> &Triple {
+    pub fn root(&self) -> &Row<'a> {
         &self.root
     }
 
@@ -51,7 +54,7 @@ impl DocumentEntry {
     }
 
     /// The main triple and its outcome.
-    pub fn into_parts(self) -> (Triple, Result<DocumentItem, MappingError>) {
+    pub fn into_parts(self) -> (Row<'a>, Result<DocumentItem, MappingError>) {
         (self.root, self.outcome)
     }
 }
@@ -97,7 +100,7 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     ontology: Option<Subject>,
     recent: Option<(Subject, Role)>,
     /// The declaration Table 6 adds beside the previous main triple.
-    added: Option<DocumentEntry>,
+    added: Option<DocumentEntry<'a>>,
     /// Whether the missing header was reported at the end of the scan.
     refused_headerless: bool,
     /// The final pass over the triples no item consumed.
@@ -127,7 +130,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
     }
 
     /// The next entry, or `None` after the last triple of the document.
-    pub async fn next(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+    pub async fn next(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
         if let Some(entry) = self.added.take() {
             return Ok(Some(entry));
         }
@@ -205,7 +208,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
 
     /// The end of the scan: Mapping §3.1.2 requires exactly one ontology
     /// header, so a document without one ends with a typed refusal, once.
-    async fn ended(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+    async fn ended(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
         if let Some(leftover) = self.leftover().await? {
             return Ok(Some(DocumentEntry {
                 root: leftover,
@@ -226,7 +229,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         Ok(())
     }
 
-    async fn scanned(&mut self) -> Result<Option<Triple>, ReadError<R::Error>> {
+    async fn scanned(&mut self) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
         if self.scan.is_none() {
             let graph = self.graph;
             let cursor = graph
@@ -243,7 +246,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         Ok(next)
     }
 
-    fn decoder<'b>(&'b self, main: &'b Triple) -> Result<Decoder<'b, R, D>, MappingError> {
+    fn decoder<'b>(&'b self, main: &'b Row<'b>) -> Result<Decoder<'b, R, D>, MappingError> {
         Ok(Decoder {
             main,
             reader: self.graph,
@@ -253,7 +256,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
     }
 
     /// Mapping §3.1.2: a document has exactly one ontology header.
-    async fn ontology(&mut self, triple: &Triple) -> Result<DocumentItem, ReadError<R::Error>> {
+    async fn ontology(&mut self, triple: &Row<'_>) -> Result<DocumentItem, ReadError<R::Error>> {
         match &self.ontology {
             Some(first) if first != triple.subject() => {
                 return Err(MappingError::Malformed("document has more than one ontology").into());

@@ -1,10 +1,10 @@
 //! Consumed triples and the final passes over the ones left over
 //! (Mapping §3: an OWL 2 DL graph leaves no triple unconsumed).
-use rdf_structural_model::{Subject, Triple};
+use rdf_structural_model::Subject;
 
 use super::DocumentReader;
 use crate::decode::StandaloneStructure;
-use crate::{DeclarationLookup, RdfRead, ReadError, TripleCursor};
+use crate::{DeclarationLookup, RdfRead, ReadError, Row, TripleCursor};
 
 /// The state of the final passes over unconsumed triples.
 pub(super) enum Leftovers<C> {
@@ -36,7 +36,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
     }
 
     /// The next triple no item and no standalone structure consumed.
-    pub(super) async fn leftover(&mut self) -> Result<Option<Triple>, ReadError<R::Error>> {
+    pub(super) async fn leftover(&mut self) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
         loop {
             self.check()?;
             match &mut self.leftovers {
@@ -82,10 +82,10 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
 
     /// Translate the subject of `triple` as each standalone structure in
     /// turn; the first that succeeds consumes the triples it read.
-    async fn translate(&mut self, triple: &Triple) -> Result<(), ReadError<R::Error>> {
+    async fn translate(&mut self, triple: &Row<'_>) -> Result<(), ReadError<R::Error>> {
         // A structure has no main triple: the decoder excludes its main
         // triple from a node's edges, so it gets one no graph holds.
-        let main = StandaloneStructure::main(triple.subject());
+        let main = Row::shared(StandaloneStructure::main(triple.subject()));
         for structure in StandaloneStructure::ALL {
             self.graph.begin_consumption();
             let translated = self

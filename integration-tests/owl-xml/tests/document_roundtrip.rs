@@ -2,7 +2,7 @@
 use iri_rfc3987::Iri;
 mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError,
+    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError, Row,
     TripleCursor, read_axiom,
 };
 use owl_structural_model::{AnnotationValue, Axiom};
@@ -61,9 +61,9 @@ fn object_size(object: &Term) -> usize {
         Term::Extension(value) => match *value {},
     }
 }
-impl TripleCursor for Cursor<'_> {
+impl<'a> TripleCursor<'a> for Cursor<'a> {
     type Error = &'static str;
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         while let Some(row) = self.rows.get(self.offset) {
             self.offset += 1;
             if !self.pattern.matches(row) {
@@ -79,7 +79,7 @@ impl TripleCursor for Cursor<'_> {
             {
                 return Err("fixture backend term bound");
             }
-            return Ok(Some(row.clone()));
+            return Ok(Some(Row::of(row)));
         }
         Ok(None)
     }
