@@ -7,9 +7,6 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term, Triple};
 
-mod header;
-pub use header::{HeaderMapError, map_ontology_header};
-
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /// A mapped RDF statement with its caller-owned origin.
@@ -200,7 +197,9 @@ pub use bounded::{
     CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
 };
 pub use decode::read_axiom;
-pub use encode::emit_axiom;
+pub use encode::{
+    HeaderError, HeaderItem, HeaderItems, HeaderMapError, OntologyHeader, emit_axiom,
+};
 
 mod decode_annotations;
 
