@@ -1,9 +1,10 @@
 //! Pure readers over one node's retained edge set.
 use crate::MappingError;
+use crate::Row;
 use crate::encode::iri;
 use crate::encode::name;
 use owl_structural_model::Cardinality;
-use rdf_structural_model::{Term, Triple};
+use rdf_structural_model::Term;
 
 pub(super) fn nonnegative_integer(term: &Term) -> Result<Cardinality, MappingError> {
     use xsd_datatypes::XsdNumericDatatype;
@@ -31,7 +32,7 @@ pub(super) fn nonnegative_integer(term: &Term) -> Result<Cardinality, MappingErr
 }
 
 pub(crate) fn optional<'a>(
-    rows: &'a [Triple],
+    rows: &'a [Row<'_>],
     ns: &str,
     p: &str,
 ) -> Result<Option<&'a Term>, MappingError> {
@@ -45,10 +46,10 @@ pub(crate) fn optional<'a>(
     }
     Ok(found)
 }
-pub(crate) fn one<'a>(rows: &'a [Triple], ns: &str, p: &str) -> Result<&'a Term, MappingError> {
+pub(crate) fn one<'a>(rows: &'a [Row<'_>], ns: &str, p: &str) -> Result<&'a Term, MappingError> {
     optional(rows, ns, p)?.ok_or(MappingError::Malformed("required mapping triple missing"))
 }
-pub(crate) fn allowed(rows: &[Triple], predicates: &[(&str, &str)]) -> Result<(), MappingError> {
+pub(crate) fn allowed(rows: &[Row<'_>], predicates: &[(&str, &str)]) -> Result<(), MappingError> {
     for row in rows {
         if !predicates
             .iter()

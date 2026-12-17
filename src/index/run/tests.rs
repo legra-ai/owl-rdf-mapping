@@ -109,7 +109,10 @@ async fn entries<I: QuadIndex>(stream: I::Entries<'_>) -> Vec<IndexEntry>
 where
     I::Error: std::fmt::Debug,
 {
-    stream.map(|entry| entry.expect("entry")).collect().await
+    stream
+        .map(|entry| entry.expect("entry").to_entry())
+        .collect()
+        .await
 }
 
 async fn assert_same<I: QuadIndex>(index: &I, expected: &crate::index::MemoryQuadIndex)
@@ -350,8 +353,8 @@ where
             .await
             .expect("read")
             .expect("stored");
-        assert_eq!(entry.ordinal(), Some(ordinal));
-        entries.push(entry);
+        assert_eq!(entry.ordinal(), ordinal);
+        entries.push(entry.to_entry());
     }
     let past = EntryOrdinal::new(index.entry_count());
     assert!(index.entry_at(past).await.expect("read").is_none());

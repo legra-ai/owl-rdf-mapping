@@ -163,7 +163,8 @@ multi-threaded runtime: a generic consumer can `tokio::spawn` them.
 
 `DocumentReader` reverse-maps one ontology document graph (Mapping §3) as a
 pull-based asynchronous stream: each `next().await` yields one
-`DocumentEntry`, the main triple plus either a `DocumentItem` or the typed
+`DocumentEntry`, the main triple (a `Row` lending the graph's terms) plus
+either a `DocumentItem` or the typed
 `MappingError` that refused that root. A refusal does not end the stream;
 backend failures and cancellation do. The reader selects main triples
 itself, so callers never guess which triples start an axiom:
@@ -219,10 +220,16 @@ always ask the lookup first, so a declared entity costs one lookup.
 `DeclarationLookup`.
 The triple must occur in the selected graph. The reader opens a lazy,
 graph-scoped `TripleCursor`; the mapper pulls rows only as required and bounds
-retained rows, recursive expansion, query count and cumulative work. Backends
-must enforce the supplied maximum term-content size before allocating returned
-owned rows, obey the exact `Pattern`, bound their own I/O buffers, and release
-resources when a pending future/cursor is dropped. A `Pattern` borrows its
+retained rows, recursive expansion, query count and cumulative work. A cursor
+yields `Row<'a>` values: a backend that keeps its terms for the read, as an
+in-memory index keeps the terms it interned per document, lends them
+(`Row::lent`, `Row::of`), so serving a row copies three references and no
+string; a backend that builds its terms per row shares them (`Row::shared`).
+Owned terms are made only where the mapping hands them on: into an axiom,
+or by `Row::to_triple`. Backends must enforce the supplied maximum
+term-content size before returning a row, obey the exact `Pattern`, bound
+their own I/O buffers, and release resources when a pending future/cursor
+is dropped. A `Pattern` borrows its
 bound terms, so a probe clones nothing; a cursor that must keep it past
 `query` takes `Pattern::owned` (an `OwnedPattern`). Implementing `query` by first
 collecting a whole graph violates this contract.
@@ -389,7 +396,10 @@ trailer or digest and is rebuilt.
 `index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
 subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
 seeks the backlinks under `x`, and the full scan streams the graph in index
-order. `index::GraphDocumentReader` runs the whole-document reverse mapping
+order. A `QuadIndex` serves each entry as a `ServedEntry` at its ordinal:
+`MemoryQuadIndex` lends the terms it interned, so a served row is three
+references into the document's term tables; a disk-resident run shares the
+triple it decoded. `index::GraphDocumentReader` runs the whole-document reverse mapping
 over it and tags each entry with its source graph (`GraphEntry`), so quad
 readers (TriG, N-Quads, JSON-LD datasets) can feed the index directly; index a
 dataset with `GraphScope::Union` to map the union of its graphs.

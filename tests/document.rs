@@ -38,7 +38,8 @@ fn read_all(rows: Vec<Triple>) -> Result<Vec<(Triple, Outcome)>, ReadError<Infal
     // bounded: test fixtures hold fewer than 100 triples.
     let mut entries = Vec::new();
     while let Some(entry) = run(reader.next())? {
-        entries.push(entry.into_parts());
+        let (root, outcome) = entry.into_parts();
+        entries.push((root.to_triple(), outcome));
     }
     Ok(entries)
 }

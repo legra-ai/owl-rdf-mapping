@@ -6,7 +6,7 @@ use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 use super::terms::{OWL, RDF, iri};
 use super::vocabulary::{annotation_term, structural_predicate, term};
 use crate::bounded::Budget;
-use crate::{MappingError, ReadError, TripleSink};
+use crate::{MappingError, ReadError, Row, TripleSink};
 
 /// Forward mapping of one axiom. Nothing is retained: each triple is charged to
 /// the budget and awaited into the sink before the encoder continues.
@@ -39,7 +39,7 @@ impl<S: TripleSink> Encoder<'_, S> {
         ))
     }
     pub(super) async fn push(&mut self, triple: Triple) -> Result<(), ReadError<S::Error>> {
-        self.budget.triple(&triple)?;
+        self.budget.triple(&Row::of(&triple))?;
         self.sink.emit(triple).await.map_err(ReadError::Access)?;
         self.budget.check(0)?;
         Ok(())

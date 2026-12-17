@@ -2,6 +2,8 @@
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
 use std::future::Future;
+
+use crate::Row;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Hard caps for one mapping call; no graph-wide state is retained.
@@ -51,9 +53,14 @@ pub struct Pattern<'p> {
 }
 impl Pattern<'_> {
     pub fn matches(&self, triple: &Triple) -> bool {
-        self.subject.is_none_or(|v| v == triple.subject())
-            && self.predicate.is_none_or(|v| v == triple.predicate())
-            && self.object.is_none_or(|v| v == triple.object())
+        self.admits(&Row::of(triple))
+    }
+
+    /// Whether `row` matches the pattern.
+    pub fn admits(&self, row: &Row<'_>) -> bool {
+        self.subject.is_none_or(|v| v == row.subject())
+            && self.predicate.is_none_or(|v| v == row.predicate())
+            && self.object.is_none_or(|v| v == row.object())
     }
 
     /// An owned copy, for a cursor that outlives the borrowed terms.
@@ -87,12 +94,20 @@ impl OwnedPattern {
     pub fn matches(&self, triple: &Triple) -> bool {
         self.as_pattern().matches(triple)
     }
+
+    /// Whether `row` matches the pattern.
+    pub fn admits(&self, row: &Row<'_>) -> bool {
+        self.as_pattern().admits(row)
+    }
 }
 /// Lazy cursor over distinct matching triples. Do not materialize a graph in `next`.
 /// Dropping the read future/cursor must release any outstanding access resources.
-pub trait TripleCursor: Send {
+///
+/// Each [`Row`] may lend terms the backend keeps for the read `'a`, so
+/// serving a row need not copy a string.
+pub trait TripleCursor<'a>: Send {
     type Error: Send;
-    fn next(&mut self) -> impl Future<Output = Result<Option<Triple>, Self::Error>> + Send;
+    fn next(&mut self) -> impl Future<Output = Result<Option<Row<'a>>, Self::Error>> + Send;
 }
 /// Async access to a caller-selected graph. Queries must be lazy and obey the pattern.
 /// The mapper bounds polls and retained rows. The backend MUST enforce
@@ -102,7 +117,7 @@ pub trait TripleCursor: Send {
 /// interrupt pending I/O promptly. Counts and bytes measure content, not String capacity.
 pub trait RdfRead: Sync {
     type Error: Send;
-    type Cursor<'a>: TripleCursor<Error = Self::Error> + Send
+    type Cursor<'a>: TripleCursor<'a, Error = Self::Error> + Send
     where
         Self: 'a;
     fn query(
@@ -294,7 +309,7 @@ impl<'a> Budget<'a> {
         self.check(0)?;
         charge(&mut self.queries, 1, self.limits.max_queries, "queries")
     }
-    pub fn triple(&mut self, triple: &Triple) -> Result<(), MappingError> {
+    pub fn triple(&mut self, triple: &Row<'_>) -> Result<(), MappingError> {
         self.check(0)?;
         let subject = match triple.subject() {
             Subject::Iri(v) => v.as_str().len(),

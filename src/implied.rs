@@ -1,10 +1,11 @@
 //! Mapping §3.1.2 Table 6: the declaration an OWL 1 DL characteristic type
 //! adds to the graph beside itself.
+use crate::Row;
 use crate::encode::{OWL, RDF, iri, iri_ref, name};
 use crate::reserved::ImpliedDeclaration;
 use crate::{Limits, Pattern, RdfRead, ReadError, TripleCursor};
 use owl_structural_model::{Axiom, Entity, EntityKind};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 /// The `x rdf:type owl:ObjectProperty` triple Table 6 adds for the main
 /// triple `x rdf:type T`, as the declaration it yields.
@@ -17,7 +18,7 @@ impl AddedDeclaration {
     pub(crate) async fn of<R: RdfRead>(
         graph: &R,
         limits: &Limits,
-        triple: &Triple,
+        triple: &Row<'_>,
     ) -> Result<Option<Axiom>, ReadError<R::Error>> {
         let (Subject::Iri(entity), Term::Iri(class)) = (triple.subject(), triple.object()) else {
             return Ok(None);

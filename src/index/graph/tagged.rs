@@ -11,27 +11,27 @@ use crate::{
 ///
 /// The graph is kept beside the axiom, not inside the structural model.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GraphEntry {
-    graph: GraphName,
-    entry: DocumentEntry,
+pub struct GraphEntry<'a> {
+    graph: &'a GraphName,
+    entry: DocumentEntry<'a>,
 }
 
-impl GraphEntry {
+impl<'a> GraphEntry<'a> {
     /// The source graph.
     #[must_use]
-    pub fn graph(&self) -> &GraphName {
-        &self.graph
+    pub fn graph(&self) -> &'a GraphName {
+        self.graph
     }
 
     /// The decoded entry.
     #[must_use]
-    pub fn entry(&self) -> &DocumentEntry {
+    pub fn entry(&self) -> &DocumentEntry<'a> {
         &self.entry
     }
 
     /// The source graph and the entry.
     #[must_use]
-    pub fn into_parts(self) -> (GraphName, DocumentEntry) {
+    pub fn into_parts(self) -> (&'a GraphName, DocumentEntry<'a>) {
         (self.graph, self.entry)
     }
 }
@@ -41,7 +41,7 @@ impl GraphEntry {
 /// [`crate::index::GraphScope::Union`] and reading the default graph.
 pub struct GraphDocumentReader<'a, I: QuadIndex, D> {
     reader: DocumentReader<'a, IndexedGraph<'a, I>, D>,
-    graph: GraphName,
+    graph: &'a GraphName,
 }
 
 impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
@@ -55,7 +55,7 @@ impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
         cancellation: &'a CancellationToken,
     ) -> Self {
         Self {
-            graph: graph.graph().clone(),
+            graph: graph.graph(),
             reader: DocumentReader::new(graph, declarations, limits, cancellation),
         }
     }
@@ -66,9 +66,9 @@ impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
     /// Index failures and cancellation end the stream.
     pub async fn next(
         &mut self,
-    ) -> Result<Option<GraphEntry>, ReadError<IndexedReadError<I::Error>>> {
+    ) -> Result<Option<GraphEntry<'a>>, ReadError<IndexedReadError<I::Error>>> {
         Ok(self.reader.next().await?.map(|entry| GraphEntry {
-            graph: self.graph.clone(),
+            graph: self.graph,
             entry,
         }))
     }

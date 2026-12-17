@@ -21,6 +21,7 @@ mod rank;
 pub(crate) mod run;
 mod scope;
 mod sealed;
+mod served;
 
 pub use contract::{QuadIndex, QuadIndexWriter};
 pub use edge::{EdgeClass, IndexEdge};
@@ -39,6 +40,7 @@ pub use rank::PhaseRank;
 pub use run::IndexFormatVersion;
 pub use scope::GraphScope;
 pub use sealed::{ResidencyLimit, RunFileIndex, SealedEntries, SealedGraphs, SealedQuadIndex};
+pub use served::{ServedEdge, ServedEntry};
 
 #[cfg(test)]
 mod tests;

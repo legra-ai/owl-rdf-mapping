@@ -1,11 +1,17 @@
 //! The interned key components of one in-memory index.
+use std::borrow::Cow;
+
 use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::encoded::{EncodedValues, Renumbering};
 use super::interner::{Interner, TermId};
 use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
-use crate::index::{EdgeClass, IndexCodecError, IndexEdge, IndexEntry, PhaseRank};
+use crate::Row;
+use crate::index::{
+    EdgeClass, EntryOrdinal, IndexCodecError, IndexEdge, IndexEntry, PhaseRank, ServedEdge,
+    ServedEntry,
+};
 
 /// One entry as interned ids. Ids are renumbered into canonical encoding
 /// order before sorting, so the derived order is [`crate::index::IndexKey`]
@@ -160,21 +166,23 @@ impl Terms {
         self.objects.find(object)
     }
 
-    /// The entry `key` stands for.
-    pub(super) fn entry(&self, key: &CompactKey) -> IndexEntry {
+    /// The entry `key` stands for, lending these terms.
+    pub(super) fn served(&self, key: &CompactKey, ordinal: EntryOrdinal) -> ServedEntry<'_> {
+        let subject = self.subjects.get(key.subject);
         let edge = if key.class == EdgeClass::AnnotatedBy {
-            IndexEdge::AnnotatedBy(self.subjects.get(key.first).clone())
+            ServedEdge::AnnotatedBy(ServedEntry::backlink(self.subjects.get(key.first), subject))
         } else {
-            IndexEdge::Outgoing {
-                predicate: self.predicates.get(key.first).clone(),
-                object: self.objects.get(key.second).clone(),
-            }
+            ServedEdge::Outgoing(Row::lent(
+                subject,
+                self.predicates.get(key.first),
+                self.objects.get(key.second),
+            ))
         };
-        IndexEntry::from_parts(
-            self.graphs.get(key.graph).clone(),
+        ServedEntry::new(
+            Cow::Borrowed(self.graphs.get(key.graph)),
             key.rank,
-            self.subjects.get(key.subject).clone(),
             edge,
+            ordinal,
         )
     }
 }

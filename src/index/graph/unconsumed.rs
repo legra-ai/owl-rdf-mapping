@@ -5,7 +5,7 @@ use std::ops::Range;
 use tokio::sync::Mutex;
 
 use super::IndexedReadError;
-use crate::index::{ConsumedMarks, EntryOrdinal, IndexEdge, IndexEntry, QuadIndex};
+use crate::index::{ConsumedMarks, EntryOrdinal, QuadIndex, ServedEdge, ServedEntry};
 
 /// Walks the consumed bits of one graph's ordinal range in order and
 /// materializes only the entries left unmarked: one sequential pass over
@@ -31,7 +31,9 @@ impl<'a, I: QuadIndex + 'a> UnconsumedScan<'a, I> {
         }
     }
 
-    pub(super) async fn next(&mut self) -> Result<Option<IndexEntry>, IndexedReadError<I::Error>> {
+    pub(super) async fn next(
+        &mut self,
+    ) -> Result<Option<ServedEntry<'a>>, IndexedReadError<I::Error>> {
         while let Some(ordinal) = self.next_unmarked().await? {
             self.remaining.start = ordinal.get() + 1;
             let entry = self
@@ -43,7 +45,7 @@ impl<'a, I: QuadIndex + 'a> UnconsumedScan<'a, I> {
                 return Ok(None);
             };
             // A backlink is derived from its descriptor's own triple.
-            if !matches!(entry.edge(), IndexEdge::AnnotatedBy(_)) {
+            if !matches!(entry.edge(), ServedEdge::AnnotatedBy(_)) {
                 return Ok(Some(entry));
             }
         }

@@ -7,7 +7,7 @@ use futures_core::Stream;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Quad, Subject, Term};
 
-use super::IndexEntry;
+use super::ServedEntry;
 use super::ordinal::EntryOrdinal;
 
 /// Accepts the quads of one dataset, in any order, and seals them.
@@ -37,8 +37,8 @@ pub trait QuadIndex: Sync {
     type Graphs<'a>: Stream<Item = Result<GraphName, Self::Error>> + Unpin + Send
     where
         Self: 'a;
-    /// An ordered stream of entries.
-    type Entries<'a>: Stream<Item = Result<IndexEntry, Self::Error>> + Unpin + Send
+    /// An ordered stream of entries, lending the index's terms.
+    type Entries<'a>: Stream<Item = Result<ServedEntry<'a>, Self::Error>> + Unpin + Send
     where
         Self: 'a;
 
@@ -98,7 +98,7 @@ pub trait QuadIndex: Sync {
     fn entry_at(
         &self,
         ordinal: EntryOrdinal,
-    ) -> impl Future<Output = Result<Option<IndexEntry>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<ServedEntry<'_>>, Self::Error>> + Send;
 
     /// The directory a disk-resident index spills per-entry state to, such
     /// as the consumed marks of a reverse mapping; `None` when the index is

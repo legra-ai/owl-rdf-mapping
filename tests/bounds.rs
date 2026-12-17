@@ -1,8 +1,8 @@
 //! Exact resource thresholds, backend failures, cancellation and pending cleanup.
 mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
-    emit_axiom, read_axiom,
+    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor,
+    TripleSink, emit_axiom, read_axiom,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyExpression,
@@ -177,9 +177,9 @@ impl Drop for PendingCursor<'_> {
         self.0.dropped.set(true)
     }
 }
-impl TripleCursor for PendingCursor<'_> {
+impl<'a> TripleCursor<'a> for PendingCursor<'a> {
     type Error = Infallible;
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         self.0.polls.set(self.0.polls.get() + 1);
         pending().await
     }
@@ -218,9 +218,9 @@ fn dropping_pending_read_releases_cursor_and_does_not_poll_again() {
 #[derive(Debug, PartialEq)]
 struct BackendFailure;
 struct Failing;
-impl TripleCursor for Failing {
+impl<'a> TripleCursor<'a> for Failing {
     type Error = BackendFailure;
-    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+    async fn next(&mut self) -> Result<Option<Row<'a>>, Self::Error> {
         Err(BackendFailure)
     }
 }

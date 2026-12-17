@@ -1,5 +1,6 @@
 //! Positive assertion typing and the non-injective RDF inverse normalization.
 use crate::DeclarationLookup;
+use crate::Row;
 use crate::decode::{Decoder, one, optional};
 use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, RDFS, term_ref};
@@ -9,7 +10,7 @@ use owl_structural_model::{
     AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, EntityKind, Individual,
     ObjectPropertyExpression, VocabularyTerm,
 };
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 pub(crate) fn declaration_kind(value: &Iri<String>) -> Option<EntityKind> {
     [
@@ -330,7 +331,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     }
     pub(crate) async fn positive_assertion(
         &mut self,
-        root: &Triple,
+        root: &Row<'_>,
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
         if root.predicate() == name(RDF, "type") {

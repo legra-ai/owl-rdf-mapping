@@ -1,15 +1,16 @@
 //! Checked OWL axiom and nested annotation reification.
 use super::{Decoder, one};
 use crate::DeclarationLookup;
+use crate::Row;
 use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, iri_ref, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(crate) fn annotations<'a>(
         &'a mut self,
-        base: &'a Triple,
+        base: &'a Row<'_>,
         kind: &'static str,
         depth: usize,
         path: &'a mut Vec<Subject>,
@@ -100,7 +101,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     }
     pub(crate) async fn attached_annotation(
         &mut self,
-        row: &Triple,
+        row: &Row<'_>,
         depth: usize,
         path: &mut Vec<Subject>,
     ) -> Result<Annotation, ReadError<R::Error>> {

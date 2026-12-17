@@ -12,8 +12,8 @@ use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::run::RunFile;
 use super::{
-    EdgeClass, EntryOrdinal, GovernedIndexError, GraphKey, IndexEdge, IndexEntry, IndexKey,
-    MemoryQuadIndex, PhaseRank, QuadIndex, SubjectKey,
+    EdgeClass, EntryOrdinal, GovernedIndexError, GraphKey, IndexKey, MemoryQuadIndex, PhaseRank,
+    QuadIndex, ServedEdge, ServedEntry, SubjectKey,
 };
 
 /// The largest run, in records, that a sealed index loads into memory.
@@ -78,7 +78,7 @@ impl SealedQuadIndex {
 
 /// An ordered entry stream of a sealed index.
 pub type SealedEntries<'a> =
-    Pin<Box<dyn Stream<Item = Result<IndexEntry, GovernedIndexError>> + Send + 'a>>;
+    Pin<Box<dyn Stream<Item = Result<ServedEntry<'a>, GovernedIndexError>> + Send + 'a>>;
 
 /// The distinct graph names of a sealed index.
 pub type SealedGraphs<'a> =
@@ -106,11 +106,14 @@ impl QuadIndex for SealedQuadIndex {
         }
     }
 
-    async fn entry_at(&self, ordinal: EntryOrdinal) -> Result<Option<IndexEntry>, Self::Error> {
+    async fn entry_at(
+        &self,
+        ordinal: EntryOrdinal,
+    ) -> Result<Option<ServedEntry<'_>>, Self::Error> {
         match self {
             Self::Memory(index) => Ok(index.entry_at(ordinal).await?),
             Self::Disk(run) => match run.0.key_at(ordinal.get()).await? {
-                Some(key) => Ok(Some(key.entry()?.at(ordinal))),
+                Some(key) => Ok(Some(ServedEntry::owned(key.entry()?, ordinal))),
                 None => Ok(None),
             },
         }
@@ -198,16 +201,13 @@ impl QuadIndex for SealedQuadIndex {
                 let group = self.group(graph, subject).await?;
                 Ok(Box::pin(group.try_filter(move |entry| {
                     let keep = match entry.edge() {
-                        IndexEdge::Outgoing {
-                            predicate: edge_predicate,
-                            object: edge_object,
-                        } => {
+                        ServedEdge::Outgoing(row) => {
                             predicate
                                 .as_ref()
-                                .is_none_or(|value| value == edge_predicate)
-                                && object.as_ref().is_none_or(|value| value == edge_object)
+                                .is_none_or(|value| value == row.predicate())
+                                && object.as_ref().is_none_or(|value| value == row.object())
                         }
-                        IndexEdge::AnnotatedBy(_) => false,
+                        ServedEdge::AnnotatedBy(_) => false,
                     };
                     std::future::ready(keep)
                 })))
@@ -230,11 +230,11 @@ impl QuadIndex for SealedQuadIndex {
 }
 
 impl SealedQuadIndex {
-    async fn disk_backlinks(
+    async fn disk_backlinks<'a>(
         run: &RunFileIndex,
         graph: &GraphName,
         subject: &Subject,
-    ) -> Result<SealedEntries<'static>, GovernedIndexError> {
+    ) -> Result<SealedEntries<'a>, GovernedIndexError> {
         let graph = GraphKey::of(graph)?;
         let key = SubjectKey::of(subject)?;
         let order = move |entry: &IndexKey| -> Ordering {
@@ -244,10 +244,8 @@ impl SealedQuadIndex {
     }
 }
 
-fn decoded(keys: super::run::NumberedKeyStream) -> SealedEntries<'static> {
-    Box::pin(
-        keys.and_then(
-            |(ordinal, key)| async move { Ok(key.entry()?.at(EntryOrdinal::new(ordinal))) },
-        ),
-    )
+fn decoded<'a>(keys: super::run::NumberedKeyStream) -> SealedEntries<'a> {
+    Box::pin(keys.and_then(|(ordinal, key)| async move {
+        Ok(ServedEntry::owned(key.entry()?, EntryOrdinal::new(ordinal)))
+    }))
 }

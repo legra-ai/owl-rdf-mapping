@@ -8,7 +8,7 @@ use rdf_structural_model::GraphName;
 use super::MemoryQuadIndex;
 use super::interner::TermId;
 use super::terms::CompactKey;
-use crate::index::{EdgeClass, EntryOrdinal, IndexCodecError, IndexEntry};
+use crate::index::{EdgeClass, EntryOrdinal, IndexCodecError, ServedEntry};
 
 /// Which keys of a range a stream serves, judged on ids before an entry
 /// is materialized.
@@ -58,8 +58,8 @@ impl<'a> MemoryEntries<'a> {
     }
 }
 
-impl Iterator for MemoryEntries<'_> {
-    type Item = Result<IndexEntry, IndexCodecError>;
+impl<'a> Iterator for MemoryEntries<'a> {
+    type Item = Result<ServedEntry<'a>, IndexCodecError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(part) = self.parts.get_mut(self.part) {
@@ -67,7 +67,7 @@ impl Iterator for MemoryEntries<'_> {
                 *part = rest;
                 if self.filter.admits(key) {
                     let ordinal = EntryOrdinal::new(self.index.position_of(key) as u64);
-                    return Some(Ok(self.index.terms().entry(key).at(ordinal)));
+                    return Some(Ok(self.index.terms().served(key, ordinal)));
                 }
                 continue;
             }
@@ -77,8 +77,8 @@ impl Iterator for MemoryEntries<'_> {
     }
 }
 
-impl Stream for MemoryEntries<'_> {
-    type Item = Result<IndexEntry, IndexCodecError>;
+impl<'a> Stream for MemoryEntries<'a> {
+    type Item = Result<ServedEntry<'a>, IndexCodecError>;
 
     fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         Poll::Ready(Iterator::next(&mut *self))
