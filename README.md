@@ -422,7 +422,7 @@ pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
 FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
 documents, 89 MB. Apple M3 Max, 16 cores,
 128 GiB, macOS; the machine was shared with other builds. Our runs and
-horned-owl's were interleaved at load average 88-115, which inflates wall
+horned-owl's were interleaved at load average 62-65, which inflates wall
 time several-fold (at load average 23-61 the warm case took 0.29 s), so compare
 the rows with each other, and instructions retired across runs; OWLAPI ran
 twice, earlier, at load average 23-61.
@@ -432,14 +432,14 @@ Our figures include the OWL 2 DL consumption check (Mapping §3): every
 triple an item's decode reads is marked in a bit per index entry, unused
 blank class expressions and data ranges are translated, and one walk over
 the marks reports each leftover triple as `MappingError::Unconsumed`. On
-this corpus the check costs 0.45 G instructions (3.5%) and finds no
+this corpus the check costs 0.58 G instructions (4.5% warm) and finds no
 leftover.
 
 | Converter | Wall | Peak RSS | Instructions | Written |
 |---|---:|---:|---:|---:|
-| owl-rdf-mapping, warm cache | 1.03 s | 47 MiB | 13.1 G | 271,818 items |
-| owl-rdf-mapping, cold cache | 1.50 s | 62 MiB | 21.2 G | 271,818 items |
-| horned-owl 7.1 (`--horned`, parse + Manchester) | 1.23 s | 61 MiB | 13.8 G | 158,768 items |
+| owl-rdf-mapping, warm cache | 0.67 s | 48 MiB | 13.4 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 1.05 s | 62 MiB | 21.4 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.70 s | 59 MiB | 13.8 G | 158,768 items |
 | OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
 
 Cold means an empty cache directory: every document is parsed and indexed.
