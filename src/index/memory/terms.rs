@@ -15,9 +15,9 @@ pub(super) struct CompactKey {
     pub(super) subject: TermId,
     pub(super) class: EdgeClass,
     /// The predicate of an outgoing edge; the descriptor of a backlink.
-    first: TermId,
+    pub(super) first: TermId,
     /// The object of an outgoing edge; absent for a backlink.
-    second: TermId,
+    pub(super) second: TermId,
 }
 
 /// Interners for every key component.
@@ -58,8 +58,6 @@ impl Terms {
         let subjects = self.subjects.seal()?;
         let predicates = self.predicates.seal()?;
         let objects = self.objects.seal()?;
-        self.predicates.forget_lookup();
-        self.objects.forget_lookup();
         for key in keys.iter_mut() {
             key.graph = graphs.apply(key.graph);
             key.subject = subjects.apply(key.subject);
@@ -87,6 +85,16 @@ impl Terms {
     /// The id of a stored subject.
     pub(super) fn subject(&self, subject: &Subject) -> Option<TermId> {
         self.subjects.find(subject)
+    }
+
+    /// The id of a stored predicate.
+    pub(super) fn predicate(&self, predicate: &Iri<String>) -> Option<TermId> {
+        self.predicates.find(predicate)
+    }
+
+    /// The id of a stored object.
+    pub(super) fn object(&self, object: &Term) -> Option<TermId> {
+        self.objects.find(object)
     }
 
     /// The entry `key` stands for.
