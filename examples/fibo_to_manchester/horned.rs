@@ -38,11 +38,11 @@ pub async fn convert(corpus: &Corpus, output: &Path, report: &mut Report) -> Res
             result
         });
         while let Some(done) = tasks.try_join_next() {
-            report.document(done??, owl_rdf_mapping::cache::CacheOutcome::Miss);
+            report.competitor_document(done??);
         }
     }
     while let Some(done) = tasks.join_next().await {
-        report.document(done??, owl_rdf_mapping::cache::CacheOutcome::Miss);
+        report.competitor_document(done??);
     }
     Ok(())
 }

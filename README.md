@@ -348,7 +348,11 @@ and seals them into a run sorted by (graph, phase rank, subject): named
 `rdf:type` triples first, then every other triple. `roots(graph)` streams one
 graph in that order and `group(graph, subject)` seeks one subject's edges,
 including the `owl:annotatedSource` backlinks of its reification
-descriptors. `MemoryQuadIndex` is the in-memory reference implementation.
+descriptors. `MemoryQuadIndex` is the in-memory implementation: every
+distinct term is interned once, entries are fixed-size keys of term ids
+renumbered into the run order, and a group seek is a hash lookup of the
+subject plus a binary search over integers. Use it for documents known to
+fit in memory; it serves entries in exactly the order a run file does.
 
 `GovernedQuadIndexWriter` is the default implementation. Its sort is planned
 and admitted by a process-wide `sort_governor::SorterHandle` (in memory when
@@ -357,8 +361,8 @@ with a sparse offset index (one sample per 64 records) for `O(log n)` subject
 seeks, written under a temporary name and renamed into place. A run is
 derived data and is not synced; its footer carries a BLAKE3 digest of the
 body, checked on open, so a run a crash left torn is rejected and rebuilt.
-A sealed run of at most `ResidencyLimit` records is served from memory,
-decoded once on first read, larger runs from disk.
+A sealed run of at most `ResidencyLimit` records is loaded into a
+`MemoryQuadIndex` when opened, larger runs are served from disk.
 
 `cache::IndexCache` keeps sealed runs in a configurable directory under a
 BLAKE3 key over a cheap `InputFingerprint` (canonical path, size, nanosecond
@@ -384,10 +388,12 @@ Tables 16 and 17), typing property operands by their declarations.
 ## FIBO to Manchester syntax
 
 `examples/fibo_to_manchester` maps a whole ontology closure: pass 1 parses
-each RDF/XML document once (`rdf-xml-codec`) into its governed quad index
-and declaration table, both cached; pass 2 maps every cached index, typed by
-the united table through `CoveringDeclarations`, and writes it with
-`owl-manchester-codec`. An annotation assertion about an entity whose frame
+each RDF/XML document (`rdf-xml-codec`) into its declaration table, cached
+per document; pass 2 parses each document straight into a `MemoryQuadIndex`
+(a document over 64 MiB goes to its cached governed run instead), maps it
+typed by the united table through `CoveringDeclarations`, and writes it with
+`owl-manchester-codec`. Parsing a document again is cheaper than decoding a
+cached run. An annotation assertion about an entity whose frame
 the writer has closed reopens the frame with the entity's declaration. See
 `benches/fibo/SOURCE.md` for the pinned corpus.
 

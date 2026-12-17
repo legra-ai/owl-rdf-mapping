@@ -106,16 +106,18 @@ impl IndexKey {
         &self.graph
     }
 
-    /// A fixed key for tests.
+    /// A fixed, decodable key for tests.
     #[cfg(test)]
     pub(crate) fn sample() -> Self {
-        Self {
-            graph: GraphKey(vec![0]),
-            rank: PhaseRank::Body,
-            subject: SubjectKey(vec![0]),
-            class: EdgeClass::Outgoing,
-            edge: vec![0],
-        }
+        let iri = |local: &str| crate::encode::iri("http://example.org/", local);
+        let triple = rdf_structural_model::Triple::new(
+            Subject::Iri(iri("s")),
+            iri("p"),
+            rdf_structural_model::Term::Iri(iri("o")),
+        );
+        let (entry, _) =
+            IndexEntry::of(rdf_structural_model::Quad::new(triple, GraphName::Default));
+        Self::of(&entry).expect("a sample entry encodes")
     }
 
     /// The entry rank.
@@ -155,7 +157,7 @@ impl IndexKey {
     }
 }
 
-fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, IndexCodecError> {
+pub(in crate::index) fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, IndexCodecError> {
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes)
         .map_err(|error| IndexCodecError::Encode(error.to_string()))?;

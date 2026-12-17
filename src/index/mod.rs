@@ -28,7 +28,7 @@ pub use governed::{GovernedQuadIndexWriter, RunDestination};
 pub use governed_error::GovernedIndexError;
 pub use graph::{GraphDocumentReader, GraphEntry, IndexedCursor, IndexedGraph, IndexedReadError};
 pub use key::{GraphKey, IndexKey, SubjectKey};
-pub use memory::{MemoryEntries, MemoryQuadIndex, MemoryQuadIndexWriter};
+pub use memory::{MemoryEntries, MemoryGraphs, MemoryQuadIndex, MemoryQuadIndexWriter};
 pub use rank::PhaseRank;
 pub use run::IndexFormatVersion;
 pub use scope::GraphScope;
