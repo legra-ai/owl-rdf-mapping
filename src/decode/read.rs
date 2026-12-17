@@ -1,6 +1,6 @@
 //! The public rooted reverse-mapping entry point.
 use super::relations::{IndividualRelation, PropertyRelation};
-use super::{Decoder, object_property_schema};
+use super::{ClassConstructor, Decoder, object_property_schema};
 use crate::bounded::Budget;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, iri, term};
@@ -182,6 +182,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     decoder.positive_assertion(root).await?
                 }
             }
+        } else if let Some(constructor) = ClassConstructor::of(root.predicate()) {
+            decoder.named_class_construction(constructor).await?
         } else {
             decoder.positive_assertion(root).await?
         };
