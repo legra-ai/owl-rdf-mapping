@@ -64,12 +64,19 @@ impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
     ///
     /// # Errors
     /// Index failures and cancellation end the stream.
-    pub async fn next(
+    ///
+    /// The future is `Send`, so a reader runs inside `tokio::spawn`.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "an async pull: `Iterator::next` cannot await"
+    )]
+    pub fn next(
         &mut self,
-    ) -> Result<Option<GraphEntry<'a>>, ReadError<IndexedReadError<I::Error>>> {
-        Ok(self.reader.next().await?.map(|entry| GraphEntry {
-            graph: self.graph,
-            entry,
-        }))
+    ) -> impl Future<Output = Result<Option<GraphEntry<'a>>, ReadError<IndexedReadError<I::Error>>>>
+    + Send
+    + '_ {
+        let graph = self.graph;
+        let next = self.reader.next();
+        async move { Ok(next.await?.map(|entry| GraphEntry { graph, entry })) }
     }
 }

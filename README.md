@@ -158,6 +158,13 @@ write plain `async fn`. Readers and declaration lookups are `Sync`, cursors
 and sinks are `Send`, and their errors are `Send`. As a result
 `DocumentReader`, `read_axiom` and `emit_axiom` can run on a
 multi-threaded runtime: a generic consumer can `tokio::spawn` them.
+`DocumentReader::next` and `index::GraphDocumentReader::next` declare
+their futures `Send`, and `tests/send.rs` drives both inside
+`tokio::spawn`, so a regression fails to compile. Over an
+`index::IndexedGraph`, use `GraphDocumentReader`: it ties the graph's
+lifetime to the reader's, which a plain `DocumentReader` over a borrowing
+graph cannot, and without that tie rustc cannot prove the spawned task
+`Send`.
 
 ## Whole-document reverse mapping
 
