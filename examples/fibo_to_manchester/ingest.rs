@@ -66,8 +66,7 @@ impl Ingest {
         self.cache
             .vocabulary(document.path(), || async {
                 let mut table = VocabularyTable::new();
-                let size = TripleSource::size(document).await?;
-                let mut source = TripleSource::open(document, size).await?;
+                let mut source = TripleSource::open(document).await?;
                 while let Some(triple) = source.next().await? {
                     table.observe(&triple);
                 }
@@ -84,9 +83,9 @@ impl Ingest {
     /// governed run.
     pub async fn index(&self, document: &Document) -> Result<Indexed, RunError> {
         let started = Instant::now();
-        let size = TripleSource::size(document).await?;
+        let size = document.size();
         let index = if size <= IN_MEMORY_DOCUMENT_BYTES {
-            DocumentIndex::Memory(Self::memory(document, size).await?)
+            DocumentIndex::Memory(Self::memory(document).await?)
         } else {
             let (index, outcome) = self.sealed(document, size).await?;
             DocumentIndex::Sealed(index, outcome)
@@ -97,13 +96,13 @@ impl Ingest {
         })
     }
 
-    async fn memory(document: &Document, size: u64) -> Result<MemoryQuadIndex, RunError> {
+    async fn memory(document: &Document) -> Result<MemoryQuadIndex, RunError> {
         let failed = |source| RunError::MemoryIndex {
             path: document.path().to_owned(),
             source,
         };
         let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
-        let mut source = TripleSource::open(document, size).await?;
+        let mut source = TripleSource::open(document).await?;
         while let Some(triple) = source.next().await? {
             writer
                 .push(Quad::new(triple, GraphName::Default))
@@ -131,7 +130,7 @@ impl Ingest {
                         destination,
                     )
                     .await?;
-                    let mut source = TripleSource::open(document, size).await?;
+                    let mut source = TripleSource::open(document).await?;
                     while let Some(triple) = source.next().await? {
                         writer.insert(Quad::new(triple, GraphName::Default)).await?;
                     }

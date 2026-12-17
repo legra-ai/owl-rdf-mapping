@@ -58,8 +58,9 @@ pub struct TripleSource {
 }
 
 impl TripleSource {
-    /// Open `document` of `size` bytes for reading.
-    pub async fn open(document: &Document, size: u64) -> Result<Self, RunError> {
+    /// Open `document` for reading.
+    pub async fn open(document: &Document) -> Result<Self, RunError> {
+        let size = document.size();
         let input = DocumentInput::open(document, size).await?;
         let budget = NonZeroUsize::new(
             usize::try_from(size)
@@ -83,10 +84,5 @@ impl TripleSource {
                 path: self.document.path().to_owned(),
                 source,
             })
-    }
-
-    /// The document's size in bytes, an estimate for sort planning.
-    pub async fn size(document: &Document) -> Result<u64, RunError> {
-        Ok(async_fs_io::metadata(document.path()).await?.len())
     }
 }
