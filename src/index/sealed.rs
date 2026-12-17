@@ -1,0 +1,152 @@
+//! A sealed run file served from memory when small, from disk otherwise.
+use std::cmp::Ordering;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use futures_core::Stream;
+use futures_util::{StreamExt, TryStreamExt, stream};
+use rdf_structural_model::{GraphName, Subject};
+
+use super::run::RunFile;
+use super::{
+    GovernedIndexError, GraphKey, IndexEntry, IndexKey, MemoryQuadIndex, PhaseRank, QuadIndex,
+    SubjectKey,
+};
+
+/// The largest run, in records, that a sealed index loads into memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResidencyLimit(u64);
+
+impl ResidencyLimit {
+    /// Keep runs of at most `records` records in memory.
+    #[must_use]
+    pub const fn records(records: u64) -> Self {
+        Self(records)
+    }
+
+    /// Always read from disk.
+    pub const DISK: Self = Self(0);
+}
+
+impl Default for ResidencyLimit {
+    /// About 64 MiB of keys at typical OWL key sizes.
+    fn default() -> Self {
+        Self(1 << 19)
+    }
+}
+
+/// A sealed quad index over a run file.
+#[derive(Debug)]
+pub enum SealedQuadIndex {
+    /// The run, loaded into memory.
+    Memory(MemoryQuadIndex),
+    /// The run, read from disk through its sparse index.
+    Disk(RunFileIndex),
+}
+
+/// A disk-resident run file.
+#[derive(Debug)]
+pub struct RunFileIndex(RunFile);
+
+impl SealedQuadIndex {
+    /// Open a run file, loading it when it has at most `residency` records.
+    ///
+    /// # Errors
+    /// Returns I/O or format failures.
+    pub async fn open(path: &Path, residency: ResidencyLimit) -> Result<Self, GovernedIndexError> {
+        let run = RunFile::open(path).await?;
+        if run.records() > residency.0 {
+            return Ok(Self::Disk(RunFileIndex(run)));
+        }
+        // bounded: at most `residency` records, by the check above.
+        let keys: Vec<IndexKey> = run.all().try_collect().await?;
+        Ok(Self::Memory(MemoryQuadIndex::from_sorted(keys)))
+    }
+
+    /// The run file path when served from disk.
+    #[must_use]
+    pub fn disk_path(&self) -> Option<&Path> {
+        match self {
+            Self::Memory(_) => None,
+            Self::Disk(run) => Some(run.0.path()),
+        }
+    }
+}
+
+/// An ordered entry stream of a sealed index.
+pub type SealedEntries<'a> =
+    Pin<Box<dyn Stream<Item = Result<IndexEntry, GovernedIndexError>> + Send + 'a>>;
+
+/// The distinct graph names of a sealed index.
+pub type SealedGraphs<'a> =
+    Pin<Box<dyn Stream<Item = Result<GraphName, GovernedIndexError>> + Send + 'a>>;
+
+impl QuadIndex for SealedQuadIndex {
+    type Error = GovernedIndexError;
+    type Graphs<'a> = SealedGraphs<'a>;
+    type Entries<'a> = SealedEntries<'a>;
+
+    async fn graphs(&self) -> Result<Self::Graphs<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(index.graphs().await?.map_err(Into::into))),
+            Self::Disk(run) => {
+                let keys = run.0.all();
+                Ok(Box::pin(keys.try_filter_map({
+                    let mut last: Option<GraphKey> = None;
+                    move |key| {
+                        let fresh = last.as_ref() != Some(key.graph());
+                        let graph = key.graph().clone();
+                        last = Some(graph.clone());
+                        async move { Ok(if fresh { Some(graph.graph()?) } else { None }) }
+                    }
+                })))
+            }
+        }
+    }
+
+    async fn roots(&self, graph: &GraphName) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(index.roots(graph).await?.map_err(Into::into))),
+            Self::Disk(run) => {
+                let graph = GraphKey::of(graph)?;
+                Ok(decoded(
+                    run.0.range(Arc::new(move |key| key.cmp_graph(&graph))),
+                ))
+            }
+        }
+    }
+
+    async fn group(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(
+                index.group(graph, subject).await?.map_err(Into::into),
+            )),
+            Self::Disk(run) => {
+                let graph = GraphKey::of(graph)?;
+                let key = SubjectKey::of(subject)?;
+                // bounded: at most one range per phase rank.
+                let ranges: Vec<_> = PhaseRank::ALL
+                    .into_iter()
+                    .filter(|rank| rank.admits(subject))
+                    .map(|rank| {
+                        let (graph, key) = (graph.clone(), key.clone());
+                        let order = move |entry: &IndexKey| -> Ordering {
+                            entry.cmp_group(&graph, rank, &key)
+                        };
+                        run.0.range(Arc::new(order))
+                    })
+                    .collect();
+                Ok(decoded(Box::pin(stream::iter(ranges).flatten())))
+            }
+        }
+    }
+}
+
+fn decoded(keys: super::run::KeyStream) -> SealedEntries<'static> {
+    Box::pin(keys.and_then(|key| async move { Ok(key.entry()?) }))
+}

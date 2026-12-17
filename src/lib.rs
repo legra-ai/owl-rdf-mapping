@@ -191,6 +191,7 @@ fn vocabulary(value: &'static str) -> Iri<String> {
 }
 
 mod bounded;
+pub mod cache;
 mod decode;
 mod encode;
 pub mod index;

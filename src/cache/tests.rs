@@ -1,0 +1,116 @@
+use std::path::Path;
+
+use super::{CacheBudget, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
+use crate::index::{ResidencyLimit, SealedQuadIndex};
+
+async fn key(path: &Path) -> CacheKey {
+    CacheKey::derive(
+        &InputFingerprint::of(path).await.expect("fingerprint"),
+        CachePurpose::Index,
+    )
+}
+
+#[tokio::test]
+async fn key_tracks_content_edges_size_and_purpose() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let input = directory.path().join("input.rdf");
+    let body = vec![b'x'; 5000];
+    async_fs_io::write_bytes(&input, &body)
+        .await
+        .expect("write");
+    let first = key(&input).await;
+    assert_eq!(first, key(&input).await, "stable for an unchanged file");
+    let fingerprint = InputFingerprint::of(&input).await.expect("fingerprint");
+    assert_eq!(fingerprint.edges.head().len(), 1000);
+    assert_eq!(fingerprint.edges.tail().len(), 1000);
+    assert_ne!(
+        first,
+        CacheKey::derive(&fingerprint, CachePurpose::Declarations)
+    );
+    let mut changed = body.clone();
+    changed[4999] = b'y';
+    async_fs_io::write_bytes(&input, &changed)
+        .await
+        .expect("write");
+    assert_ne!(first, key(&input).await, "a changed tail changes the key");
+    async_fs_io::write_bytes(&input, b"tiny")
+        .await
+        .expect("write");
+    let tiny = InputFingerprint::of(&input).await.expect("fingerprint");
+    assert_eq!(tiny.edges.head(), b"tiny");
+}
+
+async fn empty_run(
+    destination: crate::index::RunDestination,
+) -> Result<SealedQuadIndex, crate::index::GovernedIndexError> {
+    // Seal a one-record run at the destination.
+    let mut writer = crate::index::run::RunWriter::create(&partial(destination.path()))
+        .await
+        .expect("create");
+    writer
+        .append(crate::index::IndexKey::sample())
+        .await
+        .expect("append");
+    writer.finish().await.expect("finish");
+    async_fs_io::rename(partial(destination.path()), destination.path())
+        .await
+        .expect("rename");
+    SealedQuadIndex::open(destination.path(), ResidencyLimit::default()).await
+}
+
+fn partial(path: &Path) -> std::path::PathBuf {
+    path.with_extension("partial")
+}
+
+#[tokio::test]
+async fn second_lookup_hits_and_eviction_is_bounded() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let cache = IndexCache::open(
+        directory.path().join("cache"),
+        CacheBudget::try_new(2, 1 << 30).expect("budget"),
+    )
+    .await
+    .expect("cache");
+    let mut inputs = Vec::new();
+    for at in 0..4 {
+        let input = directory.path().join(format!("input{at}.rdf"));
+        async_fs_io::write_bytes(&input, format!("input {at}").as_bytes())
+            .await
+            .expect("write");
+        inputs.push(input);
+    }
+    let (_, outcome) = cache
+        .index(&inputs[0], ResidencyLimit::default(), empty_run)
+        .await
+        .expect("build");
+    assert_eq!(outcome, CacheOutcome::Miss);
+    let (_, outcome) = cache
+        .index(&inputs[0], ResidencyLimit::default(), |_| async {
+            panic!("a hit must not build")
+        })
+        .await
+        .expect("hit");
+    assert_eq!(outcome, CacheOutcome::Hit);
+    for input in &inputs[1..] {
+        cache
+            .index(input, ResidencyLimit::default(), empty_run)
+            .await
+            .expect("build");
+    }
+    let mut published = 0;
+    let mut reader = async_fs_io::DirectoryReader::open(cache.directory())
+        .await
+        .expect("dir");
+    while reader.next().await.expect("entry").is_some() {
+        published += 1;
+    }
+    assert_eq!(published, 2);
+    assert!(
+        cache
+            .lookup(key(&inputs[3]).await, CachePurpose::Index)
+            .await
+            .expect("lookup")
+            .is_some()
+    );
+    assert!(CacheBudget::try_new(0, 1).is_err());
+}
