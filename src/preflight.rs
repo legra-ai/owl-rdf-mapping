@@ -7,6 +7,8 @@ use owl_structural_model::{
     ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets};
+mod relations;
+
 struct Input<'a> {
     budget: Budget<'a>,
     bytes: usize,
@@ -435,6 +437,7 @@ pub(crate) fn validate(
                 input.property(p, 1)?;
             }
         }
+        _ if input.relation(axiom)? => {}
         _ => {
             let (property, _) = crate::characteristic(axiom).ok_or(MappingError::Unsupported(
                 "axiom outside supported mapping slice",

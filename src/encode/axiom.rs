@@ -6,6 +6,7 @@ use owl_structural_model::{
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::encoder::Encoder;
+use super::relation::RelationOperands;
 use super::terms::{OWL, RDF, RDFS, iri};
 use super::vocabulary::{annotation_term, subject};
 use crate::bounded::Budget;
@@ -256,6 +257,22 @@ impl<S: TripleSink> Encoder<'_, S> {
                 let list = self.chain(chain.as_slice()).await?;
                 Triple::new(subject(&sup)?, iri(OWL, "propertyChainAxiom"), list)
             }
+            Axiom::SameIndividual {
+                individuals,
+                annotations,
+            } => {
+                let operands = RelationOperands::Individuals(individuals.as_slice());
+                self.pairwise(operands, "sameAs", annotations.as_slice())
+                    .await?
+            }
+            Axiom::DifferentIndividuals { individuals, .. } => {
+                let operands = RelationOperands::Individuals(individuals.as_slice());
+                if individuals.as_slice().len() == 2 {
+                    self.pairwise(operands, "differentFrom", &[]).await?
+                } else {
+                    self.members(operands, "AllDifferent").await?
+                }
+            }
             Axiom::Declaration { entity, .. } => {
                 map_named_axiom(
                     &Axiom::<owl_structural_model::OwlLiteral>::declaration(entity.clone()),
@@ -284,6 +301,7 @@ impl<S: TripleSink> Encoder<'_, S> {
                 Axiom::NegativeObjectPropertyAssertion { .. }
                     | Axiom::NegativeDataPropertyAssertion { .. }
             ) || matches!(axiom, Axiom::DisjointClasses { classes, .. } if classes.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DifferentIndividuals { individuals, .. } if individuals.as_slice().len() > 2)
             {
                 root.subject().clone()
             } else {

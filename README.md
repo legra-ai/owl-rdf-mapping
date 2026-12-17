@@ -380,6 +380,12 @@ The reverse mapping also reads `owl:inverseOf`, `owl:equivalentProperty`,
 `owl:propertyDisjointWith`, `owl:sameAs`, `owl:differentFrom`, and the
 `owl:AllDisjointProperties` and `owl:AllDifferent` descriptors (Mapping
 Tables 16 and 17), typing property operands by their declarations.
+Forward mapping writes `SameIndividual` as `owl:sameAs` and
+`DifferentIndividuals` as `owl:differentFrom` (two operands) or an
+`owl:AllDifferent` descriptor with `owl:members` (more), following Table 1.
+`SameIndividual` over n > 2 operands becomes the pairwise chain
+`a1 owl:sameAs a2 . … an-1 owl:sameAs an`, each main triple reified with the
+axiom annotations; it reads back as n-1 binary axioms, not the n-ary one.
 
 ## FIBO to Manchester syntax
 

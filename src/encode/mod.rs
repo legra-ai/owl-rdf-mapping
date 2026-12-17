@@ -3,6 +3,7 @@ mod axiom;
 mod encoder;
 mod expression;
 mod header;
+mod relation;
 mod terms;
 mod vocabulary;
 
