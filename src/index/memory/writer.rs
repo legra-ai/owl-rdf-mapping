@@ -69,7 +69,7 @@ impl MemoryQuadIndexWriter {
     pub fn finish(mut self) -> Result<MemoryQuadIndex, IndexCodecError> {
         self.terms.seal(&mut self.keys)?;
         self.keys.shrink_to_fit();
-        Ok(MemoryQuadIndex::new(self.terms, self.keys))
+        MemoryQuadIndex::new(self.terms, self.keys)
     }
 }
 

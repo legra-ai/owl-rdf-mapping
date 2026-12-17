@@ -5,6 +5,8 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
+use super::groups::SubjectGroups;
+use super::interner::TermId;
 use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
@@ -16,18 +18,24 @@ use crate::index::{
 /// A sealed, sorted, deduplicated in-memory index.
 ///
 /// Terms are interned once; entries are compact keys of term ids in
-/// [`IndexKey`] order, so a subject's group is found by a hash lookup of the
-/// subject and a binary search over integer keys, never by encoding a key.
+/// [`IndexKey`] order, so a subject's group is found by hash lookups of the
+/// subject and of its key range, never by encoding a key.
 #[derive(Debug)]
 pub struct MemoryQuadIndex {
     terms: Terms,
     // bounded: built by `MemoryQuadIndexWriter` for datasets known to fit in memory.
     keys: Vec<CompactKey>,
+    groups: Box<SubjectGroups>,
 }
 
 impl MemoryQuadIndex {
-    pub(super) fn new(terms: Terms, keys: Vec<CompactKey>) -> Self {
-        Self { terms, keys }
+    pub(super) fn new(terms: Terms, keys: Vec<CompactKey>) -> Result<Self, IndexCodecError> {
+        let groups = Box::new(SubjectGroups::of(&keys)?);
+        Ok(Self {
+            terms,
+            keys,
+            groups,
+        })
     }
 
     /// Load keys read from a run file.
@@ -61,7 +69,7 @@ impl MemoryQuadIndex {
         let mut reader = ImageReader::open(image)?;
         let terms = Terms::read(&mut reader)?;
         let keys = reader.keys(&terms)?;
-        Ok(Self { terms, keys })
+        Self::new(terms, keys)
     }
 
     /// Number of stored entries, backlinks included.
@@ -103,6 +111,21 @@ impl MemoryQuadIndex {
         let start = self.keys.partition_point(|key| order(key).is_lt());
         let length = self.keys[start..].partition_point(|key| order(key).is_eq());
         start..start + length
+    }
+
+    /// The keys of `subject` in `graph` at `rank`, narrowed to those
+    /// `order` places in its equal range.
+    fn group_slice(
+        &self,
+        graph: TermId,
+        subject: TermId,
+        rank: PhaseRank,
+        order: impl Fn(&CompactKey) -> Ordering,
+    ) -> &[CompactKey] {
+        let group = &self.keys[self.groups.positions(graph, subject, rank)];
+        let start = group.partition_point(|key| order(key).is_lt());
+        let length = group[start..].partition_point(|key| order(key).is_eq());
+        &group[start..start + length]
     }
 
     /// The keys `order` places in its equal range.
@@ -164,8 +187,7 @@ impl QuadIndex for MemoryQuadIndex {
         };
         for (range, rank) in ranges.iter_mut().zip(PhaseRank::ALL) {
             if rank.admits(subject) {
-                *range =
-                    self.slice(|key| (key.graph, key.rank, key.subject).cmp(&(graph, rank, id)));
+                *range = &self.keys[self.groups.positions(graph, id, rank)];
             }
         }
         Ok(MemoryEntries::new(self, ranges))
@@ -200,12 +222,8 @@ impl QuadIndex for MemoryQuadIndex {
                 continue;
             }
             *range = match class {
-                Some(class) => self.slice(|key| {
-                    (key.graph, key.rank, key.subject, key.class).cmp(&(graph, rank, id, class))
-                }),
-                None => {
-                    self.slice(|key| (key.graph, key.rank, key.subject).cmp(&(graph, rank, id)))
-                }
+                Some(class) => self.group_slice(graph, id, rank, |key| key.class.cmp(&class)),
+                None => &self.keys[self.groups.positions(graph, id, rank)],
             };
         }
         Ok(MemoryEntries::filtered(self, ranges, filter))
@@ -219,8 +237,9 @@ impl QuadIndex for MemoryQuadIndex {
         let (Some(graph), Some(id)) = (self.terms.graph(graph), self.terms.subject(subject)) else {
             return Ok(MemoryEntries::new(self, [&[]; 3]));
         };
-        let tail = (graph, PhaseRank::Body, id, EdgeClass::AnnotatedBy);
-        let keys = self.slice(|key| (key.graph, key.rank, key.subject, key.class).cmp(&tail));
+        let keys = self.group_slice(graph, id, PhaseRank::Body, |key| {
+            key.class.cmp(&EdgeClass::AnnotatedBy)
+        });
         Ok(MemoryEntries::new(self, [keys, &[], &[]]))
     }
 }
