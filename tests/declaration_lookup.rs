@@ -1,7 +1,6 @@
 //! Declarations supplied by the caller from outside the selected document.
 mod support;
 
-use std::cell::Cell;
 use std::convert::Infallible;
 
 use iri_rfc3987::Iri;
@@ -101,4 +100,20 @@ fn external_and_local_declarations_are_united_and_conflicts_refused() {
         )),
         Err(ReadError::Mapping(MappingError::ClassTyping(_)))
     ));
+}
+
+/// A `Send + Sync` stand-in for `std::cell::Cell`: the mapper's futures are `Send`.
+#[derive(Debug, Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+#[allow(dead_code)]
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
 }

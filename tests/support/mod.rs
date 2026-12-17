@@ -3,7 +3,6 @@ use iri_rfc3987::Iri;
 use owl_rdf_mapping::{CancellationToken, Pattern, RdfRead, TripleCursor};
 use rdf_structural_model::{Subject, Term, Triple};
 use std::{
-    cell::Cell,
     convert::Infallible,
     future::Future,
     pin::pin,
@@ -140,5 +139,21 @@ pub fn map_axiom(
         }),
         Err(owl_rdf_mapping::ReadError::Mapping(error)) => Err(error),
         Err(owl_rdf_mapping::ReadError::Access(never)) => match never {},
+    }
+}
+
+/// A `Send + Sync` stand-in for `std::cell::Cell`: the mapper's futures are `Send`.
+#[derive(Debug, Default)]
+pub struct Cell<T>(std::sync::Mutex<T>);
+#[allow(dead_code)]
+impl<T: Copy> Cell<T> {
+    pub fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    pub fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    pub fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
     }
 }

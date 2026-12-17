@@ -1,7 +1,6 @@
 //! Ontology header mapping streams identity triples, then one item at a time.
 mod support;
 use std::{
-    cell::Cell,
     convert::Infallible,
     future::Future,
     pin::pin,
@@ -318,4 +317,20 @@ fn per_item_budget_lets_an_endless_header_run_until_cancelled() {
         Err(HeaderError::Mapping(MappingError::Cancelled))
     ));
     assert_eq!(sink.left, 0);
+}
+
+/// A `Send + Sync` stand-in for `std::cell::Cell`: the mapper's futures are `Send`.
+#[derive(Debug, Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+#[allow(dead_code)]
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
 }

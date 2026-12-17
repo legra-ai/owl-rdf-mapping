@@ -146,6 +146,16 @@ Nested annotations are reified with blank nodes named in the caller's scope.
 The caller chooses the destination graph; import resolution and axiom
 translation are separate operations.
 
+## Send futures
+
+Every asynchronous trait of the mapper declares `Send` futures:
+`RdfRead`, `TripleCursor`, `TripleSink`, `HeaderItems`,
+`DeclarationLookup`, `QuadIndexWriter` and `QuadIndex`. Implementors may
+write plain `async fn`. Readers and declaration lookups are `Sync`, cursors
+and sinks are `Send`, and their errors are `Send`. As a result
+`DocumentReader`, `read_axiom` and `emit_axiom` can run on a
+multi-threaded runtime: a generic consumer can `tokio::spawn` them.
+
 ## Whole-document reverse mapping
 
 `DocumentReader` reverse-maps one ontology document graph (Mapping §3) as a

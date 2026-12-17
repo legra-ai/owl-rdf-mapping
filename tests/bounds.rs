@@ -9,7 +9,6 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 use std::{
-    cell::Cell,
     convert::Infallible,
     future::{Future, pending},
     pin::pin,
@@ -347,5 +346,21 @@ fn missing_or_multiple_descriptor_metadata_is_rejected() {
             ))
             .is_err()
         );
+    }
+}
+
+/// A `Send + Sync` stand-in for `std::cell::Cell`: the mapper's futures are `Send`.
+#[derive(Debug, Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+#[allow(dead_code)]
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
     }
 }
