@@ -312,16 +312,26 @@ async fn a_run_torn_inside_its_body_fails_its_digest() {
 #[tokio::test]
 async fn a_memory_index_image_reads_back_and_refuses_damage() {
     let expected = reference().await;
-    let image = expected.to_image().expect("image");
+    let image = expected.to_image().expect("image").as_bytes().to_vec();
     let restored = crate::index::MemoryQuadIndex::from_image(&image).expect("reads back");
     assert_same(&restored, &expected).await;
-    assert_eq!(restored.to_image().expect("image"), image);
+    assert_eq!(restored.to_image().expect("image").as_bytes(), image);
     for at in [0, image.len() / 2, image.len() - 1] {
         let mut damaged = image.clone();
         damaged[at] ^= 1;
         assert!(crate::index::MemoryQuadIndex::from_image(&damaged).is_err());
     }
     assert!(crate::index::MemoryQuadIndex::from_image(&image[..image.len() - 1]).is_err());
+}
+
+#[tokio::test]
+async fn an_unsealed_writer_images_as_its_sealed_index_does() {
+    let mut writer = MemoryQuadIndexWriter::new(GraphScope::PerGraph);
+    for quad in quads() {
+        writer.insert(quad).await.expect("insert");
+    }
+    let sealed = reference().await.to_image().expect("image");
+    assert_eq!(writer.into_image().expect("image"), sealed);
 }
 
 /// Every entry of the default graph is found at its ordinal and carries it.

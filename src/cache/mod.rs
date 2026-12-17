@@ -2,6 +2,7 @@
 //! fingerprints, so a warm run skips parsing and sorting entirely.
 mod attributes;
 mod cached;
+mod entry_file;
 mod error;
 mod fingerprint;
 mod key;
@@ -11,6 +12,7 @@ mod vocabulary;
 
 pub use attributes::{FileIdentity, FileSecurity, FileSize, FileTimes};
 pub use cached::{CacheOutcome, CachedIndexError};
+pub(crate) use entry_file::EntryFile;
 pub use error::CacheError;
 pub use fingerprint::{CanonicalPath, EdgeBytes, InputFingerprint};
 pub use key::{CacheKey, CachePurpose, MapperVersion};

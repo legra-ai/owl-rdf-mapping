@@ -5,7 +5,7 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
-use super::persist::{ImageReader, ImageWriter};
+use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
 use crate::index::{
@@ -45,7 +45,7 @@ impl MemoryQuadIndex {
     ///
     /// # Errors
     /// Returns [`IndexCodecError::Encode`] when a term cannot be encoded.
-    pub fn to_image(&self) -> Result<Vec<u8>, IndexCodecError> {
+    pub fn to_image(&self) -> Result<MemoryIndexImage, IndexCodecError> {
         let mut image = ImageWriter::new();
         self.terms.write(&mut image)?;
         image.keys(&self.keys);

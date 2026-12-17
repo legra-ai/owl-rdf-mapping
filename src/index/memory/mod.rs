@@ -1,4 +1,5 @@
 //! The in-memory index: interned terms and compact sorted keys.
+mod encoded;
 mod entries;
 mod index;
 mod interner;
@@ -8,4 +9,5 @@ mod writer;
 
 pub use entries::{MemoryEntries, MemoryGraphs};
 pub use index::MemoryQuadIndex;
+pub use persist::MemoryIndexImage;
 pub use writer::MemoryQuadIndexWriter;

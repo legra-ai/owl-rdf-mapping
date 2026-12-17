@@ -2,8 +2,9 @@
 use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
+use super::encoded::{EncodedValues, Renumbering};
 use super::interner::{Interner, TermId};
-use super::persist::{ImageReader, ImageWriter};
+use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
 use crate::index::{EdgeClass, IndexCodecError, IndexEdge, IndexEntry, PhaseRank};
 
 /// One entry as interned ids. Ids are renumbered into canonical encoding
@@ -55,10 +56,42 @@ impl Terms {
     /// Renumber every id of `keys` into canonical order, then sort and
     /// deduplicate them. Only graph and subject lookups remain afterwards.
     pub(super) fn seal(&mut self, keys: &mut Vec<CompactKey>) -> Result<(), IndexCodecError> {
-        let graphs = self.graphs.seal()?;
-        let subjects = self.subjects.seal()?;
-        let predicates = self.predicates.seal()?;
-        let objects = self.objects.seal()?;
+        let renumberings = [
+            self.graphs.seal()?,
+            self.subjects.seal()?,
+            self.predicates.seal()?,
+            self.objects.seal()?,
+        ];
+        Self::renumber(keys, &renumberings);
+        Ok(())
+    }
+
+    /// The image `keys` over these terms seal into, written without sealing
+    /// the interners: each term is encoded once, for its order and for the
+    /// image alike.
+    pub(super) fn image(
+        &self,
+        keys: &mut Vec<CompactKey>,
+    ) -> Result<MemoryIndexImage, IndexCodecError> {
+        let encoded = [
+            self.graphs.encode()?,
+            self.subjects.encode()?,
+            self.predicates.encode()?,
+            self.objects.encode()?,
+        ];
+        Self::renumber(keys, &encoded.each_ref().map(EncodedValues::renumbering));
+        let mut image = ImageWriter::new();
+        for table in &encoded {
+            image.encoded(table)?;
+        }
+        image.keys(keys);
+        Ok(image.finish())
+    }
+
+    /// Apply the renumbering of graphs, subjects, predicates and objects to
+    /// every id of `keys`, then sort and deduplicate them.
+    fn renumber(keys: &mut Vec<CompactKey>, renumberings: &[Renumbering; 4]) {
+        let [graphs, subjects, predicates, objects] = renumberings;
         for key in keys.iter_mut() {
             key.graph = graphs.apply(key.graph);
             key.subject = subjects.apply(key.subject);
@@ -70,7 +103,6 @@ impl Terms {
         }
         keys.sort_unstable();
         keys.dedup();
-        Ok(())
     }
 
     /// Append every term table to an image.

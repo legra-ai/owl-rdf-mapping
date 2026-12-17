@@ -2,10 +2,9 @@
 use std::future::Future;
 use std::path::Path;
 
-use async_fs_io::{AsyncFile, FsError};
-
+use super::entry_file::EntryFile;
 use super::{CacheError, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
-use crate::index::{IndexCodecError, MemoryQuadIndex};
+use crate::index::{IndexCodecError, MemoryIndexImage, MemoryQuadIndex};
 
 /// Failure to serve an in-memory index through the cache.
 #[derive(Debug, thiserror::Error)]
@@ -48,9 +47,30 @@ impl IndexCache {
         }
         let index = build().await.map_err(CachedMemoryIndexError::Build)?;
         let image = index.to_image().map_err(CachedMemoryIndexError::Image)?;
-        publish(&path, &image).await.map_err(CacheError::from)?;
-        self.evict(&path, image.len() as u64).await?;
+        self.publish_memory_image(input, image).await?;
         Ok((index, CacheOutcome::Miss))
+    }
+
+    /// Publish `image` as the cached in-memory index of `input`, as
+    /// [`Self::memory_index`] does after a build; for a caller that builds
+    /// the image without a sealed index
+    /// ([`crate::index::MemoryQuadIndexWriter::into_image`]).
+    ///
+    /// # Errors
+    /// Returns filesystem failures.
+    pub async fn publish_memory_image(
+        &self,
+        input: &InputFingerprint,
+        image: MemoryIndexImage,
+    ) -> Result<(), CacheError> {
+        let path = self.path(
+            CacheKey::derive(input, CachePurpose::MemoryIndex),
+            CachePurpose::MemoryIndex,
+        );
+        let bytes = image.into_bytes();
+        let published = bytes.len() as u64;
+        EntryFile::new(&path).publish(bytes).await?;
+        self.evict(&path, published).await
     }
 }
 
@@ -64,37 +84,12 @@ enum Stored {
     Valid(Box<MemoryQuadIndex>),
 }
 
-/// The stored image at `path`. Opening it is the lookup: an absent image
+/// The stored image at `path`, read in one blocking job: an absent image
 /// costs one failed open, not a separate existence check.
 async fn load(path: &Path) -> Result<Stored, CacheError> {
-    let Some(file) = AsyncFile::open_if_exists(path).await? else {
+    let Some(bytes) = EntryFile::new(path).read().await? else {
         return Ok(Stored::Absent);
     };
-    // One blocking job reads the whole image, which is decoded at once.
-    let bytes = file
-        .with_blocking_io(|file| {
-            let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
-            file.read_bounded(len)
-        })
-        .await?;
     Ok(MemoryQuadIndex::from_image(&bytes)
         .map_or(Stored::Invalid, |index| Stored::Valid(Box::new(index))))
-}
-
-/// Write `image` under a unique temporary name and rename it to `path`.
-async fn publish(path: &Path, image: &[u8]) -> Result<(), FsError> {
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(format!(".{}.partial", uuid::Uuid::new_v4()));
-    let partial = path.with_file_name(name);
-    let written = async {
-        let mut file = AsyncFile::create_new(&partial).await?;
-        file.write_all(image).await?;
-        file.flush().await
-    }
-    .await;
-    if let Err(error) = written {
-        async_fs_io::remove_if_exists(&partial).await?;
-        return Err(error);
-    }
-    async_fs_io::rename(&partial, path).await
 }

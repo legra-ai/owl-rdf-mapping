@@ -2,6 +2,7 @@
 use rdf_structural_model::Quad;
 
 use super::MemoryQuadIndex;
+use super::persist::MemoryIndexImage;
 use super::terms::{CompactKey, Terms};
 use crate::index::{GraphScope, IndexCodecError, IndexEntry, QuadIndexWriter};
 
@@ -47,6 +48,17 @@ impl MemoryQuadIndexWriter {
         let key = self.terms.key(entry)?;
         self.keys.push(key);
         Ok(())
+    }
+
+    /// The image [`Self::finish`] and [`MemoryQuadIndex::to_image`] would
+    /// produce, written without building the sealed index: each term is
+    /// encoded once, and no lookup table is rebuilt. Use it when the index
+    /// is only published, not read.
+    ///
+    /// # Errors
+    /// Returns [`IndexCodecError::Encode`] when a term cannot be encoded.
+    pub fn into_image(mut self) -> Result<MemoryIndexImage, IndexCodecError> {
+        self.terms.image(&mut self.keys)
     }
 
     /// Sort, deduplicate and seal without awaiting.

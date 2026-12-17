@@ -9,12 +9,31 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::encoded::EncodedValues;
 use super::interner::{Interner, TermId};
 use super::terms::{CompactKey, Terms};
 use crate::index::{EdgeClass, IndexCodecError, PhaseRank};
 
 const MAGIC: [u8; 8] = *b"ORMMIX1\0";
 const KEY_BYTES: usize = 18;
+
+/// The checked binary image of a sealed in-memory index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryIndexImage(Vec<u8>);
+
+impl MemoryIndexImage {
+    /// The image bytes, digest included.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The image bytes, digest included.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
 
 /// Appends the image of an index to a byte buffer.
 pub(super) struct ImageWriter {
@@ -47,6 +66,17 @@ impl ImageWriter {
         Ok(())
     }
 
+    /// Append a table of values already encoded in sorted order.
+    pub(super) fn encoded(&mut self, values: &EncodedValues) -> Result<(), IndexCodecError> {
+        let sorted = values.sorted();
+        self.u32(sorted.len())?;
+        for encoding in sorted {
+            self.u32(encoding.len())?;
+            self.bytes.extend_from_slice(encoding);
+        }
+        Ok(())
+    }
+
     pub(super) fn keys(&mut self, keys: &[CompactKey]) {
         self.bytes
             .extend_from_slice(&(keys.len() as u64).to_le_bytes());
@@ -56,10 +86,10 @@ impl ImageWriter {
         }
     }
 
-    pub(super) fn finish(mut self) -> Vec<u8> {
+    pub(super) fn finish(mut self) -> MemoryIndexImage {
         let digest = blake3::hash(&self.bytes);
         self.bytes.extend_from_slice(digest.as_bytes());
-        self.bytes
+        MemoryIndexImage(self.bytes)
     }
 
     fn u32(&mut self, value: usize) -> Result<(), IndexCodecError> {

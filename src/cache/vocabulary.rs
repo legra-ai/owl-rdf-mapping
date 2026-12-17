@@ -38,7 +38,7 @@ impl IndexCache {
         match VocabularyTable::load_if_exists(&path).await {
             Ok(Some(table)) => return Ok((table, CacheOutcome::Hit)),
             Ok(None) => {}
-            Err(VocabularyError::Corrupt(_) | VocabularyError::Read(_)) => {
+            Err(VocabularyError::Corrupt(_)) => {
                 async_fs_io::remove_if_exists(&path)
                     .await
                     .map_err(CacheError::from)?;

@@ -1,19 +1,18 @@
-//! Streaming persistence of a vocabulary table.
+//! Persistence of a vocabulary table.
 //!
 //! Layout: magic (8) | entries u64 | entry* (kinds u8 | len u32 | IRI UTF-8)
 //! | BLAKE3 digest (32) of everything before it.
 //!
 //! A table is derived data, like a run file: it is not synced. A table a
 //! crash left torn fails its digest (or ends early) and is collected again.
+//! The table is held in memory anyway, so its image is built and checked in
+//! memory and moved to and from its file in one blocking job each.
 use std::path::Path;
-
-use async_fs_io::AsyncFile;
-use iri_rfc3987::Iri;
-use tokio::io::BufWriter;
 
 use super::digest::{DigestReader, DigestWriter};
 use super::{VocabularyError, VocabularyTable};
 use crate::DeclaredKinds;
+use crate::cache::EntryFile;
 
 const MAGIC: [u8; 8] = *b"ORMVOC2\0";
 /// Longest stored IRI accepted when loading.
@@ -26,36 +25,25 @@ impl VocabularyTable {
     /// # Errors
     /// Returns filesystem failures.
     pub async fn store(&self, path: &Path) -> Result<u64, VocabularyError> {
-        let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(format!(".{}.partial", uuid::Uuid::new_v4()));
-        let partial = path.with_file_name(name);
-        let written = match self.write(&partial).await {
-            Ok(written) => written,
-            Err(error) => {
-                async_fs_io::remove_if_exists(&partial).await?;
-                return Err(error);
-            }
-        };
-        async_fs_io::rename(&partial, path).await?;
-        Ok(written)
+        let image = self.image()?;
+        let stored = image.len() as u64;
+        EntryFile::new(path).publish(image).await?;
+        Ok(stored)
     }
 
-    async fn write(&self, path: &Path) -> Result<u64, VocabularyError> {
-        let mut file = DigestWriter::new(BufWriter::with_capacity(
-            1 << 16,
-            AsyncFile::create_new(path).await?,
-        ));
-        file.write(&MAGIC).await?;
-        file.write(&(self.len() as u64).to_le_bytes()).await?;
+    fn image(&self) -> Result<Vec<u8>, VocabularyError> {
+        let mut image = DigestWriter::new();
+        image.write(&MAGIC);
+        image.write(&(self.len() as u64).to_le_bytes());
         for (entity, kinds) in self.entries() {
             let bytes = entity.as_bytes();
             let len = u32::try_from(bytes.len())
                 .map_err(|_| VocabularyError::Corrupt("IRI longer than 4 GiB"))?;
-            file.write(&[kinds.bits()]).await?;
-            file.write(&len.to_le_bytes()).await?;
-            file.write(bytes).await?;
+            image.write(&[kinds.bits()]);
+            image.write(&len.to_le_bytes());
+            image.write(bytes);
         }
-        file.finish().await
+        Ok(image.finish())
     }
 
     /// Load a table stored by [`Self::store`].
@@ -63,54 +51,44 @@ impl VocabularyTable {
     /// # Errors
     /// Returns filesystem failures or [`VocabularyError::Corrupt`].
     pub async fn load(path: &Path) -> Result<Self, VocabularyError> {
-        Self::read(AsyncFile::open(path).await?).await
+        Self::load_if_exists(path)
+            .await?
+            .ok_or(VocabularyError::Corrupt("no vocabulary table"))
     }
 
     /// Load a table stored by [`Self::store`], or `None` when `path` holds
-    /// none. Opening it is the lookup: no separate existence check.
+    /// none. Reading it is the lookup: no separate existence check.
     ///
     /// # Errors
     /// Returns filesystem failures or [`VocabularyError::Corrupt`].
     pub async fn load_if_exists(path: &Path) -> Result<Option<Self>, VocabularyError> {
-        match AsyncFile::open_if_exists(path).await? {
-            Some(file) => Ok(Some(Self::read(file).await?)),
+        match EntryFile::new(path).read().await? {
+            Some(image) => Ok(Some(Self::from_image(&image)?)),
             None => Ok(None),
         }
     }
 
-    async fn read(file: AsyncFile) -> Result<Self, VocabularyError> {
-        // One blocking job reads the whole table, which is retained anyway.
-        let bytes = file
-            .with_blocking_io(|file| {
-                let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
-                file.read_bounded(len)
-            })
-            .await?;
-        let mut file = DigestReader::new(bytes.as_slice());
-        let mut magic = [0; 8];
-        file.read(&mut magic).await?;
-        if magic != MAGIC {
+    /// Read a table from its checked image. The digest vouches for every
+    /// stored IRI, so each is kept as text without parsing it again.
+    fn from_image(image: &[u8]) -> Result<Self, VocabularyError> {
+        let mut image = DigestReader::open(image)?;
+        if image.array::<8>()? != MAGIC {
             return Err(VocabularyError::Corrupt("not a vocabulary table"));
         }
-        let mut count = [0; 8];
-        file.read(&mut count).await?;
         let mut table = Self::new();
-        let mut bytes = Vec::new();
-        for _ in 0..u64::from_le_bytes(count) {
-            let mut head = [0; 5];
-            file.read(&mut head).await?;
-            let len = u32::from_le_bytes([head[1], head[2], head[3], head[4]]);
+        for _ in 0..u64::from_le_bytes(image.array()?) {
+            let [kinds, length @ ..] = image.array::<5>()?;
+            let len = u32::from_le_bytes(length);
             if len > MAX_IRI_BYTES {
                 return Err(VocabularyError::Corrupt("IRI length"));
             }
-            bytes.resize(len as usize, 0);
-            file.read(&mut bytes).await?;
-            let text = String::from_utf8(std::mem::take(&mut bytes))
+            let text = std::str::from_utf8(image.take(len as usize)?)
                 .map_err(|_| VocabularyError::Corrupt("IRI is not UTF-8"))?;
-            let entity = Iri::parse_owned(text).map_err(|_| VocabularyError::Corrupt("IRI"))?;
-            table.declare(&entity, DeclaredKinds::from_bits(head[0]));
+            table.declare_text(text, DeclaredKinds::from_bits(kinds));
         }
-        file.verify().await?;
+        if !image.is_done() {
+            return Err(VocabularyError::Corrupt("bytes after the last entry"));
+        }
         Ok(table)
     }
 }

@@ -103,15 +103,16 @@ impl Ingest {
                 .push(Quad::new(triple, GraphName::Default))
                 .map_err(|source| document.memory_index_failed(source))?;
         }
-        let index = writer
-            .finish()
+        // Pass 2 loads the index from its image, so only the image is built.
+        let image = writer
+            .into_image()
             .map_err(|source| document.memory_index_failed(source))?;
         self.cache
-            .memory_index(input, || async { Ok::<_, RunError>(index) })
+            .publish_memory_image(input, image)
             .await
-            .map_err(|source| RunError::MemoryCache {
+            .map_err(|error| RunError::Vocabulary {
                 path: document.path().to_owned(),
-                source: Box::new(source),
+                message: error.to_string(),
             })?;
         Ok(table)
     }
