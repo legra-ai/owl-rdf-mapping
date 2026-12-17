@@ -1,0 +1,110 @@
+//! Graph access for one rooted decoding: bounded row reads and probes.
+//!
+//! Decoding retains at most one structural node's complete outgoing edge set
+//! at a time per nesting level: the mapping refuses unknown predicates and
+//! requires exactly one value for structural fields, so a node can only be
+//! judged once all of its edges are known. Membership questions (typing,
+//! descriptor discovery) stream instead and retain nothing.
+use iri_rfc3987::Iri;
+use rdf_structural_model::{Subject, Term, Triple};
+
+use crate::bounded::Budget;
+use crate::{MappingError, Pattern, RdfRead, ReadError, TripleCursor};
+
+pub(crate) struct Decoder<'a, R: RdfRead> {
+    pub main: &'a Triple,
+    pub reader: &'a R,
+    pub budget: Budget<'a>,
+}
+
+/// An open graph-scoped cursor whose every row is checked and charged.
+pub(super) struct RowStream<'a, R: RdfRead + 'a> {
+    cursor: R::Cursor<'a>,
+    pattern: Pattern,
+}
+
+impl<'a, R: RdfRead> RowStream<'a, R> {
+    /// Pull the next matching row, charging it to `budget` before returning it.
+    pub(super) async fn next(
+        &mut self,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<Triple>, ReadError<R::Error>> {
+        budget.check(0)?;
+        let next = self.cursor.next().await.map_err(ReadError::Access)?;
+        budget.check(0)?;
+        let Some(row) = next else { return Ok(None) };
+        budget.triple(&row)?;
+        if !self.pattern.matches(&row) {
+            return Err(MappingError::Malformed("backend returned nonmatching row").into());
+        }
+        Ok(Some(row))
+    }
+}
+
+impl<'a, R: RdfRead> Decoder<'a, R> {
+    /// Open a lazy cursor; the query is charged to the budget.
+    pub(super) async fn stream(
+        &mut self,
+        pattern: Pattern,
+    ) -> Result<RowStream<'a, R>, ReadError<R::Error>> {
+        self.budget.query()?;
+        let reader: &'a R = self.reader;
+        let cursor = reader
+            .query(pattern.clone(), self.budget.limits.max_term_bytes)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        Ok(RowStream { cursor, pattern })
+    }
+
+    pub(crate) async fn rows(
+        &mut self,
+        pattern: Pattern,
+    ) -> Result<Vec<Triple>, ReadError<R::Error>> {
+        let mut stream = self.stream(pattern).await?;
+        // bounded: every retained row is charged to the per-call triple/byte budget.
+        let mut rows = Vec::new();
+        while let Some(row) = stream.next(&mut self.budget).await? {
+            // RDF is a set: identical repeated triples are not distinct-value ambiguity.
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Pull rows only until the first match; the cursor is dropped unread after it.
+    pub(crate) async fn contains(&mut self, pattern: Pattern) -> Result<bool, ReadError<R::Error>> {
+        let mut stream = self.stream(pattern).await?;
+        Ok(stream.next(&mut self.budget).await?.is_some())
+    }
+
+    /// Probe one exact `rdf:type` statement without retaining the entity's types.
+    pub(crate) async fn has_type(
+        &mut self,
+        entity: &Iri<String>,
+        class: Iri<String>,
+    ) -> Result<bool, ReadError<R::Error>> {
+        self.contains(Pattern {
+            subject: Some(Subject::Iri(entity.clone())),
+            predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
+            object: Some(Term::Iri(class)),
+        })
+        .await
+    }
+
+    /// The complete outgoing edge set of one structural node, minus the root.
+    pub(crate) async fn outgoing(
+        &mut self,
+        node: &Subject,
+    ) -> Result<Vec<Triple>, ReadError<R::Error>> {
+        let mut rows = self
+            .rows(Pattern {
+                subject: Some(node.clone()),
+                ..Pattern::default()
+            })
+            .await?;
+        rows.retain(|row| row != self.main);
+        Ok(rows)
+    }
+}

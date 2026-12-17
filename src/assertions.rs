@@ -254,22 +254,12 @@ impl<R: RdfRead> Decoder<'_, R> {
         if crate::reserved::BuiltinAnnotationProperty::contains(property) {
             return Ok(PropertyKind::Annotation);
         }
-        let types = self
-            .rows(Pattern {
-                subject: Some(Subject::Iri(property.clone())),
-                predicate: Some(iri(RDF, "type")),
-                object: None,
-            })
-            .await?;
-        let has = |name: &str| {
-            types
-                .iter()
-                .any(|t| t.object() == &Term::Iri(iri(OWL, name)))
-        };
         match (
-            has("ObjectProperty"),
-            has("DatatypeProperty"),
-            has("AnnotationProperty"),
+            self.has_type(property, iri(OWL, "ObjectProperty")).await?,
+            self.has_type(property, iri(OWL, "DatatypeProperty"))
+                .await?,
+            self.has_type(property, iri(OWL, "AnnotationProperty"))
+                .await?,
         ) {
             (true, false, false) => Ok(PropertyKind::Object),
             (false, true, false) => Ok(PropertyKind::Data),
@@ -284,22 +274,11 @@ impl<R: RdfRead> Decoder<'_, R> {
             )
             .into());
         }
-        let types = self
-            .rows(Pattern {
-                subject: Some(Subject::Iri(value.clone())),
-                predicate: Some(iri(RDF, "type")),
-                object: None,
-            })
-            .await?;
         let datatype = value == &iri(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(value).is_some()
-            || types
-                .iter()
-                .any(|t| t.object() == &Term::Iri(iri(RDFS, "Datatype")));
+            || self.has_type(value, iri(RDFS, "Datatype")).await?;
         let class = [iri(OWL, "Thing"), iri(OWL, "Nothing")].contains(value)
-            || types
-                .iter()
-                .any(|t| t.object() == &Term::Iri(iri(OWL, "Class")));
+            || self.has_type(value, iri(OWL, "Class")).await?;
         if !class || datatype {
             return Err(MappingError::ClassTyping(value.to_string()).into());
         }
