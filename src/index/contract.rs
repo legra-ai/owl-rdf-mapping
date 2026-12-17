@@ -1,11 +1,14 @@
 //! The pluggable index contract.
 use std::future::Future;
+use std::ops::Range;
+use std::path::Path;
 
 use futures_core::Stream;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Quad, Subject, Term};
 
 use super::IndexEntry;
+use super::ordinal::EntryOrdinal;
 
 /// Accepts the quads of one dataset, in any order, and seals them.
 ///
@@ -79,4 +82,26 @@ pub trait QuadIndex: Sync {
         graph: &GraphName,
         subject: &Subject,
     ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
+
+    /// The number of stored entries, backlinks included: every
+    /// [`EntryOrdinal`] is below it.
+    fn entry_count(&self) -> u64;
+
+    /// The ordinals of `graph`'s entries: contiguous, since the graph
+    /// leads the sort order.
+    fn ordinals(
+        &self,
+        graph: &GraphName,
+    ) -> impl Future<Output = Result<Range<u64>, Self::Error>> + Send;
+
+    /// The entry at `ordinal`; `None` past the last entry.
+    fn entry_at(
+        &self,
+        ordinal: EntryOrdinal,
+    ) -> impl Future<Output = Result<Option<IndexEntry>, Self::Error>> + Send;
+
+    /// The directory a disk-resident index spills per-entry state to, such
+    /// as the consumed marks of a reverse mapping; `None` when the index is
+    /// held in memory and such state may be held beside it.
+    fn spill_directory(&self) -> Option<&Path>;
 }

@@ -30,7 +30,11 @@ pub(super) enum Selection {
     OntologyRoot,
     HeaderRoot,
     AxiomRoot,
+    /// Part of another item's root, consumed by that item's decode.
     Consumed,
+    /// Removed by Mapping §3.1.2 Table 5 with no item of its own: the type
+    /// triple of an ontology another ontology names.
+    Dropped,
 }
 
 impl Role {
@@ -83,7 +87,7 @@ impl Role {
         match self {
             Self::Ontology if typed(OWL, "Ontology") => Selection::OntologyRoot,
             Self::Ontology => Selection::HeaderRoot,
-            Self::ReferencedOntology if typed(OWL, "Ontology") => Selection::Consumed,
+            Self::ReferencedOntology if typed(OWL, "Ontology") => Selection::Dropped,
             Self::ReferencedOntology => Selection::AxiomRoot,
             Self::Descriptor => Selection::Consumed,
             Self::NaryAxiom(kind)

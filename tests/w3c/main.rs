@@ -7,6 +7,7 @@ mod support;
 
 mod builtins;
 mod class_axioms;
+mod consumed;
 mod document;
 mod property_typing;
 mod table14;

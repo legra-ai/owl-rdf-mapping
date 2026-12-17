@@ -8,7 +8,7 @@ use rdf_structural_model::GraphName;
 use super::MemoryQuadIndex;
 use super::interner::TermId;
 use super::terms::CompactKey;
-use crate::index::{EdgeClass, IndexCodecError, IndexEntry};
+use crate::index::{EdgeClass, EntryOrdinal, IndexCodecError, IndexEntry};
 
 /// Which keys of a range a stream serves, judged on ids before an entry
 /// is materialized.
@@ -66,7 +66,8 @@ impl Iterator for MemoryEntries<'_> {
             if let Some((key, rest)) = part.split_first() {
                 *part = rest;
                 if self.filter.admits(key) {
-                    return Some(Ok(self.index.terms().entry(key)));
+                    let ordinal = EntryOrdinal::new(self.index.position_of(key) as u64);
+                    return Some(Ok(self.index.terms().entry(key).at(ordinal)));
                 }
                 continue;
             }

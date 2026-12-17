@@ -1,5 +1,6 @@
 //! A sealed run file served from memory when small, from disk otherwise.
 use std::cmp::Ordering;
+use std::ops::Range;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,8 +12,8 @@ use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::run::RunFile;
 use super::{
-    EdgeClass, GovernedIndexError, GraphKey, IndexEdge, IndexEntry, IndexKey, MemoryQuadIndex,
-    PhaseRank, QuadIndex, SubjectKey,
+    EdgeClass, EntryOrdinal, GovernedIndexError, GraphKey, IndexEdge, IndexEntry, IndexKey,
+    MemoryQuadIndex, PhaseRank, QuadIndex, SubjectKey,
 };
 
 /// The largest run, in records, that a sealed index loads into memory.
@@ -88,6 +89,37 @@ impl QuadIndex for SealedQuadIndex {
     type Graphs<'a> = SealedGraphs<'a>;
     type Entries<'a> = SealedEntries<'a>;
 
+    fn entry_count(&self) -> u64 {
+        match self {
+            Self::Memory(index) => index.entry_count(),
+            Self::Disk(run) => run.0.records(),
+        }
+    }
+
+    async fn ordinals(&self, graph: &GraphName) -> Result<Range<u64>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(index.ordinals(graph).await?),
+            Self::Disk(run) => {
+                let graph = GraphKey::of(graph)?;
+                Ok(run.0.ordinals(move |key| key.cmp_graph(&graph)).await?)
+            }
+        }
+    }
+
+    async fn entry_at(&self, ordinal: EntryOrdinal) -> Result<Option<IndexEntry>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(index.entry_at(ordinal).await?),
+            Self::Disk(run) => match run.0.key_at(ordinal.get()).await? {
+                Some(key) => Ok(Some(key.entry()?.at(ordinal))),
+                None => Ok(None),
+            },
+        }
+    }
+
+    fn spill_directory(&self) -> Option<&Path> {
+        self.disk_path().and_then(Path::parent)
+    }
+
     async fn graphs(&self) -> Result<Self::Graphs<'_>, Self::Error> {
         match self {
             Self::Memory(index) => Ok(Box::pin(index.graphs().await?.map_err(Into::into))),
@@ -112,7 +144,7 @@ impl QuadIndex for SealedQuadIndex {
             Self::Disk(run) => {
                 let graph = GraphKey::of(graph)?;
                 Ok(decoded(
-                    run.0.range(Arc::new(move |key| key.cmp_graph(&graph))),
+                    run.0.numbered(Arc::new(move |key| key.cmp_graph(&graph))),
                 ))
             }
         }
@@ -139,7 +171,7 @@ impl QuadIndex for SealedQuadIndex {
                         let order = move |entry: &IndexKey| -> Ordering {
                             entry.cmp_group(&graph, rank, &key)
                         };
-                        run.0.range(Arc::new(order))
+                        run.0.numbered(Arc::new(order))
                     })
                     .collect();
                 Ok(decoded(Box::pin(stream::iter(ranges).flatten())))
@@ -208,10 +240,14 @@ impl SealedQuadIndex {
         let order = move |entry: &IndexKey| -> Ordering {
             entry.cmp_class(&graph, PhaseRank::Body, &key, EdgeClass::AnnotatedBy)
         };
-        Ok(decoded(run.0.range(Arc::new(order))))
+        Ok(decoded(run.0.numbered(Arc::new(order))))
     }
 }
 
-fn decoded(keys: super::run::KeyStream) -> SealedEntries<'static> {
-    Box::pin(keys.and_then(|key| async move { Ok(key.entry()?) }))
+fn decoded(keys: super::run::NumberedKeyStream) -> SealedEntries<'static> {
+    Box::pin(
+        keys.and_then(
+            |(ordinal, key)| async move { Ok(key.entry()?.at(EntryOrdinal::new(ordinal))) },
+        ),
+    )
 }
