@@ -2,6 +2,8 @@
 use crate::bounded::Budget;
 use crate::decode::Decoder;
 use crate::encode::{OWL, RDF, RDFS, iri, structural_predicate};
+
+const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 use crate::{
     CancellationToken, DeclarationLookup, HeaderItem, Limits, MappingError, Pattern, RdfRead,
     ReadError, TripleCursor,
@@ -85,7 +87,7 @@ impl Role {
         (OWL, "Annotation"),
     ];
     /// Predicates whose triple is an axiom even on a structural subject.
-    const AXIOM_PREDICATES: [(&'static str, &'static str); 9] = [
+    const AXIOM_PREDICATES: [(&'static str, &'static str); 11] = [
         (RDFS, "subClassOf"),
         (OWL, "equivalentClass"),
         (OWL, "disjointWith"),
@@ -95,7 +97,35 @@ impl Role {
         (RDFS, "range"),
         (OWL, "propertyChainAxiom"),
         (OWL, "hasKey"),
+        (OWL, "equivalentProperty"),
+        (OWL, "propertyDisjointWith"),
     ];
+
+    /// The constraining facets of the OWL 2 datatype map (Structural
+    /// Specification §4): XSD facets and `rdf:langRange`. A blank node
+    /// carrying one is a facet descriptor of a datatype restriction.
+    fn is_facet(predicate: &Iri<String>) -> bool {
+        const FACETS: [&str; 11] = [
+            "length",
+            "minLength",
+            "maxLength",
+            "pattern",
+            "minInclusive",
+            "minExclusive",
+            "maxInclusive",
+            "maxExclusive",
+            "totalDigits",
+            "fractionDigits",
+            "langRange",
+        ];
+        let local = predicate.as_str().strip_prefix(XSD).or_else(|| {
+            predicate
+                .as_str()
+                .strip_prefix(RDF)
+                .filter(|local| *local == "langRange")
+        });
+        local.is_some_and(|local| FACETS.contains(&local))
+    }
 
     fn is_axiom_predicate(predicate: &Iri<String>) -> bool {
         Self::AXIOM_PREDICATES
@@ -161,7 +191,9 @@ impl Evidence {
                     self.structural = true;
                 }
             }
-        } else if structural_predicate(predicate) && !Role::is_axiom_predicate(predicate) {
+        } else if (structural_predicate(predicate) && !Role::is_axiom_predicate(predicate))
+            || Role::is_facet(predicate)
+        {
             self.structural = true;
         }
     }

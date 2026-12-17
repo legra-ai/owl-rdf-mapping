@@ -246,10 +246,10 @@ fn data_range_on_an_undeclared_datatype_is_a_typed_refusal() {
 }
 
 /// The n-ary `owl:AllDifferent` and `owl:AllDisjointProperties` axiom forms
-/// are outside the supported slice; they are refused as unsupported axiom
-/// families, never misread as class assertions.
+/// are read as their axioms, never misread as class assertions: a descriptor
+/// without a member list is malformed.
 #[test]
-fn unsupported_n_ary_axiom_types_are_not_class_assertions() {
+fn n_ary_axiom_types_are_not_class_assertions() {
     for kind in ["AllDifferent", "AllDisjointProperties"] {
         let root = triple(
             Subject::BlankNode(blank("x")),
@@ -260,7 +260,7 @@ fn unsupported_n_ary_axiom_types_are_not_class_assertions() {
         assert!(
             matches!(
                 read(&root, vec![root.clone()]),
-                Err(ReadError::Mapping(MappingError::Unsupported(_)))
+                Err(ReadError::Mapping(MappingError::Malformed(_)))
             ),
             "{kind}"
         );

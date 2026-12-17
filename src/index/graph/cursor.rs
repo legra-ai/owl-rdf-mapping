@@ -1,0 +1,114 @@
+//! A lazy cursor over the index entries matching one pattern.
+use futures_util::StreamExt;
+use rdf_structural_model::{Subject, Term, Triple};
+
+use super::IndexedReadError;
+use super::scan::HeaderFirstScan;
+use crate::bounded::{blank_bytes, literal_bytes};
+use crate::index::{IndexEdge, IndexEntry, QuadIndex};
+use crate::{Pattern, TripleCursor};
+
+/// Which stored edges a cursor reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EdgeFilter {
+    /// The subject's own outgoing edges.
+    Outgoing,
+    /// Reification descriptors naming the subject as annotated source.
+    Backlinks,
+}
+
+/// Where a cursor's entries come from.
+pub(super) enum EntrySource<'a, I: QuadIndex + 'a> {
+    /// One seek or range stream.
+    Stream(I::Entries<'a>),
+    /// The header-first full scan of a graph.
+    Scan(Box<HeaderFirstScan<'a, I>>),
+}
+
+impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
+    async fn next(&mut self) -> Result<Option<IndexEntry>, IndexedReadError<I::Error>> {
+        match self {
+            Self::Stream(stream) => stream
+                .next()
+                .await
+                .transpose()
+                .map_err(IndexedReadError::Index),
+            Self::Scan(scan) => scan.next().await,
+        }
+    }
+}
+
+/// Rows of one [`crate::Pattern`] pulled one entry at a time.
+pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
+    entries: EntrySource<'a, I>,
+    pattern: Pattern,
+    filter: EdgeFilter,
+    max_term_bytes: usize,
+}
+
+impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
+    pub(super) fn new(
+        entries: EntrySource<'a, I>,
+        pattern: Pattern,
+        filter: EdgeFilter,
+        max_term_bytes: usize,
+    ) -> Self {
+        Self {
+            entries,
+            pattern,
+            filter,
+            max_term_bytes,
+        }
+    }
+
+    fn row(&self, entry: IndexEntry) -> Option<Triple> {
+        match (self.filter, entry.edge()) {
+            (EdgeFilter::Outgoing, IndexEdge::Outgoing { .. }) => entry.into_graph_triple(),
+            (EdgeFilter::Backlinks, IndexEdge::AnnotatedBy(_)) => Some(entry.triple()),
+            _ => None,
+        }
+    }
+
+    /// Every term within `max_term_bytes`, measured as the mapper's budget
+    /// measures it; a triple term is left for the mapper to refuse.
+    fn within_bound(&self, row: &Triple) -> bool {
+        let measure = |bytes: Result<usize, crate::MappingError>| bytes.unwrap_or(usize::MAX);
+        let subject = match row.subject() {
+            Subject::Iri(value) => value.as_str().len(),
+            Subject::BlankNode(value) => measure(blank_bytes(value)),
+            Subject::Extension(never) => match *never {},
+        };
+        let object = match row.object() {
+            Term::Iri(value) => value.as_str().len(),
+            Term::BlankNode(value) => measure(blank_bytes(value)),
+            Term::Literal(literal) => measure(literal_bytes(literal)),
+            Term::Triple(_) => 0,
+            Term::Extension(never) => match *never {},
+        };
+        [subject, row.predicate().as_str().len(), object]
+            .iter()
+            .all(|bytes| *bytes <= self.max_term_bytes)
+    }
+}
+
+impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
+    type Error = IndexedReadError<I::Error>;
+
+    async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
+        while let Some(entry) = self.entries.next().await? {
+            let Some(row) = self.row(entry) else {
+                continue;
+            };
+            if !self.pattern.matches(&row) {
+                continue;
+            }
+            if !self.within_bound(&row) {
+                return Err(IndexedReadError::TermTooLarge {
+                    limit: self.max_term_bytes,
+                });
+            }
+            return Ok(Some(row));
+        }
+        Ok(None)
+    }
+}

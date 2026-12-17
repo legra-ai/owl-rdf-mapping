@@ -354,3 +354,16 @@ mtime and ctime, device and inode, owner, group and mode, the first and last
 1000 bytes) plus the mapper and index format versions. A hit skips parsing
 and sorting; eviction keeps the directory within a `CacheBudget` of entries
 and bytes.
+
+`index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
+subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
+seeks the backlinks under `x`, and the full scan streams the graph in index
+order. `index::GraphDocumentReader` runs the whole-document reverse mapping
+over it and tags each entry with its source graph (`GraphEntry`), so quad
+readers (TriG, N-Quads, JSON-LD datasets) can feed the index directly; index a
+dataset with `GraphScope::Union` to map the union of its graphs.
+
+The reverse mapping also reads `owl:inverseOf`, `owl:equivalentProperty`,
+`owl:propertyDisjointWith`, `owl:sameAs`, `owl:differentFrom`, and the
+`owl:AllDisjointProperties` and `owl:AllDifferent` descriptors (Mapping
+Tables 16 and 17), typing property operands by their declarations.

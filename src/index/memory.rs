@@ -86,7 +86,7 @@ impl MemoryQuadIndex {
 /// Decoding stream over borrowed keys.
 pub type MemoryEntries<'a> = Iter<
     std::iter::Map<
-        std::iter::Flatten<std::array::IntoIter<&'a [IndexKey], 2>>,
+        std::iter::Flatten<std::array::IntoIter<&'a [IndexKey], 3>>,
         fn(&'a IndexKey) -> Result<IndexEntry, IndexCodecError>,
     >,
 >;
@@ -110,7 +110,7 @@ impl QuadIndex for MemoryQuadIndex {
 
     async fn roots(&self, graph: &GraphName) -> Result<Self::Entries<'_>, Self::Error> {
         let graph = GraphKey::of(graph)?;
-        Ok(entries([self.slice(|key| key.cmp_graph(&graph)), &[]]))
+        Ok(entries([self.slice(|key| key.cmp_graph(&graph)), &[], &[]]))
     }
 
     async fn group(
@@ -120,18 +120,18 @@ impl QuadIndex for MemoryQuadIndex {
     ) -> Result<Self::Entries<'_>, Self::Error> {
         let graph = GraphKey::of(graph)?;
         let key = SubjectKey::of(subject)?;
-        let [typing, body] = PhaseRank::ALL.map(|rank| {
+        let ranges = PhaseRank::ALL.map(|rank| {
             if rank.admits(subject) {
                 self.slice(|entry| entry.cmp_group(&graph, rank, &key))
             } else {
                 &[]
             }
         });
-        Ok(entries([typing, body]))
+        Ok(entries(ranges))
     }
 }
 
-fn entries(parts: [&[IndexKey]; 2]) -> MemoryEntries<'_> {
+fn entries(parts: [&[IndexKey]; 3]) -> MemoryEntries<'_> {
     let decode: fn(&IndexKey) -> Result<IndexEntry, IndexCodecError> = IndexKey::entry;
     stream::iter(parts.into_iter().flatten().map(decode))
 }

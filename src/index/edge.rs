@@ -8,11 +8,15 @@ use crate::encode::{OWL, RDF, iri};
 /// Sort class of an edge within one subject group.
 ///
 /// `rdf:type` edges come first so a streaming consumer knows what a
-/// structural node is before it sees the node's other edges.
+/// structural node is before it sees the node's other edges; header edges
+/// follow, so imports precede ontology annotations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EdgeClass {
     /// An `rdf:type` edge.
     Typing,
+    /// An `owl:versionIRI` or `owl:imports` edge, which an ontology header
+    /// states before its annotations.
+    Header,
     /// Any other outgoing edge.
     Outgoing,
     /// A reification descriptor naming this subject as `owl:annotatedSource`.
@@ -43,6 +47,11 @@ impl IndexEdge {
     pub fn class(&self) -> EdgeClass {
         match self {
             Self::Outgoing { predicate, .. } if predicate == &iri(RDF, "type") => EdgeClass::Typing,
+            Self::Outgoing { predicate, .. }
+                if predicate == &iri(OWL, "versionIRI") || predicate == &iri(OWL, "imports") =>
+            {
+                EdgeClass::Header
+            }
             Self::Outgoing { .. } => EdgeClass::Outgoing,
             Self::AnnotatedBy(_) => EdgeClass::AnnotatedBy,
         }

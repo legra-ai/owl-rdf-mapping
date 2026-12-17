@@ -7,6 +7,7 @@ mod header;
 mod lists;
 mod properties;
 mod read;
+mod relations;
 mod rows;
 
 pub(crate) use decoder::Decoder;

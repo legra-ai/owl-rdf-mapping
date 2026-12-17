@@ -1,0 +1,75 @@
+//! Whole-document reverse mapping of one indexed graph, tagged by graph.
+use rdf_structural_model::GraphName;
+
+use super::{IndexedGraph, IndexedReadError};
+use crate::index::QuadIndex;
+use crate::{
+    CancellationToken, DeclarationLookup, DocumentEntry, DocumentReader, Limits, ReadError,
+};
+
+/// A document entry with the graph its main triple came from.
+///
+/// The graph is kept beside the axiom, not inside the structural model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphEntry {
+    graph: GraphName,
+    entry: DocumentEntry,
+}
+
+impl GraphEntry {
+    /// The source graph.
+    #[must_use]
+    pub fn graph(&self) -> &GraphName {
+        &self.graph
+    }
+
+    /// The decoded entry.
+    #[must_use]
+    pub fn entry(&self) -> &DocumentEntry {
+        &self.entry
+    }
+
+    /// The source graph and the entry.
+    #[must_use]
+    pub fn into_parts(self) -> (GraphName, DocumentEntry) {
+        (self.graph, self.entry)
+    }
+}
+
+/// A [`DocumentReader`] over one [`IndexedGraph`] that tags every entry with
+/// that graph. Map the union of a dataset by indexing it with
+/// [`crate::index::GraphScope::Union`] and reading the default graph.
+pub struct GraphDocumentReader<'a, I: QuadIndex, D> {
+    reader: DocumentReader<'a, IndexedGraph<'a, I>, D>,
+    graph: GraphName,
+}
+
+impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
+    GraphDocumentReader<'a, I, D>
+{
+    /// Read `graph`; nothing is read until [`Self::next`].
+    pub fn new(
+        graph: &'a IndexedGraph<'a, I>,
+        declarations: &'a D,
+        limits: &'a Limits,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            graph: graph.graph().clone(),
+            reader: DocumentReader::new(graph, declarations, limits, cancellation),
+        }
+    }
+
+    /// The next tagged entry, or `None` after the graph's last triple.
+    ///
+    /// # Errors
+    /// Index failures and cancellation end the stream.
+    pub async fn next(
+        &mut self,
+    ) -> Result<Option<GraphEntry>, ReadError<IndexedReadError<I::Error>>> {
+        Ok(self.reader.next().await?.map(|entry| GraphEntry {
+            graph: self.graph.clone(),
+            entry,
+        }))
+    }
+}

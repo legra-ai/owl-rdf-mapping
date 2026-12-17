@@ -423,6 +423,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "iri-namespace"
+version = "0.2.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "178751a3605c068810039638b98e9a22ae4561ccbf6e4406f1e1ceab0be0ac95"
+dependencies = [
+ "borrow-or-share",
+ "iri-rfc3987",
+ "rhusky",
+ "serde",
+]
+
+[[package]]
 name = "iri-rfc3987"
 version = "0.3.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -562,6 +574,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "owl-functional-codec"
+version = "0.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b11f9f67b56348d7873b04d9c241e95966c19715f4a7a22a3677bb1546a142d9"
+dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
+ "owl-structural-model",
+ "rdf-structural-model",
+ "tokio",
+]
+
+[[package]]
 name = "owl-rdf-mapping"
 version = "0.0.21"
 dependencies = [
@@ -573,6 +598,7 @@ dependencies = [
  "horned-owl",
  "horned-pretty-rdf",
  "iri-rfc3987",
+ "owl-functional-codec 0.0.3",
  "owl-structural-model",
  "oxrdf",
  "oxrdfio",
@@ -592,7 +618,7 @@ name = "owl-rdf-mapping-xml-integration"
 version = "0.0.0"
 dependencies = [
  "iri-rfc3987",
- "owl-functional-codec",
+ "owl-functional-codec 0.0.0",
  "owl-rdf-mapping",
  "owl-structural-model",
  "owl-xml-codec",
