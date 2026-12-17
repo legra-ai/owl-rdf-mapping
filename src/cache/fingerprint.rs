@@ -1,8 +1,8 @@
 //! A cheap fingerprint of an input file: metadata plus its first and last bytes.
-use std::io::SeekFrom;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use async_fs_io::AsyncFile;
+use async_fs_io::{AsyncFile, BlockingFile, FsError, Operation};
 
 use super::{CacheError, FileIdentity, FileSecurity, FileSize, FileTimes};
 
@@ -37,19 +37,25 @@ impl EdgeBytes {
     /// Bytes sampled at each end.
     pub const SPAN: u64 = 1000;
 
-    async fn of(path: &Path, size: FileSize) -> Result<Self, CacheError> {
-        let mut file = AsyncFile::open(path).await?;
+    /// Sample both ends of an open file whose length is `size`.
+    fn sample(file: &mut BlockingFile, path: &Path, size: FileSize) -> Result<Self, FsError> {
         let span = size.0.min(Self::SPAN);
-        let head = Self::read(&mut file, 0, span).await?;
-        let tail = Self::read(&mut file, size.0 - span, span).await?;
+        let head = Self::read(file, path, 0, span)?;
+        let tail = Self::read(file, path, size.0 - span, span)?;
         Ok(Self { head, tail })
     }
 
-    async fn read(file: &mut AsyncFile, start: u64, span: u64) -> Result<Vec<u8>, CacheError> {
-        file.seek(SeekFrom::Start(start)).await?;
+    fn read(
+        file: &mut BlockingFile,
+        path: &Path,
+        start: u64,
+        span: u64,
+    ) -> Result<Vec<u8>, FsError> {
+        let failed = |error| FsError::io(Operation::Read, path, error);
+        file.seek(SeekFrom::Start(start)).map_err(failed)?;
         // bounded: at most SPAN bytes.
         let mut bytes = vec![0; usize::try_from(span).unwrap_or(0)];
-        file.read_exact(&mut bytes).await?;
+        file.read_exact(&mut bytes).map_err(failed)?;
         Ok(bytes)
     }
 
@@ -92,11 +98,19 @@ impl InputFingerprint {
     /// Returns filesystem failures.
     pub async fn of(path: &Path) -> Result<Self, CacheError> {
         let path = CanonicalPath::of(path).await?;
-        let metadata = async_fs_io::metadata(path.as_path()).await?;
-        let size = FileSize::of(&metadata);
+        let file = AsyncFile::open(path.as_path()).await?;
+        let sampled = path.as_path().to_owned();
+        // One blocking job reads the descriptor's metadata and both ends.
+        let (metadata, edges) = file
+            .with_blocking_io(move |file| {
+                let metadata = file.metadata()?;
+                let edges = EdgeBytes::sample(file, &sampled, FileSize::of(&metadata))?;
+                Ok::<_, FsError>((metadata, edges))
+            })
+            .await?;
         Ok(Self {
-            edges: EdgeBytes::of(path.as_path(), size).await?,
-            size,
+            edges,
+            size: FileSize::of(&metadata),
             times: FileTimes::of(&metadata),
             identity: FileIdentity::of(&metadata),
             security: FileSecurity::of(&metadata),

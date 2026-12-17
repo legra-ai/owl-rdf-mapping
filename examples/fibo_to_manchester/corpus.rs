@@ -84,6 +84,23 @@ impl Corpus {
         })
     }
 
+    /// Create every directory the documents' renderings go to below
+    /// `output`, each once.
+    pub async fn prepare_output(&self, output: &Path) -> Result<(), RunError> {
+        // bounded: one path per directory of the checkout.
+        let mut directories: Vec<PathBuf> = self
+            .documents
+            .iter()
+            .filter_map(|document| document.output(output).parent().map(Path::to_owned))
+            .collect();
+        directories.sort_unstable();
+        directories.dedup();
+        for directory in directories {
+            async_fs_io::ensure_dir(&directory).await?;
+        }
+        Ok(())
+    }
+
     /// Number of documents.
     pub fn len(&self) -> usize {
         self.documents.len()

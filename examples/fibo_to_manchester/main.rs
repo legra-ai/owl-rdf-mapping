@@ -78,6 +78,7 @@ async fn main() -> Result<(), RunError> {
             let ingest = ingest::Ingest::open(&arguments.cache).await?;
             let vocabulary = pass1::collect(&corpus, &ingest, &mut report).await?;
             let output = arguments.output.clone();
+            corpus.prepare_output(&output).await?;
             pass2::convert(&corpus, &ingest, &vocabulary, output, &mut report).await?;
         }
         Converter::Horned => horned::convert(&corpus, &arguments.output, &mut report).await?,

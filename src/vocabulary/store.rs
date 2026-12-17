@@ -9,7 +9,7 @@ use std::path::Path;
 
 use async_fs_io::AsyncFile;
 use iri_rfc3987::Iri;
-use tokio::io::{BufReader, BufWriter};
+use tokio::io::BufWriter;
 
 use super::digest::{DigestReader, DigestWriter};
 use super::{VocabularyError, VocabularyTable};
@@ -61,10 +61,15 @@ impl VocabularyTable {
     /// # Errors
     /// Returns filesystem failures or [`VocabularyError::Corrupt`].
     pub async fn load(path: &Path) -> Result<Self, VocabularyError> {
-        let mut file = DigestReader::new(BufReader::with_capacity(
-            1 << 16,
-            AsyncFile::open(path).await?,
-        ));
+        // One blocking job reads the whole table, which is retained anyway.
+        let bytes = AsyncFile::open(path)
+            .await?
+            .with_blocking_io(|file| {
+                let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+                file.read_bounded(len)
+            })
+            .await?;
+        let mut file = DigestReader::new(bytes.as_slice());
         let mut magic = [0; 8];
         file.read(&mut magic).await?;
         if magic != MAGIC {
