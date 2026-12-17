@@ -7,13 +7,16 @@ use crate::index::{GovernedIndexError, ResidencyLimit, RunDestination, SealedQua
 
 /// Failure to serve an index through the cache.
 #[derive(Debug, thiserror::Error)]
-pub enum CachedIndexError {
+pub enum CachedIndexError<E> {
     /// Fingerprinting or cache management failed.
     #[error(transparent)]
     Cache(#[from] CacheError),
-    /// Building or opening the index failed.
+    /// Opening a cached index failed.
     #[error(transparent)]
-    Index(#[from] GovernedIndexError),
+    Index(GovernedIndexError),
+    /// Building the index failed.
+    #[error("building the index failed: {0}")]
+    Build(#[source] E),
 }
 
 /// Whether an index came from the cache.
@@ -31,15 +34,15 @@ impl IndexCache {
     ///
     /// # Errors
     /// Returns fingerprint, cache or index failures.
-    pub async fn index<F, Fut>(
+    pub async fn index<F, Fut, E>(
         &self,
         input: &Path,
         residency: ResidencyLimit,
         build: F,
-    ) -> Result<(SealedQuadIndex, CacheOutcome), CachedIndexError>
+    ) -> Result<(SealedQuadIndex, CacheOutcome), CachedIndexError<E>>
     where
         F: FnOnce(RunDestination) -> Fut,
-        Fut: Future<Output = Result<SealedQuadIndex, GovernedIndexError>>,
+        Fut: Future<Output = Result<SealedQuadIndex, E>>,
     {
         let fingerprint = InputFingerprint::of(input).await?;
         let key = CacheKey::derive(&fingerprint, CachePurpose::Index);
@@ -51,11 +54,13 @@ impl IndexCache {
                         .await
                         .map_err(CacheError::from)?;
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(CachedIndexError::Index(error)),
             }
         }
         let path = self.path(key, CachePurpose::Index);
-        let index = build(RunDestination::new(path.clone(), residency)).await?;
+        let index = build(RunDestination::new(path.clone(), residency))
+            .await
+            .map_err(CachedIndexError::Build)?;
         self.evict(&path).await?;
         Ok((index, CacheOutcome::Miss))
     }

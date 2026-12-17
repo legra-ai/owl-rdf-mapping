@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::{CacheBudget, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
-use crate::index::{ResidencyLimit, SealedQuadIndex};
+use crate::index::{GovernedIndexError, ResidencyLimit, SealedQuadIndex};
 
 async fn key(path: &Path) -> CacheKey {
     CacheKey::derive(
@@ -86,7 +86,9 @@ async fn second_lookup_hits_and_eviction_is_bounded() {
     assert_eq!(outcome, CacheOutcome::Miss);
     let (_, outcome) = cache
         .index(&inputs[0], ResidencyLimit::default(), |_| async {
-            panic!("a hit must not build")
+            panic!("a hit must not build");
+            #[allow(unreachable_code)]
+            Err::<SealedQuadIndex, GovernedIndexError>(GovernedIndexError::Corrupt("unreachable"))
         })
         .await
         .expect("hit");

@@ -6,7 +6,8 @@ use owl_structural_model::{
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::encoder::Encoder;
-use super::vocabulary::{OWL, RDF, RDFS, annotation_term, iri, subject};
+use super::terms::{OWL, RDF, RDFS, iri};
+use super::vocabulary::{annotation_term, subject};
 use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
 

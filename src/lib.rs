@@ -195,6 +195,7 @@ pub mod cache;
 mod decode;
 mod encode;
 pub mod index;
+pub mod vocabulary;
 pub use bounded::{
     CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
 };
@@ -208,7 +209,9 @@ mod preflight;
 mod reserved;
 
 mod declarations;
-pub use declarations::{DeclarationLookup, DeclaredKinds, DocumentDeclarations};
+pub use declarations::{
+    CoveringDeclarations, DeclarationLookup, DeclaredKinds, DocumentDeclarations,
+};
 
 mod document;
 pub use document::{DocumentEntry, DocumentItem, DocumentReader};

@@ -1,58 +1,151 @@
 //! An in-memory graph for the asynchronous reverse mapping, indexed by
 //! subject and by object like the indexes horned-owl builds while parsing.
-//! The indexes key on term hashes, so they copy no term; the cursor's
-//! pattern check discards hash collisions.
+//!
+//! Terms are interned as horned-owl interns its strings: each distinct term
+//! is held once and a row is three term numbers. The indexes are row
+//! positions sorted by subject and by object number.
 
 use std::{
-    collections::HashMap,
     convert::Infallible,
-    hash::{BuildHasher, Hash, RandomState},
+    hash::{BuildHasher, RandomState},
 };
 
+use hashbrown::HashTable;
 use owl_rdf_mapping::{Pattern, RdfRead, TripleCursor};
-use rdf_structural_model::Triple;
+use rdf_structural_model::{Subject, Term, Triple};
 
-/// Parsed triples with subject and object indexes into them.
+/// Interned triples with subject and object indexes into them.
 pub struct Graph {
-    rows: Vec<Triple>,
+    /// Every distinct term once, numbered by position.
+    terms: Vec<Term>,
+    /// Term numbers by term hash: the interner, which copies no term.
+    numbers: HashTable<u32>,
     hasher: RandomState,
-    by_subject: HashMap<u64, Vec<u32>>,
-    by_object: HashMap<u64, Vec<u32>>,
+    rows: Vec<[u32; 3]>,
+    /// Row positions ordered by subject number, then by object number.
+    by_subject: Vec<u32>,
+    by_object: Vec<u32>,
+}
+
+fn subject_term(subject: &Subject) -> Term {
+    match subject {
+        Subject::Iri(iri) => Term::Iri(iri.clone()),
+        Subject::BlankNode(node) => Term::BlankNode(node.clone()),
+        Subject::Extension(never) => match *never {},
+    }
 }
 
 impl Graph {
-    pub fn index(rows: Vec<Triple>) -> Self {
-        let hasher = RandomState::new();
-        let mut by_subject: HashMap<u64, Vec<u32>> = HashMap::new();
-        let mut by_object: HashMap<u64, Vec<u32>> = HashMap::new();
-        for (position, row) in rows.iter().enumerate() {
-            let position = u32::try_from(position).expect("fewer than 2^32 triples");
-            let subject = hasher.hash_one(row.subject());
-            by_subject.entry(subject).or_default().push(position);
-            let object = hasher.hash_one(row.object());
-            by_object.entry(object).or_default().push(position);
+    /// Index the triples of `rows` as they stream in.
+    pub fn index(rows: impl IntoIterator<Item = Triple>) -> Self {
+        let mut graph = Self {
+            terms: Vec::new(),
+            numbers: HashTable::new(),
+            hasher: RandomState::new(),
+            rows: Vec::new(),
+            by_subject: Vec::new(),
+            by_object: Vec::new(),
+        };
+        let rows = rows.into_iter();
+        graph.rows.reserve_exact(rows.size_hint().0);
+        for triple in rows {
+            let (subject, predicate, object) = triple.into_parts();
+            let row = [
+                graph.intern(subject_term(&subject)),
+                graph.intern(Term::Iri(predicate)),
+                graph.intern(object),
+            ];
+            graph.rows.push(row);
         }
-        Self {
-            rows,
-            hasher,
-            by_subject,
-            by_object,
-        }
+        graph.rows.shrink_to_fit();
+        graph.terms.shrink_to_fit();
+        let positions = 0..u32::try_from(graph.rows.len()).expect("fewer than 2^32 triples");
+        let mut by_subject: Vec<u32> = positions.clone().collect();
+        by_subject.sort_unstable_by_key(|&position| graph.rows[position as usize][0]);
+        let mut by_object: Vec<u32> = positions.collect();
+        by_object.sort_unstable_by_key(|&position| graph.rows[position as usize][2]);
+        graph.by_subject = by_subject;
+        graph.by_object = by_object;
+        graph
     }
 
-    fn hash(&self, term: &impl Hash) -> u64 {
-        self.hasher.hash_one(term)
+    fn intern(&mut self, term: Term) -> u32 {
+        let hash = self.hasher.hash_one(&term);
+        let terms = &self.terms;
+        if let Some(&number) = self
+            .numbers
+            .find(hash, |&number| terms[number as usize] == term)
+        {
+            return number;
+        }
+        let number = u32::try_from(self.terms.len()).expect("fewer than 2^32 terms");
+        self.terms.push(term);
+        let (terms, hasher) = (&self.terms, &self.hasher);
+        self.numbers.insert_unique(hash, number, |&number| {
+            hasher.hash_one(&terms[number as usize])
+        });
+        number
     }
 
-    /// The rows a pattern can match: one index entry when it binds the
+    /// The number of `term`, if the graph holds it.
+    fn number(&self, term: &Term) -> Option<u32> {
+        self.numbers
+            .find(self.hasher.hash_one(term), |&number| {
+                self.terms[number as usize] == *term
+            })
+            .copied()
+    }
+
+    fn term(&self, number: u32) -> &Term {
+        &self.terms[number as usize]
+    }
+
+    /// Whether row `position` matches `pattern`, comparing interned terms.
+    fn matches(&self, position: usize, pattern: &Pattern) -> bool {
+        let [subject, predicate, object] = self.rows[position];
+        pattern
+            .subject
+            .as_ref()
+            .is_none_or(|wanted| match (wanted, self.term(subject)) {
+                (Subject::Iri(a), Term::Iri(b)) => a == b,
+                (Subject::BlankNode(a), Term::BlankNode(b)) => a == b,
+                _ => false,
+            })
+            && pattern
+                .predicate
+                .as_ref()
+                .is_none_or(|wanted| matches!(self.term(predicate), Term::Iri(b) if wanted == b))
+            && pattern
+                .object
+                .as_ref()
+                .is_none_or(|wanted| wanted == self.term(object))
+    }
+
+    /// The triple of row `position`.
+    fn triple(&self, position: usize) -> Triple {
+        let [subject, predicate, object] = self.rows[position];
+        let subject = Subject::try_from(self.term(subject).clone()).expect("interned subject");
+        let Term::Iri(predicate) = self.term(predicate).clone() else {
+            unreachable!("interned predicate is an IRI")
+        };
+        Triple::new(subject, predicate, self.term(object).clone())
+    }
+
+    /// The rows a pattern can match: one index range when it binds the
     /// subject or object, else every row (the document reader's scan).
     fn candidates(&self, pattern: &Pattern) -> Candidates<'_> {
-        let entry = match (&pattern.subject, &pattern.object) {
-            (Some(subject), _) => self.by_subject.get(&self.hash(subject)),
-            (None, Some(object)) => self.by_object.get(&self.hash(object)),
+        let (index, column, term) = match (&pattern.subject, &pattern.object) {
+            (Some(subject), _) => (&self.by_subject, 0, subject_term(subject)),
+            (None, Some(object)) => (&self.by_object, 2, object.clone()),
             (None, None) => return Candidates::Scan(0..self.rows.len()),
         };
-        Candidates::Entry(entry.map_or(&[][..], Vec::as_slice).iter())
+        let Some(number) = self.number(&term) else {
+            return Candidates::Entry([].iter());
+        };
+        let key = |&position: &u32| self.rows[position as usize][column];
+        let start = index.partition_point(|position| key(position) < number);
+        let end = start + index[start..].partition_point(|position| key(position) == number);
+        Candidates::Entry(index[start..end].iter())
     }
 }
 
@@ -85,9 +178,8 @@ impl TripleCursor for Cursor<'_> {
 
     async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
         for position in self.positions.by_ref() {
-            let row = &self.graph.rows[position];
-            if self.pattern.matches(row) {
-                return Ok(Some(row.clone()));
+            if self.graph.matches(position, &self.pattern) {
+                return Ok(Some(self.graph.triple(position)));
             }
         }
         Ok(None)

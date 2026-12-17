@@ -2,6 +2,7 @@
 use super::{Decoder, optional};
 use crate::DocumentItem;
 use crate::assertions::PropertyKind;
+use crate::encode::name;
 use crate::encode::{OWL, RDF, iri};
 use crate::{DeclarationLookup, HeaderItem, MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::OntologyId;
@@ -48,10 +49,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     ) -> Result<Option<DocumentItem>, ReadError<R::Error>> {
         let main = self.main;
         let predicate = main.predicate();
-        if predicate == &iri(OWL, "versionIRI") {
+        if predicate == name(OWL, "versionIRI") {
             return Ok(None);
         }
-        if predicate == &iri(OWL, "imports") {
+        if predicate == name(OWL, "imports") {
             self.budget.triple(main)?;
             let Term::Iri(target) = main.object() else {
                 return Err(MappingError::Malformed("owl:imports requires an IRI").into());
@@ -60,7 +61,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 target.clone(),
             ))));
         }
-        if predicate != &iri(RDF, "type")
+        if predicate != name(RDF, "type")
             && matches!(
                 self.property_kind(predicate).await,
                 Ok(PropertyKind::Annotation)

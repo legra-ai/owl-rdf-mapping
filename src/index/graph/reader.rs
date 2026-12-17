@@ -1,10 +1,11 @@
 //! Graph-scoped pattern queries answered by index seeks.
+use crate::encode::name;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::cursor::{EdgeFilter, EntrySource};
 use super::scan::HeaderFirstScan;
 use super::{IndexedCursor, IndexedReadError};
-use crate::encode::{OWL, iri};
+use crate::encode::OWL;
 use crate::index::QuadIndex;
 use crate::{Pattern, RdfRead};
 
@@ -62,7 +63,7 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                 self.index.group(&self.graph, subject).await,
                 EdgeFilter::Outgoing,
             ),
-            (None, Some(predicate), Some(object)) if predicate == &iri(OWL, "annotatedSource") => {
+            (None, Some(predicate), Some(object)) if predicate == name(OWL, "annotatedSource") => {
                 let source = match object {
                     Term::Iri(value) => Subject::Iri(value.clone()),
                     Term::BlankNode(value) => Subject::BlankNode(value.clone()),

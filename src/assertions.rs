@@ -1,6 +1,7 @@
 //! Positive assertion typing and the non-injective RDF inverse normalization.
 use crate::DeclarationLookup;
 use crate::decode::{Decoder, one, optional};
+use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use iri_rfc3987::Iri;
@@ -20,7 +21,7 @@ pub(crate) fn declaration_kind(value: &Iri<String>) -> Option<EntityKind> {
         (EntityKind::Datatype, RDFS, "Datatype"),
     ]
     .into_iter()
-    .find(|(_, ns, name)| value == &iri(ns, name))
+    .find(|(_, ns, local)| value == name(ns, local))
     .map(|v| v.0)
 }
 pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
@@ -37,24 +38,25 @@ pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
             "AllDifferent",
         ]
         .iter()
-        .any(|v| value == &iri(OWL, v))
-        || value == &iri(RDF, "List")
+        .any(|v| value == name(OWL, v))
+        || value == name(RDF, "List")
 }
 pub(crate) fn assertion_predicate(value: &Iri<String>) -> Result<(), MappingError> {
-    if [
-        iri(RDF, "type"),
-        iri(RDFS, "subClassOf"),
-        iri(RDFS, "subPropertyOf"),
-        iri(RDFS, "domain"),
-        iri(RDFS, "range"),
-        iri(OWL, "propertyChainAxiom"),
-        iri(OWL, "hasKey"),
-        iri(OWL, "equivalentClass"),
-        iri(OWL, "disjointWith"),
-        iri(OWL, "disjointUnionOf"),
-    ]
-    .contains(value)
-    {
+    if Name::any(
+        &[
+            name(RDF, "type"),
+            name(RDFS, "subClassOf"),
+            name(RDFS, "subPropertyOf"),
+            name(RDFS, "domain"),
+            name(RDFS, "range"),
+            name(OWL, "propertyChainAxiom"),
+            name(OWL, "hasKey"),
+            name(OWL, "equivalentClass"),
+            name(OWL, "disjointWith"),
+            name(OWL, "disjointUnionOf"),
+        ],
+        value,
+    ) {
         return Err(MappingError::Unsupported(
             "assertion predicate collides with a structural mapping rule",
         ));
@@ -221,7 +223,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         let mut path = vec![node.clone()];
         let mut annotations = Vec::new();
         for row in rows {
-            if row.predicate() != &iri(RDF, "type") && !negative_field(row.predicate()) {
+            if row.predicate() != name(RDF, "type") && !negative_field(row.predicate()) {
                 annotations.push(self.attached_annotation(&row, 1, &mut path).await?);
             }
         }
@@ -275,10 +277,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             )
             .into());
         }
-        let datatype = value == &iri(RDFS, "Literal")
+        let datatype = value == name(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(value).is_some()
             || self.has_type(value, iri(RDFS, "Datatype")).await?;
-        let class = [iri(OWL, "Thing"), iri(OWL, "Nothing")].contains(value)
+        let class = Name::any(&[name(OWL, "Thing"), name(OWL, "Nothing")], value)
             || self.has_type(value, iri(OWL, "Class")).await?;
         if !class || datatype {
             return Err(MappingError::ClassTyping(value.to_string()).into());
@@ -290,7 +292,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         root: &Triple,
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
-        if root.predicate() == &iri(RDF, "type") {
+        if root.predicate() == name(RDF, "type") {
             let source = source_individual(root.subject());
             if let Term::Iri(value) = root.object() {
                 self.assertion_class(value).await?;

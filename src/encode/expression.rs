@@ -3,7 +3,8 @@ use owl_structural_model::{ClassExpression, DataRange};
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 
 use super::encoder::Encoder;
-use super::vocabulary::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, is_owl_thing, is_rdfs_literal, term};
+use super::terms::{OWL, RDF, RDFS, XSD_BOOLEAN, iri};
+use super::vocabulary::{is_owl_thing, is_rdfs_literal, term};
 use crate::{ReadError, TripleSink};
 
 impl<S: TripleSink> Encoder<'_, S> {

@@ -3,7 +3,8 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, ClassExpression, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
-use super::vocabulary::{OWL, RDF, annotation_term, iri, structural_predicate, term};
+use super::terms::{OWL, RDF, iri};
+use super::vocabulary::{annotation_term, structural_predicate, term};
 use crate::bounded::Budget;
 use crate::{MappingError, ReadError, TripleSink};
 

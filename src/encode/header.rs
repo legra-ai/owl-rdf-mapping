@@ -6,7 +6,7 @@ use owl_structural_model::{Annotation, OntologyId};
 use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use super::encoder::Encoder;
-use super::vocabulary::{OWL, RDF, iri};
+use super::terms::{OWL, RDF, iri};
 use crate::bounded::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink};
 

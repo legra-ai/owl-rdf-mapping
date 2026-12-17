@@ -1,7 +1,8 @@
 //! RDF lists: class lists, disjointness descriptors, chains and keys.
 use super::{Decoder, allowed, one};
 use crate::DeclarationLookup;
-use crate::encode::{OWL, RDF, iri, subject};
+use crate::encode::name;
+use crate::encode::{OWL, RDF, subject};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{
     Axiom, AxiomAnnotations, ClassExpression, KeyProperties, ObjectPropertyChain,
@@ -15,7 +16,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         tail: &mut Term,
         visited: &mut Vec<Subject>,
     ) -> Result<Option<Term>, ReadError<R::Error>> {
-        if *tail == Term::Iri(iri(RDF, "nil")) {
+        if *tail == name(RDF, "nil") {
             return Ok(None);
         }
         self.budget.node(1)?;
@@ -72,7 +73,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         let mut path = vec![node.clone()];
         let mut annotations = Vec::new();
         for row in rows {
-            if row.predicate() != &iri(RDF, "type") && row.predicate() != &iri(OWL, "members") {
+            if row.predicate() != name(RDF, "type") && row.predicate() != name(OWL, "members") {
                 annotations.push(self.attached_annotation(&row, 1, &mut path).await?);
             }
         }
