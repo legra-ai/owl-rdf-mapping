@@ -101,6 +101,12 @@ async fn forward(axioms: &[Axiom]) -> (Vec<Axiom>, Vec<Triple>) {
             triples.extend(sink.0);
         }
     }
+    // Mapping §3.1.2: a document has exactly one ontology header.
+    triples.push(Triple::new(
+        rdf_structural_model::Subject::Iri(iri("urn:primer")),
+        support::vocab(RDF, "type"),
+        Term::Iri(support::vocab(OWL, "Ontology")),
+    ));
     (supported, triples)
 }
 

@@ -90,6 +90,8 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     recent: Option<(Subject, Role)>,
     /// The declaration Table 6 adds beside the previous main triple.
     added: Option<DocumentEntry>,
+    /// Whether the missing header was reported at the end of the scan.
+    refused_headerless: bool,
 }
 
 impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
@@ -109,6 +111,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             ontology: None,
             recent: None,
             added: None,
+            refused_headerless: false,
         }
     }
 
@@ -120,7 +123,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         loop {
             self.check()?;
             let Some(triple) = self.scanned().await? else {
-                return Ok(None);
+                return self.ended();
             };
             let role = self.role(triple.subject()).await?;
             let mut selection = role.select(&triple);
@@ -166,6 +169,16 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 Err(access) => Err(access),
             };
         }
+    }
+
+    /// The end of the scan: Mapping §3.1.2 requires exactly one ontology
+    /// header, so a document without one ends with a typed refusal, once.
+    fn ended(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+        if self.ontology.is_none() && !self.refused_headerless {
+            self.refused_headerless = true;
+            return Err(MappingError::MissingOntologyHeader.into());
+        }
+        Ok(None)
     }
 
     fn check(&self) -> Result<(), MappingError> {

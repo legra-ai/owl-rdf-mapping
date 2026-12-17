@@ -172,7 +172,9 @@ itself, so callers never guess which triples start an axiom:
   ontology and version IRI, then a `HeaderItem::Import` per `owl:imports` and
   a `HeaderItem::Annotation` per ontology annotation, including
   `owl:Annotation`-reified nested annotations. A second ontology header is
-  refused;
+  refused. A graph with no header is not an ontology document: once its
+  items have streamed, `next()` fails with
+  `MappingError::MissingOntologyHeader`;
 - every other main triple yields `DocumentItem::Axiom`, decoded exactly as
   `read_axiom` would;
 - triples of blank class expressions, data ranges, lists, inverse property
