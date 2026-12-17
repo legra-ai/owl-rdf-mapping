@@ -104,6 +104,11 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     (OWL, "withRestrictions"),
                 ],
             )?;
+            if one(&rows, RDF, "type")? == name(OWL, "DataRange") {
+                let range = self.owl1_data_range(&rows, depth).await?;
+                path.pop();
+                return Ok(range);
+            }
             if one(&rows, RDF, "type")? != name(RDFS, "Datatype") {
                 return Err(
                     MappingError::Malformed("compound range requires rdfs:Datatype").into(),
@@ -145,22 +150,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     DataRange::data_complement_of(self.data_range(inner, depth + 1, path).await?)
                 }
                 (None, None, None, Some(list), None, None) => {
-                    let mut tail = list.clone();
-                    // bounded: each list cell and its member are charged to the node budget.
-                    let mut visited = Vec::new();
-                    let mut values = Vec::new();
-                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                        self.budget.node(depth + 1)?;
-                        let Term::Literal(literal) = member else {
-                            return Err(MappingError::Malformed(
-                                "data enumeration member must be literal",
-                            )
-                            .into());
-                        };
-                        crate::preflight::check_literal(&literal)?;
-                        values.push(literal);
-                    }
-                    DataRange::data_one_of(values).map_err(|_| {
+                    DataRange::data_one_of(self.literal_list(list, depth).await?).map_err(|_| {
                         MappingError::Malformed("data enumeration requires at least one literal")
                     })?
                 }
