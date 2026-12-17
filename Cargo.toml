@@ -26,8 +26,17 @@ thiserror = "2"
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
+horned-owl = "7.1.0"
+horned-pretty-rdf = "2.0.4"
+oxrdf = "0.3.0"
+oxrdfio = "0.2.0"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+
+[[bench]]
+name = "comparison"
+path = "benches/comparison/main.rs"
+harness = false
 
 [workspace]
 members = ["integration-tests/owl-xml"]
