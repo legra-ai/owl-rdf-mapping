@@ -319,3 +319,14 @@ to their respective projects. The first release is prepared as Cargo version 0.0
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).
 
 The locked OWL/XML integration harness also checks a complete document through the model, RDF mapping, reverse mapping and XML writer, preserving nested annotations, all four supported restriction forms, ordered repeated chains and ontology identity.
+
+## Quad index
+
+`index::QuadIndexWriter` and `index::QuadIndex` form the pluggable contract
+for whole-graph reverse mapping. A writer accepts quads in any order (plain
+RDF documents use the default graph; `GraphScope::Union` merges a dataset)
+and seals them into a run sorted by (graph, phase rank, subject): named
+`rdf:type` triples first, then every other triple. `roots(graph)` streams one
+graph in that order and `group(graph, subject)` seeks one subject's edges,
+including the `owl:annotatedSource` backlinks of its reification
+descriptors. `MemoryQuadIndex` is the in-memory reference implementation.
