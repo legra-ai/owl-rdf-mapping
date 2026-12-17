@@ -390,6 +390,12 @@ Forward mapping writes `SameIndividual` as `owl:sameAs` and
 `SameIndividual` over n > 2 operands becomes the pairwise chain
 `a1 owl:sameAs a2 . … an-1 owl:sameAs an`, each main triple reified with the
 axiom annotations; it reads back as n-1 binary axioms, not the n-ary one.
+Property relations map the same way: `InverseObjectProperties` to
+`owl:inverseOf`, equivalent object and data properties to the
+`owl:equivalentProperty` pairwise chain, and disjoint object and data
+properties to `owl:propertyDisjointWith` (two operands) or an
+`owl:AllDisjointProperties` descriptor with `owl:members` (more). Equivalent
+properties over n > 2 operands read back as n-1 binary axioms.
 
 ## FIBO to Manchester syntax
 

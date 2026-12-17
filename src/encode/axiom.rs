@@ -273,6 +273,38 @@ impl<S: TripleSink> Encoder<'_, S> {
                     self.members(operands, "AllDifferent").await?
                 }
             }
+            Axiom::InverseObjectProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.pairwise(operands, "inverseOf", annotations.as_slice())
+                    .await?
+            }
+            Axiom::EquivalentObjectProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.pairwise(operands, "equivalentProperty", annotations.as_slice())
+                    .await?
+            }
+            Axiom::EquivalentDataProperties {
+                properties,
+                annotations,
+            } => {
+                let operands = RelationOperands::DataProperties(properties.as_slice());
+                self.pairwise(operands, "equivalentProperty", annotations.as_slice())
+                    .await?
+            }
+            Axiom::DisjointObjectProperties { properties, .. } => {
+                let operands = RelationOperands::ObjectProperties(properties.as_slice());
+                self.disjoint_properties(operands).await?
+            }
+            Axiom::DisjointDataProperties { properties, .. } => {
+                let operands = RelationOperands::DataProperties(properties.as_slice());
+                self.disjoint_properties(operands).await?
+            }
             Axiom::Declaration { entity, .. } => {
                 map_named_axiom(
                     &Axiom::<owl_structural_model::OwlLiteral>::declaration(entity.clone()),
@@ -302,6 +334,8 @@ impl<S: TripleSink> Encoder<'_, S> {
                     | Axiom::NegativeDataPropertyAssertion { .. }
             ) || matches!(axiom, Axiom::DisjointClasses { classes, .. } if classes.as_slice().len() > 2)
                 || matches!(axiom, Axiom::DifferentIndividuals { individuals, .. } if individuals.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DisjointObjectProperties { properties, .. } if properties.as_slice().len() > 2)
+                || matches!(axiom, Axiom::DisjointDataProperties { properties, .. } if properties.as_slice().len() > 2)
             {
                 root.subject().clone()
             } else {

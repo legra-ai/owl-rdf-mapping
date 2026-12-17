@@ -1,8 +1,9 @@
 //! N-ary relation axioms (Mapping Table 1): the pairwise main-triple chain of
 //! the equivalence axioms, and the `owl:members` descriptors of
-//! `owl:AllDifferent`. Operands are encoded one at a time, immediately before
+//! `owl:AllDifferent` and `owl:AllDisjointProperties`. Operands are encoded one at a time, immediately before
 //! the main triple that first names them; nothing is buffered.
-use owl_structural_model::{Annotation, Individual};
+use iri_rfc3987::Iri;
+use owl_structural_model::{Annotation, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{Term, Triple};
 
 use super::encoder::Encoder;
@@ -15,6 +16,10 @@ use crate::{ReadError, TripleSink};
 pub(super) enum RelationOperands<'a> {
     /// Individuals of `SameIndividual` or `DifferentIndividuals`.
     Individuals(&'a [Individual]),
+    /// Object property expressions of a property relation.
+    ObjectProperties(&'a [ObjectPropertyExpression]),
+    /// Data properties of a property relation.
+    DataProperties(&'a [Iri<String>]),
 }
 
 impl RelationOperands<'_> {
@@ -22,7 +27,17 @@ impl RelationOperands<'_> {
     fn len(self) -> usize {
         match self {
             Self::Individuals(operands) => operands.len(),
+            Self::ObjectProperties(operands) => operands.len(),
+            Self::DataProperties(operands) => operands.len(),
         }
+    }
+
+    /// Whether operands translate to fresh structure (inverse property
+    /// expressions). Such a blank node may be the object of at most one
+    /// triple (Mapping §3), so an operand shared by two pairwise main
+    /// triples is translated once for each.
+    fn translates_to_structure(self) -> bool {
+        matches!(self, Self::ObjectProperties(_))
     }
 }
 
@@ -39,12 +54,18 @@ impl<S: TripleSink> Encoder<'_, S> {
             RelationOperands::Individuals(values) => {
                 Ok(crate::assertions::individual_term(&values[index]))
             }
+            RelationOperands::ObjectProperties(values) => {
+                self.property(&values[index], depth).await
+            }
+            RelationOperands::DataProperties(values) => Ok(Term::Iri(values[index].clone())),
         }
     }
 
     /// Table 1's pairwise form `T(x1) owl:p T(x2) . … T(xn-1) owl:p T(xn)`.
     /// Every main triple but the last is emitted and annotated here; the last is
-    /// returned for the caller to emit and annotate as the axiom's root.
+    /// returned for the caller to emit and annotate as the axiom's root. An
+    /// interior operand that translates to structure is translated afresh
+    /// for its second main triple.
     pub(super) async fn pairwise(
         &mut self,
         operands: RelationOperands<'_>,
@@ -61,7 +82,11 @@ impl<S: TripleSink> Encoder<'_, S> {
                 return Ok(main);
             }
             self.annotated(main, annotations).await?;
-            left = right;
+            left = if operands.translates_to_structure() {
+                self.operand(operands, index - 1, 1).await?
+            } else {
+                right
+            };
         }
     }
 
@@ -85,6 +110,19 @@ impl<S: TripleSink> Encoder<'_, S> {
             iri(RDF, "type"),
             Term::Iri(iri(OWL, kind)),
         ))
+    }
+
+    /// `owl:propertyDisjointWith` for two operands, else an
+    /// `owl:AllDisjointProperties` descriptor.
+    pub(super) async fn disjoint_properties(
+        &mut self,
+        operands: RelationOperands<'_>,
+    ) -> Result<Triple, ReadError<S::Error>> {
+        if operands.len() == 2 {
+            self.pairwise(operands, "propertyDisjointWith", &[]).await
+        } else {
+            self.members(operands, "AllDisjointProperties").await
+        }
     }
 
     /// Emit one main triple, then its `owl:Axiom` reification when annotated.

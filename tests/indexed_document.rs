@@ -37,9 +37,30 @@ fn primer() -> String {
         .join("\n")
 }
 
-/// Object properties the primer uses without declaring them; OWL 2 DL
-/// requires their declarations for an unambiguous reverse mapping.
-const UNDECLARED: [&str; 3] = ["hasFather", "hasRelative", "parentOf"];
+/// Properties the primer uses without declaring them; OWL 2 DL requires
+/// their declarations for an unambiguous reverse mapping.
+const UNDECLARED: [(EntityKind, &str); 5] = [
+    (
+        EntityKind::ObjectProperty,
+        "http://example.com/owl/families/hasFather",
+    ),
+    (
+        EntityKind::ObjectProperty,
+        "http://example.com/owl/families/hasRelative",
+    ),
+    (
+        EntityKind::ObjectProperty,
+        "http://example.com/owl/families/parentOf",
+    ),
+    (
+        EntityKind::ObjectProperty,
+        "http://example.org/otherOntologies/families/child",
+    ),
+    (
+        EntityKind::DataProperty,
+        "http://example.org/otherOntologies/families/age",
+    ),
+];
 
 async fn primer_axioms() -> Vec<Axiom> {
     let source = primer();
@@ -54,12 +75,9 @@ async fn primer_axioms() -> Vec<Axiom> {
             axioms.push(*axiom);
         }
     }
-    axioms.extend(UNDECLARED.map(|local| {
-        Axiom::declaration(Entity::new(
-            EntityKind::ObjectProperty,
-            iri(&format!("http://example.com/owl/families/{local}")),
-        ))
-    }));
+    axioms.extend(
+        UNDECLARED.map(|(kind, property)| Axiom::declaration(Entity::new(kind, iri(property)))),
+    );
     axioms
 }
 
