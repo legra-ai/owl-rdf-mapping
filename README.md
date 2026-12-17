@@ -437,7 +437,8 @@ for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached as
 one checked record of the cache's pack file. A larger document is indexed by the sort
 governor into a cached governed run. Pass 2 loads each index, maps it typed
 by the united table through `CoveringDeclarations`, and writes it with
-`owl-manchester-codec`. Documents run in parallel, largest first. An
+`owl-manchester-codec`. Documents run in parallel on half the hardware
+threads, largest first. An
 annotation assertion about an entity whose frame the writer has closed
 reopens the frame with the entity's declaration. `benches/fibo/SOURCE.md`
 pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
@@ -446,10 +447,11 @@ pins the corpus; `benches/fibo/fetch.sh` rebuilds and verifies it.
 
 FIBO `master_2026Q3` with its OMG Commons, LCC and MVF closure: 557 RDF/XML
 documents, 89 MB. Apple M3 Max, 16 cores, 128 GiB, macOS; the machine was
-shared with other builds (load average up to 54 during the runs), which
+shared with other builds (load average 12-19 during the runs), which
 makes wall time noisy: compare instructions retired across runs, and wall
 time only within a round. Each figure is the median of five rounds; a round
-runs our cold case, our warm case and horned-owl back to back under
+runs our cold case, our warm case and horned-owl back to back, on the
+same thread pool, under
 `/usr/bin/time -l` (wall time, peak resident set, instructions retired,
 which count kernel work too). OWLAPI ran twice, earlier, at load average
 23-61. Our figures include the OWL 2 DL consumption check (Mapping §3):
@@ -460,13 +462,14 @@ it finds no leftover on this corpus.
 
 | Converter | Wall | Peak RSS | Instructions | Written |
 |---|---:|---:|---:|---:|
-| owl-rdf-mapping, warm cache | 0.22 s | 52 MiB | 9.6 G | 271,818 items |
-| owl-rdf-mapping, cold cache | 0.45 s | 61 MiB | 15.4 G | 271,818 items |
-| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.26 s | 60 MiB | 13.6 G | 158,768 items |
+| owl-rdf-mapping, warm cache | 0.13 s | 49 MiB | 7.4 G | 271,818 items |
+| owl-rdf-mapping, cold cache | 0.21 s | 57 MiB | 12.4 G | 271,818 items |
+| horned-owl 7.1 (`--horned`, parse + Manchester) | 0.20 s | 60 MiB | 13.2 G | 158,768 items |
 | OWLAPI 5.5.1, Java 22 (`benches/fibo/owlapi`) | 22-47 s | 2.4-3.8 GiB | 405 G | 260,817 axioms |
 
-Of the cold run's instructions, about 5.0 G parse RDF/XML in
-`rdf-xml-codec` 0.0.9 and about 2.2 G render Manchester syntax in
+Of the cold run's busy samples, about a quarter (about 3.0 G
+instructions) parse RDF/XML in `rdf-xml-codec` 0.0.10 and about a seventh
+(about 1.8 G) render Manchester syntax in
 `owl-manchester-codec`; the rest is indexing, the cache and the reverse
 mapping.
 

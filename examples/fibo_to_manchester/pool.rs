@@ -11,9 +11,14 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::error::RunError;
 
-/// Threads in the pool: the available parallelism.
+/// Threads in the pool: half the available parallelism, at least one.
+/// Each thread holds a document's index and its own allocator arena; on
+/// FIBO, threads past half the hardware threads added resident memory
+/// without shortening the run.
 pub fn parallelism() -> usize {
-    std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get)
+    std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .div_ceil(2)
 }
 
 /// Run `job` on every document of `documents` across the pool, in order,
