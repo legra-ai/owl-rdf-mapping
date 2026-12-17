@@ -16,23 +16,34 @@ pub(crate) struct RunWriter {
     // spilled to the file tail as soon as the records end.
     samples: Vec<(u64, Vec<u8>)>,
     last: Option<IndexKey>,
+    digest: blake3::Hasher,
 }
 
 impl RunWriter {
     /// Create `path` (which must not exist) and write the header.
     pub(crate) async fn create(path: &Path) -> Result<Self, GovernedIndexError> {
-        let mut file = BufWriter::with_capacity(1 << 16, AsyncFile::create_new(path).await?);
-        let header = IndexFormatVersion::CURRENT.header();
-        file.write_all(&header)
-            .await
-            .map_err(GovernedIndexError::Write)?;
-        Ok(Self {
+        let file = BufWriter::with_capacity(1 << 16, AsyncFile::create_new(path).await?);
+        let mut writer = Self {
             file,
-            offset: header.len() as u64,
+            offset: 0,
             records: 0,
             samples: Vec::new(),
             last: None,
-        })
+            digest: blake3::Hasher::new(),
+        };
+        writer.write(&IndexFormatVersion::CURRENT.header()).await?;
+        Ok(writer)
+    }
+
+    /// Write `bytes` into the digested body.
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), GovernedIndexError> {
+        self.digest.update(bytes);
+        self.file
+            .write_all(bytes)
+            .await
+            .map_err(GovernedIndexError::Write)?;
+        self.offset += bytes.len() as u64;
+        Ok(())
     }
 
     /// Append the next key in sort order; a repeat of the previous key is dropped.
@@ -48,39 +59,31 @@ impl RunWriter {
         if self.records.is_multiple_of(SPARSE_STRIDE) {
             self.samples.push((self.offset, bytes.clone()));
         }
-        self.file
-            .write_all(&bytes)
-            .await
-            .map_err(GovernedIndexError::Write)?;
-        self.offset += bytes.len() as u64;
+        self.write(&bytes).await?;
         self.records += 1;
         self.last = Some(key);
         Ok(())
     }
 
-    /// Write the sparse index and footer, flush and sync the file.
+    /// Write the sparse index and the digest-bearing footer, then flush.
+    /// The run is not synced: it is derived data, and the footer digest
+    /// lets a reader reject a run a crash left torn.
     pub(crate) async fn finish(mut self) -> Result<(), GovernedIndexError> {
-        let footer = Footer {
-            records_end: self.offset,
-            samples: self.samples.len() as u64,
-            records: self.records,
-        };
+        let (records_end, samples) = (self.offset, self.samples.len() as u64);
         for (offset, bytes) in std::mem::take(&mut self.samples) {
-            self.file
-                .write_all(&offset.to_le_bytes())
-                .await
-                .map_err(GovernedIndexError::Write)?;
-            self.file
-                .write_all(&bytes)
-                .await
-                .map_err(GovernedIndexError::Write)?;
+            self.write(&offset.to_le_bytes()).await?;
+            self.write(&bytes).await?;
         }
+        let footer = Footer {
+            records_end,
+            samples,
+            records: self.records,
+            digest: *self.digest.finalize().as_bytes(),
+        };
         self.file
             .write_all(&footer.bytes())
             .await
             .map_err(GovernedIndexError::Write)?;
-        self.file.flush().await.map_err(GovernedIndexError::Write)?;
-        self.file.get_ref().sync_data().await?;
-        Ok(())
+        self.file.flush().await.map_err(GovernedIndexError::Write)
     }
 }

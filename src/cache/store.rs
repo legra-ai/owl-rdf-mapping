@@ -1,5 +1,6 @@
 //! The cache directory: lookup, atomic publication and bounded eviction.
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use async_fs_io::{DirectoryEntryKind, DirectoryReader};
@@ -41,14 +42,46 @@ impl Default for CacheBudget {
 
 /// A configurable directory of sealed runs and declaration tables.
 ///
-/// Writers publish an entry by renaming a fully written, synced temporary
-/// file onto its key path, so a partially written entry is never visible
-/// under a key. Eviction removes the least recently written entries until
-/// the directory is within its [`CacheBudget`].
+/// Writers publish an entry by renaming a fully written temporary file onto
+/// its key path, so a partially written entry is never visible under a key;
+/// an entry a crash left torn fails its digest and is rebuilt. Eviction
+/// removes the least recently written entries until the directory is within
+/// its [`CacheBudget`]. The cache tracks its occupancy after one directory
+/// scan, so a publication within budget scans nothing.
 #[derive(Debug, Clone)]
 pub struct IndexCache {
     directory: PathBuf,
     budget: CacheBudget,
+    occupancy: Arc<Occupancy>,
+}
+
+/// Entries and bytes the cache holds, known after the first scan and kept
+/// current by every publication through this handle and its clones.
+#[derive(Debug, Default)]
+struct Occupancy(Mutex<Option<(usize, u64)>>);
+
+impl Occupancy {
+    /// Count one more entry of `bytes`; whether the cache is known to stay
+    /// within `budget`. Unknown occupancy needs a scan.
+    fn admit(&self, bytes: u64, budget: CacheBudget) -> bool {
+        let mut known = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((entries, total)) = known.as_mut() else {
+            return false;
+        };
+        *entries += 1;
+        *total = total.saturating_add(bytes);
+        *entries <= budget.max_entries && *total <= budget.max_bytes
+    }
+
+    fn reset(&self, entries: usize, bytes: u64) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((entries, bytes));
+    }
 }
 
 /// One cache file seen during eviction.
@@ -65,7 +98,11 @@ impl IndexCache {
     /// Returns filesystem failures.
     pub async fn open(directory: PathBuf, budget: CacheBudget) -> Result<Self, CacheError> {
         async_fs_io::ensure_dir(&directory).await?;
-        Ok(Self { directory, budget })
+        Ok(Self {
+            directory,
+            budget,
+            occupancy: Arc::default(),
+        })
     }
 
     /// The cache directory.
@@ -100,6 +137,12 @@ impl IndexCache {
     /// # Errors
     /// Returns filesystem failures.
     pub async fn evict(&self, keep: &Path) -> Result<(), CacheError> {
+        let published = async_fs_io::metadata(keep)
+            .await
+            .map_or(0, |metadata| metadata.len());
+        if self.occupancy.admit(published, self.budget) {
+            return Ok(());
+        }
         let mut residents = self.residents().await?;
         residents.sort_unstable_by_key(|resident| resident.written);
         let mut entries = residents.len();
@@ -115,13 +158,15 @@ impl IndexCache {
             entries -= 1;
             bytes -= resident.bytes;
         }
+        self.occupancy.reset(entries, bytes);
         Ok(())
     }
 
     async fn residents(&self) -> Result<Vec<Resident>, CacheError> {
         let mut reader = DirectoryReader::open(&self.directory).await?;
-        // bounded: eviction runs after every publication, so the directory holds
-        // at most max_entries entries plus those published concurrently.
+        // bounded: a scan runs whenever occupancy may exceed the budget, so the
+        // directory holds at most max_entries entries plus those published
+        // concurrently.
         let mut residents = Vec::new();
         while let Some(entry) = reader.next().await? {
             let published = entry.path().extension().is_some_and(|extension| {

@@ -212,6 +212,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "datalog-structural-model"
+version = "3.2.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fffe3049872c8570ce5b2c6084071a034e661a695f57245296cbd300117dee39"
+dependencies = [
+ "blake3",
+ "rhusky",
+ "rustc-hash 2.1.5",
+ "serde",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -400,7 +412,7 @@ dependencies = [
  "oxrdf",
  "oxrdfio",
  "quick-xml 0.41.0",
- "rustc-hash",
+ "rustc-hash 1.1.0",
 ]
 
 [[package]]
@@ -604,6 +616,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "owl-manchester-codec"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa5e6659f4ae647cb6d7ed8d3cb9770ff3dcbac14b844a09ef7795ca7f414bd9"
+dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
+ "owl-structural-model",
+ "rdf-structural-model",
+ "tokio",
+]
+
+[[package]]
 name = "owl-rdf-mapping"
 version = "0.0.21"
 dependencies = [
@@ -616,11 +641,14 @@ dependencies = [
  "horned-owl",
  "horned-pretty-rdf",
  "iri-rfc3987",
+ "libc",
  "owl-functional-codec 0.0.3",
+ "owl-manchester-codec",
  "owl-structural-model",
  "oxrdf",
  "oxrdfio",
  "rdf-structural-model",
+ "rdf-xml-codec",
  "serde",
  "serde_bytes",
  "sort-governor",
@@ -843,6 +871,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdf-reasoning"
+version = "2.23.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1be75295ceb182079fae21e245b6ada205474fff9ca367e4949a7f2e4109cb61"
+dependencies = [
+ "datalog-structural-model",
+ "iri-rfc3987",
+ "quick-xml 0.42.0",
+ "rhusky",
+ "serde",
+ "serde_json",
+ "xsd-datatypes",
+]
+
+[[package]]
 name = "rdf-structural-model"
 version = "0.7.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -863,6 +906,21 @@ checksum = "a21184bf01044d39868055cfe869e0f865f4266acacb3239093309630ef52c0d"
 dependencies = [
  "rhusky",
  "winnow",
+]
+
+[[package]]
+name = "rdf-xml-codec"
+version = "0.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7abf2a6b993eba8e4fb71206efdbe98e43740f65bb05eb74fa851b3c1da25ee8"
+dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
+ "quick-xml 0.42.0",
+ "rdf-reasoning",
+ "rdf-structural-model",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -914,6 +972,12 @@ name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustix"
@@ -1014,6 +1078,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -1466,3 +1543,9 @@ name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

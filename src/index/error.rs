@@ -1,7 +1,7 @@
 //! Failures of the index entry codec.
 
 /// An index key could not be encoded or decoded.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IndexCodecError {
     /// CBOR encoding failed.
     #[error("index key encoding failed: {0}")]

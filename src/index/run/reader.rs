@@ -27,6 +27,28 @@ pub(crate) struct RunFile {
 }
 
 impl RunFile {
+    /// Check that the `body` bytes before the footer hash to `digest`.
+    async fn verify(
+        file: &mut AsyncFile,
+        body: u64,
+        digest: &[u8; 32],
+    ) -> Result<(), GovernedIndexError> {
+        file.seek(SeekFrom::Start(0)).await?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buffer = vec![0; 1 << 16];
+        let mut remaining = body;
+        while remaining > 0 {
+            let want = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
+            file.read_exact(&mut buffer[..want]).await?;
+            hasher.update(&buffer[..want]);
+            remaining -= want as u64;
+        }
+        if hasher.finalize().as_bytes() != digest {
+            return Err(GovernedIndexError::Corrupt("run digest"));
+        }
+        Ok(())
+    }
+
     /// Open and validate a run file of the current format.
     pub(crate) async fn open(path: &Path) -> Result<Self, GovernedIndexError> {
         let mut file = AsyncFile::open(path).await?;
@@ -43,6 +65,7 @@ impl RunFile {
         let mut tail = [0; FOOTER_LEN as usize];
         file.read_exact(&mut tail).await?;
         let footer = Footer::parse(&tail).ok_or(GovernedIndexError::Corrupt("run footer"))?;
+        Self::verify(&mut file, len - FOOTER_LEN, &footer.digest).await?;
         if footer.records_end < HEADER_LEN || footer.records_end > len - FOOTER_LEN {
             return Err(GovernedIndexError::Corrupt("run footer offsets"));
         }
