@@ -95,6 +95,10 @@ pub enum MappingError {
     Malformed(&'static str),
     #[error("cyclic RDF structure")]
     Cycle,
+    /// The graph has no ontology header (Mapping §3.1.2, Table 4): it is
+    /// not an OWL 2 ontology document.
+    #[error("graph has no ontology header (no x rdf:type owl:Ontology)")]
+    MissingOntologyHeader,
     #[error("object property declaration required or conflicting: {0}")]
     PropertyTyping(String),
     /// A class assertion names a class that is not declared as a class, or is

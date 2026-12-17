@@ -79,6 +79,16 @@ async fn outcomes(triples: Vec<Triple>) -> Vec<Result<String, String>> {
             .await
             .unwrap();
     }
+    let header = t(
+        named("ontology"),
+        RDF,
+        "type",
+        Term::Iri(vocab(OWL, "Ontology")),
+    );
+    writer
+        .insert(Quad::new(header, GraphName::Default))
+        .await
+        .unwrap();
     let index = writer.seal().await.unwrap();
     let graph = IndexedGraph::new(&index, GraphName::Default);
     let (limits, cancellation) = (Limits::default(), CancellationToken::default());
@@ -89,6 +99,7 @@ async fn outcomes(triples: Vec<Triple>) -> Vec<Result<String, String>> {
         let (root, outcome) = entry.into_parts().1.into_parts();
         match outcome {
             Ok(DocumentItem::Axiom(axiom)) if matches!(*axiom, Axiom::Declaration { .. }) => {}
+            Ok(DocumentItem::Ontology(_)) => {}
             Ok(item) => items.push(Ok(format!("{item:?}"))),
             Err(error) => items.push(Err(format!("{root:?}: {error}"))),
         }
