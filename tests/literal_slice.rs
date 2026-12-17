@@ -68,6 +68,7 @@ fn unsupported_literal_encodings_are_refused_instead_of_misrepresenting_owl2() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &Limits::default(),
                 &CancellationToken::default()
             )),

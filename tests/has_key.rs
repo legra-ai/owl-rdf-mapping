@@ -55,6 +55,7 @@ fn mixed_key_round_trips_with_authoritative_property_types() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows.clone()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancel
         ))
@@ -63,7 +64,7 @@ fn mixed_key_round_trips_with_authoritative_property_types() {
     );
     rows.push(declaration("urn:code", "ObjectProperty"));
     assert!(matches!(
-        run(read_axiom(&mapped.root, &Graph::new(rows), &limits, &cancel)),
+        run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
         Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:code"
     ));
 }
@@ -80,6 +81,7 @@ fn empty_key_is_rejected() {
         run(read_axiom(
             &root,
             &Graph::new(vec![root.clone()]),
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),

@@ -75,6 +75,7 @@ fn named_data_domains_and_ranges_round_trip_with_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -100,7 +101,7 @@ fn reverse_data_range_refuses_missing_and_conflicting_datatype_typing() {
         let mut rows = vec![root.clone(), property.clone()];
         rows.extend(extra);
         assert!(matches!(
-            run(read_axiom(&root, &Graph::new(rows), &limits, &cancel)),
+            run(read_axiom(&root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
             Err(ReadError::Mapping(MappingError::DatatypeTyping(datatype))) if datatype == "urn:unknown"
         ));
     }

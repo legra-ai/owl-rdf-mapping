@@ -14,6 +14,7 @@ fn read(root: &Triple, rows: Vec<Triple>) -> Result<Axiom, ReadError<std::conver
     run(read_axiom(
         root,
         &Graph::new(rows),
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))

@@ -71,6 +71,7 @@ fn all_data_range_forms_round_trip_in_property_ranges_and_quantifiers() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancellation
             ))
@@ -106,6 +107,7 @@ fn compound_range_rejects_cycles_and_competing_operators() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(competing),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),
@@ -122,6 +124,7 @@ fn compound_range_rejects_cycles_and_competing_operators() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),
@@ -152,6 +155,7 @@ fn nested_data_ranges_share_the_existing_depth_budget() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancel
         )),
@@ -186,6 +190,7 @@ fn datatype_definition_round_trips_with_its_named_head_and_annotations() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(mapped.triples.clone()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),
@@ -202,6 +207,7 @@ fn datatype_definition_round_trips_with_its_named_head_and_annotations() {
         run(read_axiom(
             &mapped.root,
             &Graph::new(rows.clone()),
+            &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         ))
@@ -210,9 +216,7 @@ fn datatype_definition_round_trips_with_its_named_head_and_annotations() {
     );
     rows.push(declaration("urn:defined", "Class"));
     assert!(matches!(
-        run(read_axiom(
-            &mapped.root,
-            &Graph::new(rows),
+        run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations,
             &limits,
             &cancellation
         )),

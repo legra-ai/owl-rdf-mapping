@@ -75,6 +75,7 @@ fn negative_object_and_data_assertions_round_trip_with_direct_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows.clone()),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancellation
             ))
@@ -95,6 +96,7 @@ fn negative_object_and_data_assertions_round_trip_with_direct_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancellation
             )),

@@ -52,7 +52,13 @@ fn maps_standalone_annotations_with_connected_nested_annotations() {
         );
         let mut rows = mapped.triples;
         let read = |rows, limits: &Limits| {
-            run(read_axiom(&mapped.root, &Graph::new(rows), limits, &cancel))
+            run(read_axiom(
+                &mapped.root,
+                &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
+                limits,
+                &cancel,
+            ))
         };
         assert!(matches!(
             read(rows.clone(), &limits),

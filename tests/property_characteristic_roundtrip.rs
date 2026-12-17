@@ -78,6 +78,7 @@ fn all_named_characteristics_round_trip_with_annotations() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -103,6 +104,7 @@ fn reverse_refuses_untyped_conflicting_or_wrong_property_kinds() {
         let error = run(read_axiom(
             &root,
             &Graph::new(rows),
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default(),
         ))
@@ -169,6 +171,7 @@ fn inverse_object_characteristics_round_trip_through_expression_nodes() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows.clone()),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             ))
@@ -180,6 +183,7 @@ fn inverse_object_characteristics_round_trip_through_expression_nodes() {
             run(read_axiom(
                 &mapped.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancel
             )),

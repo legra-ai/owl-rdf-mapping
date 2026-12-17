@@ -79,6 +79,7 @@ fn qualified_and_unqualified_data_cardinality_use_w3c_rdf_shapes() {
             run(read_axiom(
                 &output.root,
                 &Graph::new(rows),
+                &owl_rdf_mapping::DocumentDeclarations,
                 &limits,
                 &cancellation
             ))

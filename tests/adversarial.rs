@@ -182,6 +182,7 @@ fn reverse_does_not_conflate_annotation_and_object_property() {
         ready(read_axiom(
             &root,
             &graph,
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -196,6 +197,7 @@ fn reverse_does_not_conflate_class_and_datatype_filler() {
         ready(read_axiom(
             &root,
             &graph,
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -223,6 +225,7 @@ fn cyclic_chain_and_distinct_rest_alternatives_are_rejected() {
         ready(read_axiom(
             &root,
             &graph,
+            &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -232,9 +235,7 @@ fn cyclic_chain_and_distinct_rest_alternatives_are_rejected() {
         .0
         .push(triple(cell, RDF, "rest", Term::Iri(vocabulary(RDF, "nil"))));
     assert!(matches!(
-        ready(read_axiom(
-            &root,
-            &graph,
+        ready(read_axiom(&root, &graph, &owl_rdf_mapping::DocumentDeclarations,
             &Limits::default(),
             &CancellationToken::default()
         )),
@@ -287,6 +288,7 @@ fn unrelated_annotation_descriptor_does_not_poison_subclass() {
     let result = ready(read_axiom(
         &root,
         &graph,
+        &owl_rdf_mapping::DocumentDeclarations,
         &Limits::default(),
         &CancellationToken::default(),
     ))

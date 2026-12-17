@@ -36,6 +36,7 @@ fn unrelated_types_are_probed_not_collected() {
     let axiom = run(read_axiom(
         &root,
         &graph,
+        &owl_rdf_mapping::DocumentDeclarations,
         &limits,
         &CancellationToken::default(),
     ))
