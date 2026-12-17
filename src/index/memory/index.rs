@@ -1,12 +1,13 @@
 //! The sealed in-memory index.
 use std::cmp::Ordering;
 
-use rdf_structural_model::{GraphName, Subject};
+use iri_rfc3987::Iri;
+use rdf_structural_model::{GraphName, Subject, Term};
 
-use super::entries::{MemoryEntries, MemoryGraphs};
+use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
-use crate::index::{GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
+use crate::index::{EdgeClass, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
 
 /// A sealed, sorted, deduplicated in-memory index.
 ///
@@ -91,5 +92,58 @@ impl QuadIndex for MemoryQuadIndex {
             }
         }
         Ok(MemoryEntries::new(self, ranges))
+    }
+
+    async fn outgoing(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+        predicate: Option<&Iri<String>>,
+        object: Option<&Term>,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        let mut ranges: [&[CompactKey]; 3] = [&[]; 3];
+        let empty = || Ok(MemoryEntries::new(self, [&[]; 3]));
+        let (Some(graph), Some(id)) = (self.terms.graph(graph), self.terms.subject(subject)) else {
+            return empty();
+        };
+        let filter = EdgeMatch {
+            predicate: match predicate.map(|value| self.terms.predicate(value)) {
+                Some(None) => return empty(),
+                found => found.flatten(),
+            },
+            object: match object.map(|value| self.terms.object(value)) {
+                Some(None) => return empty(),
+                found => found.flatten(),
+            },
+            outgoing: true,
+        };
+        let class = predicate.map(EdgeClass::of_predicate);
+        for (range, rank) in ranges.iter_mut().zip(PhaseRank::ALL) {
+            if !rank.admits(subject) {
+                continue;
+            }
+            *range = match class {
+                Some(class) => self.slice(|key| {
+                    (key.graph, key.rank, key.subject, key.class).cmp(&(graph, rank, id, class))
+                }),
+                None => {
+                    self.slice(|key| (key.graph, key.rank, key.subject).cmp(&(graph, rank, id)))
+                }
+            };
+        }
+        Ok(MemoryEntries::filtered(self, ranges, filter))
+    }
+
+    async fn backlinks(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        let (Some(graph), Some(id)) = (self.terms.graph(graph), self.terms.subject(subject)) else {
+            return Ok(MemoryEntries::new(self, [&[]; 3]));
+        };
+        let tail = (graph, PhaseRank::Body, id, EdgeClass::AnnotatedBy);
+        let keys = self.slice(|key| (key.graph, key.rank, key.subject, key.class).cmp(&tail));
+        Ok(MemoryEntries::new(self, [keys, &[], &[]]))
     }
 }

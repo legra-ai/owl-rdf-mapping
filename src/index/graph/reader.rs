@@ -59,8 +59,10 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                     max_term_bytes,
                 ));
             }
-            (Some(subject), _, _) => (
-                self.index.group(&self.graph, subject).await,
+            (Some(subject), predicate, object) => (
+                self.index
+                    .outgoing(&self.graph, subject, predicate.as_ref(), object.as_ref())
+                    .await,
                 EdgeFilter::Outgoing,
             ),
             (None, Some(predicate), Some(object)) if predicate == name(OWL, "annotatedSource") => {
@@ -70,7 +72,7 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                     _ => return Err(IndexedReadError::UnindexedPattern),
                 };
                 (
-                    self.index.group(&self.graph, &source).await,
+                    self.index.backlinks(&self.graph, &source).await,
                     EdgeFilter::Backlinks,
                 )
             }

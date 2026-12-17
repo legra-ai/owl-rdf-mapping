@@ -144,6 +144,19 @@ impl IndexKey {
         (&self.graph, self.rank, &self.subject).cmp(&(graph, rank, subject))
     }
 
+    /// Whether this key belongs to the edges of `class` in the group of
+    /// `subject` at `rank` of `graph`, or sorts before or after them.
+    #[must_use]
+    pub fn cmp_class(
+        &self,
+        graph: &GraphKey,
+        rank: PhaseRank,
+        subject: &SubjectKey,
+        class: EdgeClass,
+    ) -> std::cmp::Ordering {
+        (&self.graph, self.rank, &self.subject, self.class).cmp(&(graph, rank, subject, class))
+    }
+
     /// Whether this key belongs to `graph`, or sorts before or after it.
     #[must_use]
     pub fn cmp_graph(&self, graph: &GraphKey) -> std::cmp::Ordering {

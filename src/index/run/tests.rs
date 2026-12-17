@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use futures_util::{StreamExt, TryStreamExt};
+use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, GraphName, Quad, Subject, Term, Triple};
 use sort_governor::{MemoryPressure, SortSpec, SorterConfig, SorterHandle, StaticPressure};
 
@@ -148,7 +149,81 @@ where
             )
             .await;
             assert_eq!(got, want, "group of {subject:?} in {graph:?}");
+            let got =
+                entries::<I>(index.backlinks(graph, &subject).await.expect("backlinks")).await;
+            let want = entries::<crate::index::MemoryQuadIndex>(
+                expected
+                    .backlinks(graph, &subject)
+                    .await
+                    .expect("backlinks"),
+            )
+            .await;
+            assert_eq!(got, want, "backlinks of {subject:?} in {graph:?}");
+            assert!(
+                got.iter()
+                    .all(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+            );
+            let grouped = entries::<I>(index.group(graph, &subject).await.expect("group")).await;
+            let tail: Vec<_> = grouped
+                .into_iter()
+                .filter(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+                .collect();
+            assert_eq!(got, tail, "backlinks are the group's descriptor tail");
+            assert_same_outgoing(index, expected, graph, &subject).await;
         }
+    }
+}
+
+/// Every probe shape answers like the reference, and like filtering the
+/// group's outgoing edges.
+async fn assert_same_outgoing<I: QuadIndex>(
+    index: &I,
+    expected: &crate::index::MemoryQuadIndex,
+    graph: &GraphName,
+    subject: &Subject,
+) where
+    I::Error: std::fmt::Debug,
+{
+    let (typing, sub_class) = (iri(RDF, "type"), iri(RDFS, "subClassOf"));
+    let (class, restriction) = (Term::Iri(iri(OWL, "Class")), object(&blank("r1".into())));
+    let absent = Term::Iri(iri("http://example.org/", "absent"));
+    let probes: [(Option<&Iri<String>>, Option<&Term>); 6] = [
+        (None, None),
+        (Some(&typing), None),
+        (Some(&typing), Some(&class)),
+        (Some(&sub_class), Some(&restriction)),
+        (None, Some(&class)),
+        (Some(&typing), Some(&absent)),
+    ];
+    let group = entries::<I>(index.group(graph, subject).await.expect("group")).await;
+    for (predicate, object) in probes {
+        let got = entries::<I>(
+            index
+                .outgoing(graph, subject, predicate, object)
+                .await
+                .expect("outgoing"),
+        )
+        .await;
+        let want = entries::<crate::index::MemoryQuadIndex>(
+            expected
+                .outgoing(graph, subject, predicate, object)
+                .await
+                .expect("outgoing"),
+        )
+        .await;
+        assert_eq!(got, want, "{predicate:?} {object:?} of {subject:?}");
+        let filtered: Vec<_> = group
+            .iter()
+            .filter(|entry| match entry.edge() {
+                crate::index::IndexEdge::Outgoing {
+                    predicate: p,
+                    object: o,
+                } => predicate.is_none_or(|v| v == p) && object.is_none_or(|v| v == o),
+                crate::index::IndexEdge::AnnotatedBy(_) => false,
+            })
+            .cloned()
+            .collect();
+        assert_eq!(got, filtered, "{predicate:?} {object:?} of {subject:?}");
     }
 }
 

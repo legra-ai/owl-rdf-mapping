@@ -6,8 +6,29 @@ use futures_core::Stream;
 use rdf_structural_model::GraphName;
 
 use super::MemoryQuadIndex;
+use super::interner::TermId;
 use super::terms::CompactKey;
-use crate::index::{IndexCodecError, IndexEntry};
+use crate::index::{EdgeClass, IndexCodecError, IndexEntry};
+
+/// Which keys of a range a stream serves, judged on ids before an entry
+/// is materialized.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct EdgeMatch {
+    /// Only outgoing edges with this predicate.
+    pub(super) predicate: Option<TermId>,
+    /// Only outgoing edges with this object.
+    pub(super) object: Option<TermId>,
+    /// Only outgoing edges, no backlinks.
+    pub(super) outgoing: bool,
+}
+
+impl EdgeMatch {
+    fn admits(&self, key: &CompactKey) -> bool {
+        (!self.outgoing || key.class != EdgeClass::AnnotatedBy)
+            && self.predicate.is_none_or(|id| key.first == id)
+            && self.object.is_none_or(|id| key.second == id)
+    }
+}
 
 /// Entries of up to three key ranges, materialized one at a time.
 #[derive(Debug)]
@@ -15,14 +36,24 @@ pub struct MemoryEntries<'a> {
     index: &'a MemoryQuadIndex,
     parts: [&'a [CompactKey]; 3],
     part: usize,
+    filter: EdgeMatch,
 }
 
 impl<'a> MemoryEntries<'a> {
     pub(super) fn new(index: &'a MemoryQuadIndex, parts: [&'a [CompactKey]; 3]) -> Self {
+        Self::filtered(index, parts, EdgeMatch::default())
+    }
+
+    pub(super) fn filtered(
+        index: &'a MemoryQuadIndex,
+        parts: [&'a [CompactKey]; 3],
+        filter: EdgeMatch,
+    ) -> Self {
         Self {
             index,
             parts,
             part: 0,
+            filter,
         }
     }
 }
@@ -34,7 +65,10 @@ impl Iterator for MemoryEntries<'_> {
         while let Some(part) = self.parts.get_mut(self.part) {
             if let Some((key, rest)) = part.split_first() {
                 *part = rest;
-                return Some(Ok(self.index.terms().entry(key)));
+                if self.filter.admits(key) {
+                    return Some(Ok(self.index.terms().entry(key)));
+                }
+                continue;
             }
             self.part += 1;
         }

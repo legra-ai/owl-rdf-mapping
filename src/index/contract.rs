@@ -2,7 +2,8 @@
 use std::future::Future;
 
 use futures_core::Stream;
-use rdf_structural_model::{GraphName, Quad, Subject};
+use iri_rfc3987::Iri;
+use rdf_structural_model::{GraphName, Quad, Subject, Term};
 
 use super::IndexEntry;
 
@@ -51,6 +52,29 @@ pub trait QuadIndex: Sync {
     /// rank order, including reification backlinks. An absent subject yields
     /// an empty stream.
     fn group(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
+
+    /// Seek the outgoing edges of `subject` in `graph` whose predicate and
+    /// object equal `predicate` and `object` where given, in group order.
+    /// Backlinks are excluded. An implementation narrows the seek by the
+    /// predicate's [`super::EdgeClass`] and filters before materializing an
+    /// entry, so a probe costs the matching edges, not the group.
+    fn outgoing(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+        predicate: Option<&Iri<String>>,
+        object: Option<&Term>,
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
+
+    /// Seek only the reification backlinks stored under `subject` in
+    /// `graph`: the [`super::EdgeClass::AnnotatedBy`] tail of its body group.
+    /// An axiom's descriptors are found without reading the subject's
+    /// outgoing edges.
+    fn backlinks(
         &self,
         graph: &GraphName,
         subject: &Subject,

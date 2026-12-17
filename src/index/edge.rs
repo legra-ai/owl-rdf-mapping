@@ -24,6 +24,20 @@ pub enum EdgeClass {
     AnnotatedBy,
 }
 
+impl EdgeClass {
+    /// The class of an outgoing edge with `predicate`.
+    #[must_use]
+    pub fn of_predicate(predicate: &Iri<String>) -> Self {
+        if predicate == name(RDF, "type") {
+            Self::Typing
+        } else if predicate == name(OWL, "versionIRI") || predicate == name(OWL, "imports") {
+            Self::Header
+        } else {
+            Self::Outgoing
+        }
+    }
+}
+
 /// An edge of a subject group.
 ///
 /// Besides the subject's own outgoing edges, a group carries the inverse of
@@ -47,13 +61,7 @@ impl IndexEdge {
     #[must_use]
     pub fn class(&self) -> EdgeClass {
         match self {
-            Self::Outgoing { predicate, .. } if predicate == name(RDF, "type") => EdgeClass::Typing,
-            Self::Outgoing { predicate, .. }
-                if predicate == name(OWL, "versionIRI") || predicate == name(OWL, "imports") =>
-            {
-                EdgeClass::Header
-            }
-            Self::Outgoing { .. } => EdgeClass::Outgoing,
+            Self::Outgoing { predicate, .. } => EdgeClass::of_predicate(predicate),
             Self::AnnotatedBy(_) => EdgeClass::AnnotatedBy,
         }
     }

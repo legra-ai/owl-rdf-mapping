@@ -120,7 +120,8 @@ async fn write_document<I: QuadIndex>(
         async_fs_io::ensure_dir(parent).await?;
     }
     let path = || document.path().to_owned();
-    let sink = BufWriter::with_capacity(1 << 16, AsyncFile::create(output).await?);
+    let sink =
+        BufWriter::with_capacity(crate::parse::WRITE_BUFFER, AsyncFile::create(output).await?);
     let mut writer = ManchesterWriter::new(sink, render_limits())
         .map_err(|error| RunError::Write {
             path: path(),

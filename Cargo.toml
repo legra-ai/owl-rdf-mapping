@@ -34,7 +34,7 @@ owl-functional-codec = "0.0.3"
 owl-manchester-codec = "0.0.4"
 oxrdf = "0.3.0"
 oxrdfio = "0.2.0"
-rdf-xml-codec = "0.0.7"
+rdf-xml-codec = "0.0.9"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 

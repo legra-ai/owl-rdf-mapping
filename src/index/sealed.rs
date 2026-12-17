@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use futures_core::Stream;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use rdf_structural_model::{GraphName, Subject};
+use iri_rfc3987::Iri;
+use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::run::RunFile;
 use super::{
-    GovernedIndexError, GraphKey, IndexEntry, IndexKey, MemoryQuadIndex, PhaseRank, QuadIndex,
-    SubjectKey,
+    EdgeClass, GovernedIndexError, GraphKey, IndexEdge, IndexEntry, IndexKey, MemoryQuadIndex,
+    PhaseRank, QuadIndex, SubjectKey,
 };
 
 /// The largest run, in records, that a sealed index loads into memory.
@@ -144,6 +145,70 @@ impl QuadIndex for SealedQuadIndex {
                 Ok(decoded(Box::pin(stream::iter(ranges).flatten())))
             }
         }
+    }
+
+    async fn outgoing(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+        predicate: Option<&Iri<String>>,
+        object: Option<&Term>,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(
+                index
+                    .outgoing(graph, subject, predicate, object)
+                    .await?
+                    .map_err(Into::into),
+            )),
+            Self::Disk(_) => {
+                let (predicate, object) = (predicate.cloned(), object.cloned());
+                let group = self.group(graph, subject).await?;
+                Ok(Box::pin(group.try_filter(move |entry| {
+                    let keep = match entry.edge() {
+                        IndexEdge::Outgoing {
+                            predicate: edge_predicate,
+                            object: edge_object,
+                        } => {
+                            predicate
+                                .as_ref()
+                                .is_none_or(|value| value == edge_predicate)
+                                && object.as_ref().is_none_or(|value| value == edge_object)
+                        }
+                        IndexEdge::AnnotatedBy(_) => false,
+                    };
+                    std::future::ready(keep)
+                })))
+            }
+        }
+    }
+
+    async fn backlinks(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(
+                index.backlinks(graph, subject).await?.map_err(Into::into),
+            )),
+            Self::Disk(run) => Self::disk_backlinks(run, graph, subject).await,
+        }
+    }
+}
+
+impl SealedQuadIndex {
+    async fn disk_backlinks(
+        run: &RunFileIndex,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<SealedEntries<'static>, GovernedIndexError> {
+        let graph = GraphKey::of(graph)?;
+        let key = SubjectKey::of(subject)?;
+        let order = move |entry: &IndexKey| -> Ordering {
+            entry.cmp_class(&graph, PhaseRank::Body, &key, EdgeClass::AnnotatedBy)
+        };
+        Ok(decoded(run.0.range(Arc::new(order))))
     }
 }
 

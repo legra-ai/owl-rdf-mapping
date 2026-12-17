@@ -109,11 +109,6 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
         }
         Ok(Renumbering(renumbered))
     }
-
-    /// Drop the lookup table once no value will be searched for again.
-    pub(super) fn forget_lookup(&mut self) {
-        self.table = HashTable::new();
-    }
 }
 
 /// Old id to new id after [`Interner::seal`].
