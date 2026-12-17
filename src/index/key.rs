@@ -106,6 +106,18 @@ impl IndexKey {
         &self.graph
     }
 
+    /// A fixed key for tests.
+    #[cfg(test)]
+    pub(crate) fn sample() -> Self {
+        Self {
+            graph: GraphKey(vec![0]),
+            rank: PhaseRank::Body,
+            subject: SubjectKey(vec![0]),
+            class: EdgeClass::Outgoing,
+            edge: vec![0],
+        }
+    }
+
     /// The entry rank.
     #[must_use]
     pub fn rank(&self) -> PhaseRank {

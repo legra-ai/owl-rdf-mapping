@@ -330,3 +330,17 @@ and seals them into a run sorted by (graph, phase rank, subject): named
 graph in that order and `group(graph, subject)` seeks one subject's edges,
 including the `owl:annotatedSource` backlinks of its reification
 descriptors. `MemoryQuadIndex` is the in-memory reference implementation.
+
+`GovernedQuadIndexWriter` is the default implementation. Its sort is planned
+and admitted by a process-wide `sort_governor::SorterHandle` (in memory when
+small, spilled otherwise); sealing streams the sorted keys into a run file
+with a sparse offset index (one sample per 64 records) for `O(log n)` subject
+seeks, written under a temporary name and renamed into place. A sealed run of
+at most `ResidencyLimit` records is served from memory, larger runs from disk.
+
+`cache::IndexCache` keeps sealed runs in a configurable directory under a
+BLAKE3 key over a cheap `InputFingerprint` (canonical path, size, nanosecond
+mtime and ctime, device and inode, owner, group and mode, the first and last
+1000 bytes) plus the mapper and index format versions. A hit skips parsing
+and sorting; eviction keeps the directory within a `CacheBudget` of entries
+and bytes.

@@ -58,6 +58,12 @@ pub struct MemoryQuadIndex {
 }
 
 impl MemoryQuadIndex {
+    /// Wrap keys already sorted and deduplicated.
+    pub(crate) fn from_sorted(keys: Vec<IndexKey>) -> Self {
+        debug_assert!(keys.is_sorted_by(|left, right| left < right));
+        Self { keys }
+    }
+
     /// Number of stored entries, backlinks included.
     #[must_use]
     pub fn len(&self) -> usize {

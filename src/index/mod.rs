@@ -10,19 +10,27 @@ mod contract;
 mod edge;
 mod entry;
 mod error;
+mod governed;
+mod governed_error;
 mod key;
 mod memory;
 mod rank;
+pub(crate) mod run;
 mod scope;
+mod sealed;
 
 pub use contract::{QuadIndex, QuadIndexWriter};
 pub use edge::{EdgeClass, IndexEdge};
 pub use entry::IndexEntry;
 pub use error::IndexCodecError;
+pub use governed::{GovernedQuadIndexWriter, RunDestination};
+pub use governed_error::GovernedIndexError;
 pub use key::{GraphKey, IndexKey, SubjectKey};
 pub use memory::{MemoryEntries, MemoryQuadIndex, MemoryQuadIndexWriter};
 pub use rank::PhaseRank;
+pub use run::IndexFormatVersion;
 pub use scope::GraphScope;
+pub use sealed::{ResidencyLimit, RunFileIndex, SealedEntries, SealedGraphs, SealedQuadIndex};
 
 #[cfg(test)]
 mod tests;
