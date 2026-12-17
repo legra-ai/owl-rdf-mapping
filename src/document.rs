@@ -130,7 +130,20 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
     }
 
     /// The next entry, or `None` after the last triple of the document.
-    pub async fn next(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
+    ///
+    /// The future is `Send`, so a reader runs inside `tokio::spawn`.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "an async pull: `Iterator::next` cannot await"
+    )]
+    pub fn next(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<DocumentEntry<'a>>, ReadError<R::Error>>> + Send + '_
+    {
+        self.advance()
+    }
+
+    async fn advance(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
         if let Some(entry) = self.added.take() {
             return Ok(Some(entry));
         }
