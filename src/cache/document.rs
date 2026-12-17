@@ -1,19 +1,16 @@
-//! One cache file per in-memory document: its declaration table and the
-//! image of its in-memory index.
+//! Document entries: each document's declaration table and the image of
+//! its in-memory index, held as one record of the cache's pack.
 //!
-//! Layout: in-memory index image | declaration table image | declarations
-//! length u64 | magic (8). Each image carries its own digest, so a section
-//! is checked only when it is read: collecting declarations reads only the
-//! trailer and the table, never the index. The table is appended to the
-//! index image in place, so publishing copies neither.
+//! A record frames the table before the image, and each carries its own
+//! digest, so a section is checked only when it is read: collecting
+//! declarations reads the header and the table, never the index.
 use std::future::Future;
 
-use super::entry_file::{EntryFile, Tail};
+use super::pack::Sections;
+use super::store::Published;
 use super::{CacheError, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
 use crate::index::{IndexCodecError, MemoryIndexImage, MemoryQuadIndex};
 use crate::vocabulary::{VocabularyError, VocabularyTable};
-
-const MAGIC: [u8; 8] = *b"ORMDOC1\0";
 
 /// Failure to serve a document entry through the cache.
 #[derive(Debug, thiserror::Error)]
@@ -51,52 +48,9 @@ impl DocumentEntry {
         }
     }
 
-    /// The stored bytes, and the declarations back.
-    fn into_bytes(self) -> Result<(Vec<u8>, VocabularyTable), VocabularyError> {
-        let declarations = self.declarations.image()?;
-        let mut bytes = self.image.into_bytes();
-        bytes.reserve_exact(declarations.len() + TRAILER_BYTES);
-        bytes.extend_from_slice(&declarations);
-        bytes.extend_from_slice(&(declarations.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&MAGIC);
-        Ok((bytes, self.declarations))
-    }
-}
-
-/// The declarations length and the magic that end an entry.
-const TRAILER_BYTES: usize = 16;
-
-/// Where an entry of `len` bytes ending in `trailer` holds its
-/// declarations, or `None` when it is not an entry.
-fn declarations_span(len: usize, trailer: [u8; TRAILER_BYTES]) -> Option<std::ops::Range<usize>> {
-    let (length, magic) = trailer.split_at(8);
-    if magic != MAGIC {
-        return None;
-    }
-    let length = usize::try_from(u64::from_le_bytes(length.try_into().ok()?)).ok()?;
-    let end = len.checked_sub(TRAILER_BYTES)?;
-    Some(end.checked_sub(length)?..end)
-}
-
-/// The sections of a stored entry; each is checked when read.
-struct StoredDocument {
-    bytes: Vec<u8>,
-    declarations: std::ops::Range<usize>,
-}
-
-impl StoredDocument {
-    /// Split a stored entry, or `None` when it is not one.
-    fn split(bytes: Vec<u8>) -> Option<Self> {
-        let trailer = bytes.last_chunk::<TRAILER_BYTES>()?;
-        let declarations = declarations_span(bytes.len(), *trailer)?;
-        Some(Self {
-            bytes,
-            declarations,
-        })
-    }
-
-    fn index(&self) -> Option<MemoryQuadIndex> {
-        MemoryQuadIndex::from_image(&self.bytes[..self.declarations.start]).ok()
+    /// The stored declaration table, and the table back.
+    fn into_parts(self) -> Result<(Vec<u8>, MemoryIndexImage, VocabularyTable), VocabularyError> {
+        Ok((self.declarations.image()?, self.image, self.declarations))
     }
 }
 
@@ -117,21 +71,20 @@ impl IndexCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<DocumentEntry, E>>,
     {
-        let file = self.document_file(input);
-        match file
-            .read_tail(declarations_span)
+        let key = Self::document_key(input);
+        let pack = self.pack();
+        if let Some(stored) = pack
+            .get(key, Sections::Declarations)
             .await
             .map_err(CacheError::from)?
         {
-            Tail::Absent => {}
-            Tail::Read(image) => match VocabularyTable::from_image(&image) {
+            match VocabularyTable::from_image(stored.declarations()) {
                 Ok(declarations) => return Ok((declarations, CacheOutcome::Hit)),
-                Err(_) => file.remove().await.map_err(CacheError::from)?,
-            },
-            Tail::Foreign => file.remove().await.map_err(CacheError::from)?,
+                Err(_) => pack.forget(key).await.map_err(CacheError::from)?,
+            }
         }
         let entry = build().await.map_err(CachedDocumentError::Build)?;
-        Ok((self.publish(&file, entry).await?, CacheOutcome::Miss))
+        Ok((self.publish(key, entry).await?, CacheOutcome::Miss))
     }
 
     /// The in-memory index of `input` from its cached document entry, or run
@@ -149,52 +102,50 @@ impl IndexCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<(MemoryQuadIndex, VocabularyTable), E>>,
     {
-        let file = self.document_file(input);
-        if let Some(stored) = self.stored(&file).await? {
-            if let Some(index) = stored.index() {
-                return Ok((index, CacheOutcome::Hit));
+        let key = Self::document_key(input);
+        let pack = self.pack();
+        if let Some(stored) = pack
+            .get(key, Sections::Both)
+            .await
+            .map_err(CacheError::from)?
+        {
+            match MemoryQuadIndex::from_image(stored.index()) {
+                Ok(index) => return Ok((index, CacheOutcome::Hit)),
+                Err(_) => pack.forget(key).await.map_err(CacheError::from)?,
             }
-            file.remove().await.map_err(CacheError::from)?;
         }
         let (index, declarations) = build().await.map_err(CachedDocumentError::Build)?;
         let image = index.to_image().map_err(CachedDocumentError::Image)?;
-        self.publish(&file, DocumentEntry::new(declarations, image))
+        self.publish(key, DocumentEntry::new(declarations, image))
             .await?;
         Ok((index, CacheOutcome::Miss))
     }
 
-    fn document_file(&self, input: &InputFingerprint) -> EntryFile {
-        let key = CacheKey::derive(input, CachePurpose::Document);
-        EntryFile::new(&self.path(key, CachePurpose::Document))
+    fn document_key(input: &InputFingerprint) -> CacheKey {
+        CacheKey::derive(input, CachePurpose::Document)
     }
 
-    /// The stored entry, `None` when absent; an entry that is not one is
-    /// removed and reported absent.
-    async fn stored(&self, file: &EntryFile) -> Result<Option<StoredDocument>, CacheError> {
-        let Some(bytes) = file.read().await? else {
-            return Ok(None);
-        };
-        match StoredDocument::split(bytes) {
-            Some(stored) => Ok(Some(stored)),
-            None => {
-                file.remove().await?;
-                Ok(None)
-            }
-        }
-    }
-
-    /// Publish `entry`; its declarations back.
+    /// Append `entry` to the pack, then keep the cache within its budget;
+    /// its declarations back.
     async fn publish<E>(
         &self,
-        file: &EntryFile,
+        key: CacheKey,
         entry: DocumentEntry,
     ) -> Result<VocabularyTable, CachedDocumentError<E>> {
-        let (bytes, declarations) = entry
-            .into_bytes()
+        let (table, image, declarations) = entry
+            .into_parts()
             .map_err(CachedDocumentError::Vocabulary)?;
-        let published = bytes.len() as u64;
-        file.publish(bytes).await.map_err(CacheError::from)?;
-        self.evict(file.path(), published).await?;
+        let pack = self.pack();
+        let published = pack
+            .append(key, &table, image.as_bytes())
+            .await
+            .map_err(CacheError::from)?;
+        if pack.wasteful().await.map_err(CacheError::from)? {
+            pack.compact(&Default::default())
+                .await
+                .map_err(CacheError::from)?;
+        }
+        self.evict_except(Published::Record(key), published).await?;
         Ok(declarations)
     }
 }

@@ -218,15 +218,13 @@ async fn document_entries_serve_both_sections_and_damaged_ones_are_rebuilt() {
         loaded.to_image().expect("image"),
         sample_writer().into_image().expect("image")
     );
-    let stored = cache.path(
-        CacheKey::derive(&fingerprint, CachePurpose::Document),
-        CachePurpose::Document,
-    );
+    let stored = cache.directory().join("documents.pack");
     let mut bytes = async_fs_io::read_bounded(&stored, 1 << 20)
         .await
         .expect("read");
-    // A byte of the index image, which leads the entry.
-    bytes[10] ^= 1;
+    // A byte of the index image, which ends the record.
+    let at = bytes.len() - 40;
+    bytes[at] ^= 1;
     async_fs_io::write_bytes(&stored, &bytes)
         .await
         .expect("damage");

@@ -387,11 +387,19 @@ mtime and ctime, device and inode, owner, group and mode, the first and last
 1000 bytes) plus the mapper and index format versions. A hit skips parsing
 and sorting; eviction keeps the directory within a `CacheBudget` of entries
 and bytes, scanning the directory only when the tracked occupancy may
-exceed it. A document entry holds a memory index image and its declaration
-table in one file, so a lookup of the declarations reads only the trailer
-and the table. It is written at its key path in one job, without the
-rename a run takes: one still being written or torn by a crash fails its
-trailer or digest and is rebuilt.
+exceed it. Every document entry, a memory index image and its declaration
+table, is one record of a single pack file, `documents.pack`, keyed by the
+same fingerprint key. The cache scans the record headers once, at its first
+document lookup; a lookup is then a map probe and a read is one positional
+read through a reused handle, and a publication appends one record. A
+record frames the table before the image under a header check, and each
+section carries its own BLAKE3 digest, so a lookup of the declarations
+reads only the header and the table. A tail torn by a crash ends the scan
+and is cut off, and a record whose header or section fails its check is
+forgotten and rebuilt. Eviction counts each record as an entry, oldest
+first among records and files alike, and rewrites the pack without the
+evicted records; a pack whose forgotten and superseded records take as
+much room as the live ones is rewritten too.
 
 `index::IndexedGraph` serves one graph of any `QuadIndex` as an `RdfRead`:
 subject-bound patterns seek the subject group, `(?, owl:annotatedSource, x)`
@@ -425,8 +433,8 @@ properties over n > 2 operands read back as n-1 binary axioms.
 
 `examples/fibo_to_manchester` maps a whole ontology closure. Pass 1 parses
 each RDF/XML document once (`rdf-xml-codec`) into its declaration table and,
-for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached per
-document in one checked entry. A larger document is indexed by the sort
+for a document up to 64 MiB, its `MemoryQuadIndex`; both are cached as
+one checked record of the cache's pack file. A larger document is indexed by the sort
 governor into a cached governed run. Pass 2 loads each index, maps it typed
 by the united table through `CoveringDeclarations`, and writes it with
 `owl-manchester-codec`. Documents run in parallel, largest first. An

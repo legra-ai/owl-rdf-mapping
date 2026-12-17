@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use async_fs_io::{DirectoryEntryKind, DirectoryReader};
+use hashbrown::HashSet;
 
+use super::pack::DocumentPack;
 use super::{CacheError, CacheKey, CachePurpose};
 
 /// Upper bounds on what the cache directory retains.
@@ -40,21 +42,35 @@ impl Default for CacheBudget {
     }
 }
 
-/// A configurable directory of sealed runs and declaration tables.
+/// The pack file of document entries in a cache directory.
+const DOCUMENT_PACK: &str = "documents.pack";
+
+/// A configurable directory of sealed runs, declaration tables and the one
+/// pack file of document entries.
 ///
 /// Writers publish a sealed run by renaming a fully written temporary file
-/// onto its key path. A document entry, small and written in one job, is
-/// written at its key path directly: one being written, or left torn by a
-/// crash, fails its trailer or digest and is rebuilt, as is a run a crash
-/// left torn. Eviction
-/// removes the least recently written entries until the directory is within
-/// its [`CacheBudget`]. The cache tracks its occupancy after one directory
-/// scan, so a publication within budget scans nothing.
+/// onto its key path; a run a crash left torn fails its trailer and is
+/// rebuilt. Every document entry is a record appended to the pack, found by
+/// its key after one scan of the record headers; a torn or damaged record
+/// is rebuilt. Eviction removes the least recently written entries, files
+/// and records alike, until the cache is within its [`CacheBudget`]. The
+/// cache tracks its occupancy after one scan, so a publication within
+/// budget scans nothing.
 #[derive(Debug, Clone)]
 pub struct IndexCache {
     directory: PathBuf,
     budget: CacheBudget,
     occupancy: Arc<Occupancy>,
+    pack: Arc<DocumentPack>,
+}
+
+/// The entry a publication just added, which eviction keeps.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Published<'a> {
+    /// A file at this path.
+    File(&'a Path),
+    /// The pack record of this key.
+    Record(CacheKey),
 }
 
 /// Entries and bytes the cache holds, known after the first scan and kept
@@ -86,9 +102,26 @@ impl Occupancy {
     }
 }
 
-/// One cache file seen during eviction.
+/// Where an entry seen during eviction is held.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    File(PathBuf),
+    Record(CacheKey),
+}
+
+impl Place {
+    fn is(&self, published: Published<'_>) -> bool {
+        match (self, published) {
+            (Self::File(path), Published::File(kept)) => path == kept,
+            (Self::Record(key), Published::Record(kept)) => *key == kept,
+            _ => false,
+        }
+    }
+}
+
+/// One cache entry seen during eviction.
 struct Resident {
-    path: PathBuf,
+    place: Place,
     bytes: u64,
     written: SystemTime,
 }
@@ -100,10 +133,12 @@ impl IndexCache {
     /// Returns filesystem failures.
     pub async fn open(directory: PathBuf, budget: CacheBudget) -> Result<Self, CacheError> {
         async_fs_io::ensure_dir(&directory).await?;
+        let pack = Arc::new(DocumentPack::new(directory.join(DOCUMENT_PACK)));
         Ok(Self {
             directory,
             budget,
             occupancy: Arc::default(),
+            pack,
         })
     }
 
@@ -132,7 +167,12 @@ impl IndexCache {
         Ok(async_fs_io::try_exists(&path).await?.then_some(path))
     }
 
-    /// Count the entry just published at `keep`, `published` bytes long,
+    /// The pack of document entries.
+    pub(super) fn pack(&self) -> &DocumentPack {
+        &self.pack
+    }
+
+    /// Count the file just published at `keep`, `published` bytes long,
     /// then remove the oldest entries until the cache fits its budget, never
     /// `keep` itself (it is in use). Temporary files of in-flight writers are
     /// left alone.
@@ -140,6 +180,17 @@ impl IndexCache {
     /// # Errors
     /// Returns filesystem failures.
     pub async fn evict(&self, keep: &Path, published: u64) -> Result<(), CacheError> {
+        self.evict_except(Published::File(keep), published).await
+    }
+
+    /// Count the entry just published, `bytes` long, then remove the oldest
+    /// entries other than it until the cache fits its budget. Evicted pack
+    /// records are dropped by one rewrite of the pack.
+    pub(super) async fn evict_except(
+        &self,
+        keep: Published<'_>,
+        published: u64,
+    ) -> Result<(), CacheError> {
         if self.occupancy.admit(published, self.budget) {
             return Ok(());
         }
@@ -147,16 +198,26 @@ impl IndexCache {
         residents.sort_unstable_by_key(|resident| resident.written);
         let mut entries = residents.len();
         let mut bytes: u64 = residents.iter().map(|resident| resident.bytes).sum();
+        // bounded: at most the pack's records, within the budget's entries.
+        let mut evicted = HashSet::new();
         for resident in residents {
             if entries <= self.budget.max_entries && bytes <= self.budget.max_bytes {
                 break;
             }
-            if resident.path == keep {
+            if resident.place.is(keep) {
                 continue;
             }
-            async_fs_io::remove_if_exists(&resident.path).await?;
+            match resident.place {
+                Place::File(path) => async_fs_io::remove_if_exists(&path).await?,
+                Place::Record(key) => {
+                    evicted.insert(key);
+                }
+            }
             entries -= 1;
             bytes -= resident.bytes;
+        }
+        if !evicted.is_empty() {
+            self.pack.compact(&evicted).await?;
         }
         self.occupancy.reset(entries, bytes);
         Ok(())
@@ -182,11 +243,22 @@ impl IndexCache {
                 continue;
             };
             residents.push(Resident {
-                path: entry.path().to_owned(),
+                place: Place::File(entry.path().to_owned()),
                 bytes: metadata.len(),
                 written: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             });
         }
+        residents.extend(
+            self.pack
+                .residents()
+                .await?
+                .into_iter()
+                .map(|record| Resident {
+                    place: Place::Record(record.key),
+                    bytes: record.bytes,
+                    written: record.written,
+                }),
+        );
         Ok(residents)
     }
 }
