@@ -118,6 +118,40 @@ pub trait RdfRead: Sync {
     fn scans_ontologies_first(&self) -> bool {
         false
     }
+
+    /// Start recording the rows served from now on as consumed by one
+    /// item. Mapping §3 makes a graph OWL 2 DL only when every triple is
+    /// consumed; a backend that keeps no marks ignores this, while
+    /// [`crate::index::IndexedGraph`] keeps one bit per index entry.
+    fn begin_consumption(&self) {}
+
+    /// Stop recording; mark the recorded rows consumed when `consumed`.
+    fn end_consumption(
+        &self,
+        consumed: bool,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = consumed;
+        std::future::ready(Ok(()))
+    }
+
+    /// Hold the latest row of the full scan (the empty pattern) as the
+    /// current item's main row, so later scans do not displace it.
+    fn hold_scanned(&self) {}
+
+    /// Mark the held row of the full scan consumed.
+    fn consume_scanned(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    /// After the mapping, every triple never marked consumed, in scan
+    /// order; `None` from a backend that keeps no marks.
+    fn unconsumed(
+        &self,
+        max_term_bytes: usize,
+    ) -> impl Future<Output = Result<Option<Self::Cursor<'_>>, Self::Error>> + Send {
+        let _ = max_term_bytes;
+        std::future::ready(Ok(None))
+    }
 }
 /// Awaited output provides backpressure, without buffering an ontology.
 pub trait TripleSink: Send {
@@ -151,6 +185,10 @@ pub enum MappingError {
         /// The property IRI.
         property: String,
     },
+    /// No mapped structure consumed this triple, so the graph is not an
+    /// OWL 2 DL ontology (Mapping §3: no triples may be left over).
+    #[error("triple left over: no OWL 2 DL structure consumes it")]
+    Unconsumed,
     /// A class assertion names a class that is not declared as a class, or is
     /// also declared as a datatype (Mapping §3.2.4, `CE(x)` for an IRI `x`).
     #[error("class declaration required or conflicting: {0}")]

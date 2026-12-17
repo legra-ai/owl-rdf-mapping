@@ -3,7 +3,9 @@ use futures_util::StreamExt;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::IndexedReadError;
+use super::consumption::Consumption;
 use super::scan::HeaderFirstScan;
+use super::unconsumed::UnconsumedScan;
 use crate::TripleCursor;
 use crate::bounded::{blank_bytes, literal_bytes};
 use crate::index::{IndexEdge, IndexEntry, QuadIndex};
@@ -23,6 +25,8 @@ pub(super) enum EntrySource<'a, I: QuadIndex + 'a> {
     Stream(I::Entries<'a>),
     /// The header-first full scan of a graph.
     Scan(Box<HeaderFirstScan<'a, I>>),
+    /// The entries left unconsumed by a reverse mapping.
+    Unconsumed(Box<UnconsumedScan<'a, I>>),
 }
 
 impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
@@ -34,6 +38,7 @@ impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
                 .transpose()
                 .map_err(IndexedReadError::Index),
             Self::Scan(scan) => scan.next().await,
+            Self::Unconsumed(scan) => scan.next().await,
         }
     }
 }
@@ -47,6 +52,7 @@ pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
     entries: EntrySource<'a, I>,
     filter: EdgeFilter,
     max_term_bytes: usize,
+    consumption: &'a Consumption,
 }
 
 impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
@@ -54,11 +60,23 @@ impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
         entries: EntrySource<'a, I>,
         filter: EdgeFilter,
         max_term_bytes: usize,
+        consumption: &'a Consumption,
     ) -> Self {
         Self {
             entries,
             filter,
             max_term_bytes,
+            consumption,
+        }
+    }
+
+    /// Note that the row of the entry at `ordinal` was served.
+    fn serve(&self, ordinal: Option<crate::index::EntryOrdinal>) {
+        let Some(ordinal) = ordinal else { return };
+        match self.entries {
+            EntrySource::Scan(_) => self.consumption.scanned(ordinal),
+            EntrySource::Stream(_) => self.consumption.served(ordinal),
+            EntrySource::Unconsumed(_) => {}
         }
     }
 
@@ -97,6 +115,7 @@ impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
 
     async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
         while let Some(entry) = self.entries.next().await? {
+            let ordinal = entry.ordinal();
             let Some(row) = self.row(entry) else {
                 continue;
             };
@@ -105,6 +124,7 @@ impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
                     limit: self.max_term_bytes,
                 });
             }
+            self.serve(ordinal);
             return Ok(Some(row));
         }
         Ok(None)

@@ -1,4 +1,5 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
+mod leftovers;
 mod referenced;
 mod role;
 
@@ -8,6 +9,7 @@ use crate::encode::name;
 use crate::encode::{OWL, RDF, iri_ref, term_ref};
 use crate::implied::AddedDeclaration;
 use crate::redundant::RedundantType;
+use leftovers::Leftovers;
 use referenced::OntologyReference;
 use role::{Evidence, Role, Selection};
 
@@ -79,9 +81,13 @@ impl DocumentEntry {
 ///
 /// A refused root is reported as an entry carrying its [`MappingError`] and
 /// the stream continues. Backend failures and cancellation end the stream.
-/// Bounded memory rules out tracking which triples were consumed, so the
-/// reader does not report structural triples that no root reaches (§3's
-/// "no triples left" condition for OWL 2 DL).
+/// Every triple an item maps, the item's main triple and the rows its
+/// decode read, is marked consumed in the graph ([`RdfRead::end_consumption`]);
+/// a refused item's triples are marked too, as its refusal reports them.
+/// After the scan, each triple left unmarked is reported as an entry
+/// refused with [`MappingError::Unconsumed`]: Mapping §3 admits a graph as
+/// OWL 2 DL only when no triple is left over. A backend that keeps no
+/// marks reports none.
 pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     graph: &'a R,
     declarations: &'a D,
@@ -94,6 +100,8 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     added: Option<DocumentEntry>,
     /// Whether the missing header was reported at the end of the scan.
     refused_headerless: bool,
+    /// The final pass over the triples no item consumed.
+    leftovers: Leftovers<R::Cursor<'a>>,
 }
 
 impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
@@ -114,6 +122,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             recent: None,
             added: None,
             refused_headerless: false,
+            leftovers: Leftovers::Pending,
         }
     }
 
@@ -125,25 +134,42 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         loop {
             self.check()?;
             let Some(triple) = self.scanned().await? else {
-                return self.ended();
+                return self.ended().await;
             };
+            // Classifying the subject may scan again; keep this row's mark.
+            self.graph.hold_scanned();
             let role = self.role(triple.subject()).await?;
-            let mut selection = role.select(&triple);
-            if matches!(selection, Selection::AxiomRoot)
-                && RedundantType::is_redundant(self.graph, self.limits, &triple).await?
-            {
-                selection = Selection::Consumed;
+            let selection = role.select(&triple);
+            let redundant = matches!(selection, Selection::AxiomRoot)
+                && RedundantType::is_redundant(self.graph, self.limits, &triple).await?;
+            // Consumed by the type it accompanies (Mapping Table 6), or
+            // removed with the header (Table 5).
+            if redundant || matches!(selection, Selection::Dropped) {
+                self.graph
+                    .consume_scanned()
+                    .await
+                    .map_err(ReadError::Access)?;
+                continue;
             }
+            if matches!(selection, Selection::Consumed) {
+                continue;
+            }
+            self.graph.begin_consumption();
             let outcome = match selection {
-                Selection::Consumed => continue,
+                Selection::Consumed | Selection::Dropped => unreachable!("skipped above"),
                 Selection::OntologyRoot => self.ontology(&triple).await,
                 Selection::HeaderRoot => match self.decoder(&triple)?.header_triple().await {
-                    Ok(None) => continue,
+                    Ok(None) => {
+                        self.consume(true).await?;
+                        continue;
+                    }
                     Ok(Some(item)) => Ok(item),
                     Err(error) => Err(error),
                 },
                 Selection::AxiomRoot => {
                     let axiom = self.decoder(&triple)?.graph_axiom().await;
+                    self.consume(!matches!(axiom, Err(ReadError::Access(_))))
+                        .await?;
                     if axiom.is_ok()
                         && let Some(added) =
                             AddedDeclaration::of(self.graph, self.limits, &triple).await?
@@ -156,6 +182,10 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                     axiom.map(|axiom| DocumentItem::Axiom(Box::new(axiom)))
                 }
             };
+            if !matches!(selection, Selection::AxiomRoot) {
+                self.consume(!matches!(outcome, Err(ReadError::Access(_))))
+                    .await?;
+            }
             return match outcome {
                 Ok(item) => Ok(Some(DocumentEntry {
                     root: triple,
@@ -175,7 +205,13 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
 
     /// The end of the scan: Mapping §3.1.2 requires exactly one ontology
     /// header, so a document without one ends with a typed refusal, once.
-    fn ended(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+    async fn ended(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+        if let Some(leftover) = self.leftover().await? {
+            return Ok(Some(DocumentEntry {
+                root: leftover,
+                outcome: Err(MappingError::Unconsumed),
+            }));
+        }
         if self.ontology.is_none() && !self.refused_headerless {
             self.refused_headerless = true;
             return Err(MappingError::MissingOntologyHeader.into());

@@ -24,4 +24,7 @@ pub enum IndexedReadError<E> {
         /// The caller's bound.
         limit: usize,
     },
+    /// Keeping or reading the consumed marks failed.
+    #[error("consumed marks failed")]
+    Marks(#[source] crate::index::MarksError),
 }

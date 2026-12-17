@@ -1,21 +1,26 @@
 //! Opens a sealed run file and serves ordered ranges from it.
 use std::cmp::Ordering;
 use std::io::SeekFrom;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
 use async_fs_io::AsyncFile;
 use futures_core::Stream;
-use futures_util::stream;
+use futures_util::{TryStreamExt, stream};
 
 use super::cursor::RecordCursor;
-use super::format::{FOOTER_LEN, Footer, HEADER_LEN, IndexFormatVersion};
+use super::format::{FOOTER_LEN, Footer, HEADER_LEN, IndexFormatVersion, SPARSE_STRIDE};
 use crate::index::{GovernedIndexError, IndexKey};
 
 /// An ordered stream of keys read from a run file.
 pub(crate) type KeyStream =
     Pin<Box<dyn Stream<Item = Result<IndexKey, GovernedIndexError>> + Send>>;
+
+/// An ordered stream of keys with their record ordinals.
+pub(crate) type NumberedKeyStream =
+    Pin<Box<dyn Stream<Item = Result<(u64, IndexKey), GovernedIndexError>> + Send>>;
 
 /// A sealed run file with its sparse index loaded.
 #[derive(Debug)]
@@ -103,17 +108,28 @@ impl RunFile {
         &self,
         order: Arc<dyn Fn(&IndexKey) -> Ordering + Send + Sync>,
     ) -> KeyStream {
-        let start = self.start(order.as_ref());
+        Box::pin(self.numbered(order).map_ok(|(_, key)| key))
+    }
+
+    /// [`Self::range`] with each record's ordinal: its position among all
+    /// records. A sample is stored every `SPARSE_STRIDE` records, so a seek
+    /// starting at sample `k` starts counting at `k * SPARSE_STRIDE`.
+    pub(crate) fn numbered(
+        &self,
+        order: Arc<dyn Fn(&IndexKey) -> Ordering + Send + Sync>,
+    ) -> NumberedKeyStream {
+        let (start, first) = self.start(order.as_ref());
         let state = (
             None::<RecordCursor>,
             self.path.clone(),
             start,
             self.footer.records_end,
             order,
+            first,
         );
         Box::pin(stream::try_unfold(
             state,
-            |(cursor, path, start, end, order)| async move {
+            |(cursor, path, start, end, order, mut ordinal)| async move {
                 let mut cursor = match cursor {
                     Some(cursor) => cursor,
                     None => RecordCursor::open(&path, start, end).await?,
@@ -122,10 +138,13 @@ impl RunFile {
                     let Some(key) = cursor.next().await? else {
                         return Ok(None);
                     };
+                    let at = ordinal;
+                    ordinal += 1;
                     match order(&key) {
                         Ordering::Less => {}
                         Ordering::Equal => {
-                            return Ok(Some((key, (Some(cursor), path, start, end, order))));
+                            let state = (Some(cursor), path, start, end, order, ordinal);
+                            return Ok(Some(((at, key), state)));
                         }
                         Ordering::Greater => return Ok(None),
                     }
@@ -134,11 +153,58 @@ impl RunFile {
         ))
     }
 
-    /// Offset of the last sample sorting before the range, or the first record.
-    fn start(&self, order: &(dyn Fn(&IndexKey) -> Ordering + Send + Sync)) -> u64 {
+    /// The ordinals of the contiguous records for which `order` is
+    /// `Equal`; `order` must be monotone over the sort order.
+    pub(crate) async fn ordinals(
+        &self,
+        order: impl Fn(&IndexKey) -> Ordering + Send + Sync + Clone + 'static,
+    ) -> Result<Range<u64>, GovernedIndexError> {
+        let within = order.clone();
+        let Some((start, _)) = self.numbered(Arc::new(within)).try_next().await? else {
+            return Ok(0..0);
+        };
+        let past = move |key: &IndexKey| match order(key) {
+            Ordering::Greater => Ordering::Equal,
+            _ => Ordering::Less,
+        };
+        let end = self.numbered(Arc::new(past)).try_next().await?;
+        Ok(start..end.map_or(self.records(), |(end, _)| end))
+    }
+
+    /// The record at `ordinal`: a seek to the sample before it, then at
+    /// most `SPARSE_STRIDE` records forward.
+    pub(crate) async fn key_at(
+        &self,
+        ordinal: u64,
+    ) -> Result<Option<IndexKey>, GovernedIndexError> {
+        if ordinal >= self.records() {
+            return Ok(None);
+        }
+        // Sample `k` is stored at record `k * SPARSE_STRIDE`.
+        let last = self.samples.len().checked_sub(1);
+        let sample = usize::try_from(ordinal / SPARSE_STRIDE)
+            .ok()
+            .zip(last)
+            .map(|(sample, last)| sample.min(last));
+        let (offset, mut at) = sample.map_or((HEADER_LEN, 0), |sample| {
+            (self.samples[sample].0, sample as u64 * SPARSE_STRIDE)
+        });
+        let mut cursor = RecordCursor::open(&self.path, offset, self.footer.records_end).await?;
+        while let Some(key) = cursor.next().await? {
+            if at == ordinal {
+                return Ok(Some(key));
+            }
+            at += 1;
+        }
+        Ok(None)
+    }
+
+    /// Offset and ordinal of the last sample sorting before the range, or
+    /// of the first record.
+    fn start(&self, order: &(dyn Fn(&IndexKey) -> Ordering + Send + Sync)) -> (u64, u64) {
         let after = self.samples.partition_point(|(_, key)| order(key).is_lt());
-        after
-            .checked_sub(1)
-            .map_or(HEADER_LEN, |at| self.samples[at].0)
+        after.checked_sub(1).map_or((HEADER_LEN, 0), |at| {
+            (self.samples[at].0, at as u64 * SPARSE_STRIDE)
+        })
     }
 }

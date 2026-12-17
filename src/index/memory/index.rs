@@ -8,7 +8,10 @@ use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
 use super::persist::{ImageReader, ImageWriter};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
-use crate::index::{EdgeClass, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
+use crate::index::{
+    EdgeClass, EntryOrdinal, GraphScope, IndexCodecError, IndexEntry, IndexKey, PhaseRank,
+    QuadIndex,
+};
 
 /// A sealed, sorted, deduplicated in-memory index.
 ///
@@ -77,6 +80,31 @@ impl MemoryQuadIndex {
         &self.terms
     }
 
+    /// The entry at `position` of the key order.
+    fn entry_at(&self, position: usize) -> IndexEntry {
+        self.terms
+            .entry(&self.keys[position])
+            .at(EntryOrdinal::new(position as u64))
+    }
+
+    /// The position of `key`, a reference into this index's keys.
+    pub(super) fn position_of(&self, key: &CompactKey) -> usize {
+        let offset = std::ptr::from_ref(key) as usize - self.keys.as_ptr() as usize;
+        let position = offset / std::mem::size_of::<CompactKey>();
+        debug_assert!(
+            std::ptr::eq(&self.keys[position], key),
+            "key of another index"
+        );
+        position
+    }
+
+    /// The positions `order` places in its equal range.
+    fn positions(&self, order: impl Fn(&CompactKey) -> Ordering) -> std::ops::Range<usize> {
+        let start = self.keys.partition_point(|key| order(key).is_lt());
+        let length = self.keys[start..].partition_point(|key| order(key).is_eq());
+        start..start + length
+    }
+
     /// The keys `order` places in its equal range.
     fn slice(&self, order: impl Fn(&CompactKey) -> Ordering) -> &[CompactKey] {
         let start = self.keys.partition_point(|key| order(key).is_lt());
@@ -89,6 +117,29 @@ impl QuadIndex for MemoryQuadIndex {
     type Error = IndexCodecError;
     type Graphs<'a> = MemoryGraphs<'a>;
     type Entries<'a> = MemoryEntries<'a>;
+
+    fn entry_count(&self) -> u64 {
+        self.keys.len() as u64
+    }
+
+    async fn ordinals(&self, graph: &GraphName) -> Result<std::ops::Range<u64>, Self::Error> {
+        let positions = match self.terms.graph(graph) {
+            Some(graph) => self.positions(|key| key.graph.cmp(&graph)),
+            None => 0..0,
+        };
+        Ok(positions.start as u64..positions.end as u64)
+    }
+
+    async fn entry_at(&self, ordinal: EntryOrdinal) -> Result<Option<IndexEntry>, Self::Error> {
+        Ok(usize::try_from(ordinal.get())
+            .ok()
+            .filter(|position| *position < self.keys.len())
+            .map(|position| self.entry_at(position)))
+    }
+
+    fn spill_directory(&self) -> Option<&std::path::Path> {
+        None
+    }
 
     async fn graphs(&self) -> Result<Self::Graphs<'_>, Self::Error> {
         Ok(MemoryGraphs::new(self, &self.keys))
