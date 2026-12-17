@@ -1,5 +1,6 @@
 //! Rooted, graph-scoped reverse mapping with explicit object-property typing.
 mod annotations;
+mod constructor;
 mod data_range;
 mod decoder;
 mod expression;
@@ -10,6 +11,7 @@ mod read;
 mod relations;
 mod rows;
 
+pub(crate) use constructor::ClassConstructor;
 pub(crate) use decoder::Decoder;
 use properties::object_property_schema;
 pub use read::read_axiom;

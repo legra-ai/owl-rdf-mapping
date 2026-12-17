@@ -3,75 +3,11 @@ use super::{Decoder, allowed, nonnegative_integer, one, optional};
 use crate::DeclarationLookup;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
-use crate::{MappingError, RdfRead, ReadError};
+use crate::{MappingError, RdfRead};
 use owl_structural_model::{ClassExpression, DataRange, ObjectPropertyExpression, VocabularyTerm};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term};
 
 impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
-    pub(super) async fn class_constructor(
-        &mut self,
-        rows: &[Triple],
-        depth: usize,
-        path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error>> {
-        allowed(
-            rows,
-            &[
-                (RDF, "type"),
-                (OWL, "intersectionOf"),
-                (OWL, "unionOf"),
-                (OWL, "complementOf"),
-                (OWL, "oneOf"),
-            ],
-        )?;
-        let intersection = optional(rows, OWL, "intersectionOf")?;
-        let union = optional(rows, OWL, "unionOf")?;
-        let complement = optional(rows, OWL, "complementOf")?;
-        let enumeration = optional(rows, OWL, "oneOf")?;
-        match (intersection, union, complement, enumeration) {
-            (Some(list), None, None, None) | (None, Some(list), None, None) => {
-                let mut members = self.class_list(list, depth + 1, path).await?;
-                let (build, empty): (fn(_) -> _, _) = if intersection.is_some() {
-                    (ClassExpression::object_intersection_of, "Thing")
-                } else {
-                    (ClassExpression::object_union_of, "Nothing")
-                };
-                // Table 15 (OWL 1 DL compatibility): an empty intersection is
-                // owl:Thing, an empty union owl:Nothing, and a one-element
-                // list is its operand.
-                match members.len() {
-                    0 => Ok(ClassExpression::named(iri(OWL, empty))),
-                    1 => Ok(members.remove(0)),
-                    _ => build(members).map_err(|_| {
-                        MappingError::Malformed("class list requires at least two operands").into()
-                    }),
-                }
-            }
-            (None, None, Some(inner), None) => Ok(ClassExpression::object_complement_of(
-                self.expression(inner.clone(), depth + 1, path).await?,
-            )),
-            (None, None, None, Some(list)) => {
-                let mut tail = list.clone();
-                // bounded: each list cell and its member are charged to the node budget.
-                let mut visited = Vec::new();
-                let mut members = Vec::new();
-                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                    self.budget.node(depth + 1)?;
-                    members.push(crate::assertions::individual(&member)?);
-                }
-                if members.is_empty() {
-                    // Table 15 (OWL 1 DL compatibility): an empty enumeration is owl:Nothing.
-                    return Ok(ClassExpression::named(iri(OWL, "Nothing")));
-                }
-                ClassExpression::object_one_of(members).map_err(|_| {
-                    MappingError::Malformed("object enumeration requires at least one individual")
-                        .into()
-                })
-            }
-            _ => Err(MappingError::Malformed("exactly one class constructor required").into()),
-        }
-    }
-
     pub(crate) fn expression<'a>(
         &'a mut self,
         value: Term,

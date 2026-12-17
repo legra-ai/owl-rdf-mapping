@@ -43,7 +43,12 @@ impl Fixture {
 
     /// Every entry of the document, as the reader streams it.
     pub fn entries(&self) -> Vec<(Triple, Result<DocumentItem, MappingError>)> {
-        let graph = Graph::new(self.triples());
+        Self::read(self.triples())
+    }
+
+    /// Every entry of the document graph made of `triples`.
+    pub fn read(triples: Vec<Triple>) -> Vec<(Triple, Result<DocumentItem, MappingError>)> {
+        let graph = Graph::new(triples);
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
         let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
