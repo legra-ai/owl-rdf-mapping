@@ -3,6 +3,7 @@ mod annotations;
 mod constructor;
 mod data_range;
 mod decoder;
+mod enumeration;
 mod expression;
 mod header;
 mod lists;
