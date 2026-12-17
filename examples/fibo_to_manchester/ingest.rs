@@ -8,7 +8,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owl_rdf_mapping::cache::{CacheBudget, CacheOutcome, IndexCache, InputFingerprint};
+use owl_rdf_mapping::cache::{
+    CacheBudget, CacheOutcome, DocumentEntry, IndexCache, InputFingerprint,
+};
 use owl_rdf_mapping::index::{
     GovernedQuadIndexWriter, GraphScope, MemoryQuadIndex, MemoryQuadIndexWriter, QuadIndexWriter,
     ResidencyLimit, SealedQuadIndex,
@@ -60,61 +62,67 @@ impl Ingest {
 
     /// The document's declaration table, collected by one parse on a miss,
     /// and the document with its cache fingerprint. That parse also builds
-    /// the in-memory index of a document that fits and publishes its image,
-    /// so pass 2 does not parse it again.
+    /// the in-memory index of a document that fits and publishes its image
+    /// in the same cache entry, so pass 2 does not parse it again.
     pub async fn declarations(
         &self,
         document: Document,
     ) -> Result<(VocabularyTable, CacheOutcome, Fingerprinted), RunError> {
+        let failed = |error: &dyn std::fmt::Display| RunError::Vocabulary {
+            path: document.path().to_owned(),
+            message: error.to_string(),
+        };
         let input = InputFingerprint::of(document.path())
             .await
-            .map_err(|error| RunError::Vocabulary {
-                path: document.path().to_owned(),
-                message: error.to_string(),
-            })?;
-        let (table, outcome) = self
-            .cache
-            .vocabulary(&input, || self.collect(&document, &input))
-            .await
-            .map_err(|error| RunError::Vocabulary {
-                path: document.path().to_owned(),
-                message: error.to_string(),
-            })?;
+            .map_err(|error| failed(&error))?;
+        let (table, outcome) = if document.size() > IN_MEMORY_DOCUMENT_BYTES {
+            self.cache
+                .vocabulary(&input, || Self::observe(&document))
+                .await
+                .map_err(|error| failed(&error))?
+        } else {
+            self.cache
+                .document_declarations(&input, || Self::collect(&document))
+                .await
+                .map_err(|error| failed(&error))?
+        };
         Ok((table, outcome, document.fingerprinted(input)))
     }
 
-    async fn collect(
-        &self,
-        document: &Document,
-        input: &InputFingerprint,
-    ) -> Result<VocabularyTable, RunError> {
+    /// The declarations of a document too large to index in memory.
+    async fn observe(document: &Document) -> Result<VocabularyTable, RunError> {
         let mut table = VocabularyTable::new();
         let mut source = TripleSource::open(document).await?;
-        if document.size() > IN_MEMORY_DOCUMENT_BYTES {
-            while let Some(triple) = source.next().await? {
-                table.observe(&triple);
-            }
-            return Ok(table);
+        while let Some(triple) = source.next().await? {
+            table.observe(&triple);
         }
+        Ok(table)
+    }
+
+    /// The declarations of a document and its index image. Pass 2 loads the
+    /// index from its image, so only the image is built.
+    async fn collect(document: &Document) -> Result<DocumentEntry, RunError> {
+        let (table, writer) = Self::parse(document).await?;
+        let image = writer
+            .into_image()
+            .map_err(|source| document.memory_index_failed(source))?;
+        Ok(DocumentEntry::new(table, image))
+    }
+
+    /// Parse `document` into its declarations and an unsealed index.
+    async fn parse(
+        document: &Document,
+    ) -> Result<(VocabularyTable, MemoryQuadIndexWriter), RunError> {
+        let mut table = VocabularyTable::new();
         let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
+        let mut source = TripleSource::open(document).await?;
         while let Some(triple) = source.next().await? {
             table.observe(&triple);
             writer
                 .push(Quad::new(triple, GraphName::Default))
                 .map_err(|source| document.memory_index_failed(source))?;
         }
-        // Pass 2 loads the index from its image, so only the image is built.
-        let image = writer
-            .into_image()
-            .map_err(|source| document.memory_index_failed(source))?;
-        self.cache
-            .publish_memory_image(input, image)
-            .await
-            .map_err(|error| RunError::Vocabulary {
-                path: document.path().to_owned(),
-                message: error.to_string(),
-            })?;
-        Ok(table)
+        Ok((table, writer))
     }
 
     /// The document's index: in memory when it fits, otherwise its cached
@@ -142,25 +150,18 @@ impl Ingest {
         input: &InputFingerprint,
     ) -> Result<(MemoryQuadIndex, CacheOutcome), RunError> {
         self.cache
-            .memory_index(input, || Self::parse_into_memory(document))
+            .document_index(input, || async {
+                let (table, writer) = Self::parse(document).await?;
+                let index = writer
+                    .finish()
+                    .map_err(|source| document.memory_index_failed(source))?;
+                Ok::<_, RunError>((index, table))
+            })
             .await
             .map_err(|source| RunError::MemoryCache {
                 path: document.path().to_owned(),
                 source: Box::new(source),
             })
-    }
-
-    async fn parse_into_memory(document: &Document) -> Result<MemoryQuadIndex, RunError> {
-        let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
-        let mut source = TripleSource::open(document).await?;
-        while let Some(triple) = source.next().await? {
-            writer
-                .push(Quad::new(triple, GraphName::Default))
-                .map_err(|source| document.memory_index_failed(source))?;
-        }
-        writer
-            .finish()
-            .map_err(|source| document.memory_index_failed(source))
     }
 
     async fn sealed(

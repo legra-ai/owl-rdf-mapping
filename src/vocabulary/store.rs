@@ -31,7 +31,7 @@ impl VocabularyTable {
         Ok(stored)
     }
 
-    fn image(&self) -> Result<Vec<u8>, VocabularyError> {
+    pub(crate) fn image(&self) -> Result<Vec<u8>, VocabularyError> {
         let mut image = DigestWriter::new();
         image.write(&MAGIC);
         image.write(&(self.len() as u64).to_le_bytes());
@@ -70,7 +70,7 @@ impl VocabularyTable {
 
     /// Read a table from its checked image. The digest vouches for every
     /// stored IRI, so each is kept as text without parsing it again.
-    fn from_image(image: &[u8]) -> Result<Self, VocabularyError> {
+    pub(crate) fn from_image(image: &[u8]) -> Result<Self, VocabularyError> {
         let mut image = DigestReader::open(image)?;
         if image.array::<8>()? != MAGIC {
             return Err(VocabularyError::Corrupt("not a vocabulary table"));
