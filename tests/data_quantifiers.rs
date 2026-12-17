@@ -51,7 +51,7 @@ fn singleton_data_existential_uses_on_property_and_named_datatype() {
     rows.push(declaration("urn:p", "DatatypeProperty"));
     assert!(matches!(
         read(&output.root, rows.clone()),
-        Err(ReadError::Mapping(MappingError::Malformed(_)))
+        Err(ReadError::Mapping(MappingError::DatatypeTyping(datatype))) if datatype == "urn:datatype"
     ));
     rows.push(triple(
         Subject::Iri(iri("urn:datatype")),
@@ -63,7 +63,7 @@ fn singleton_data_existential_uses_on_property_and_named_datatype() {
     rows.push(declaration("urn:datatype", "Class"));
     assert!(matches!(
         read(&output.root, rows),
-        Err(ReadError::Mapping(MappingError::Malformed(_)))
+        Err(ReadError::Mapping(MappingError::DatatypeTyping(datatype))) if datatype == "urn:datatype"
     ));
 }
 

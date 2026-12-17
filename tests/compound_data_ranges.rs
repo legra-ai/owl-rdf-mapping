@@ -216,6 +216,6 @@ fn datatype_definition_round_trips_with_its_named_head_and_annotations() {
             &limits,
             &cancellation
         )),
-        Err(ReadError::Mapping(MappingError::Malformed(_)))
+        Err(ReadError::Mapping(MappingError::DatatypeTyping(datatype))) if datatype == "urn:defined"
     ));
 }

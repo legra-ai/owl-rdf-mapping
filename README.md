@@ -42,8 +42,10 @@ Data property ranges accept named datatypes, intersections, unions, complements,
 literal enumerations and facet restrictions. The same data-range mapper serves
 data quantifiers and datatype definitions. A datatype definition uses
 `owl:equivalentClass` with a named datatype head. Reverse mapping checks the
-head and range in the selected graph. Class equivalence axioms remain outside
-the supported mapping slice. Object properties can be named or inverse expressions. Reverse
+head and range in the selected graph. Reverse mapping reads any other
+`owl:equivalentClass` triple as a binary `EquivalentClasses` axiom over two
+supported class expressions (Mapping Table 16). Forward mapping of class
+equivalence remains outside the supported slice. Object properties can be named or inverse expressions. Reverse
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
@@ -55,7 +57,11 @@ and ranges preserve the target IRI without class or datatype interpretation.
 Standalone annotation assertions map IRI and anonymous-individual subjects,
 with IRI, literal, or anonymous-individual values and connected axiom annotations.
 The reader requires exclusive graph-local annotation-property typing, just as it
-requires explicit typing for object and data property assertions. The caller
+requires explicit typing for object and data property assertions. The built-in
+annotation properties `rdfs:label`, `rdfs:comment`, `rdfs:seeAlso`,
+`rdfs:isDefinedBy`, `owl:deprecated`, `owl:versionInfo`, `owl:priorVersion`,
+`owl:backwardCompatibleWith` and `owl:incompatibleWith` are implicitly declared
+in every ontology and never need a declaration. The caller
 selects a standalone axiom root rather than a triple belonging to an ontology
 header or structural descriptor.
 Axiom annotations and recursively annotated annotations use the standard
@@ -163,7 +169,9 @@ provide the separate declaration context when reading its output.
 Positive assertions use explicit context rather than guessing from the RDF
 object position. Named assertion classes require an unconflicted `owl:Class`
 declaration, except the built-in `owl:Thing` and `owl:Nothing`; datatype conflicts
-are refused. A supported blank restriction node can be a class assertion target.
+are refused with `MappingError::ClassTyping`, which names the class. A data
+range naming an undeclared or class-typed datatype is refused with
+`MappingError::DatatypeTyping`. A supported blank restriction node can be a class assertion target.
 Object/data assertion predicates require exclusive `owl:ObjectProperty` or
 `owl:DatatypeProperty` typing, respectively, without annotation-property conflicts.
 Object assertions require named resource endpoints; data assertions require a
@@ -192,7 +200,10 @@ assertion predicates that coincide with the main structural dispatch predicates
 mapper does not invent declaration context for assertions.
 
 Structural nodes are checked for missing, multiple distinct or unsupported
-predicates. Recursive paths detect cycles; repeated expansion of a shared DAG
+predicates. Two distinct values for a predicate that a pattern allows once
+match no unique structure and are refused with `MappingError::Ambiguous`, which
+names the predicate. The `owl:AllDifferent` and `owl:AllDisjointProperties`
+axiom forms are refused as unsupported rather than read as class assertions. Recursive paths detect cycles; repeated expansion of a shared DAG
 is charged to the same budgets. RDF lists must terminate at `rdf:nil` and
 property chains must contain at least two positions. Identical duplicate RDF
 rows are not distinct-value ambiguity, but their processing still consumes work.

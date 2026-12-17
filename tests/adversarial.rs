@@ -238,9 +238,8 @@ fn cyclic_chain_and_distinct_rest_alternatives_are_rejected() {
             &Limits::default(),
             &CancellationToken::default()
         )),
-        Err(ReadError::Mapping(MappingError::Malformed(
-            "multiple distinct values"
-        )))
+        Err(ReadError::Mapping(MappingError::Ambiguous(predicate)))
+            if predicate == "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest"
     ));
 }
 #[test]

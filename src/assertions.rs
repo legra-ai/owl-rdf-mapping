@@ -32,6 +32,8 @@ pub(crate) fn ambiguous_class(value: &Iri<String>) -> bool {
             "Ontology",
             "NegativePropertyAssertion",
             "AllDisjointClasses",
+            "AllDisjointProperties",
+            "AllDifferent",
         ]
         .iter()
         .any(|v| value == &iri(OWL, v))
@@ -249,6 +251,9 @@ impl<R: RdfRead> Decoder<'_, R> {
         &mut self,
         property: &Iri<String>,
     ) -> Result<PropertyKind, ReadError<R::Error>> {
+        if crate::reserved::BuiltinAnnotationProperty::contains(property) {
+            return Ok(PropertyKind::Annotation);
+        }
         let types = self
             .rows(Pattern {
                 subject: Some(Subject::Iri(property.clone())),
@@ -296,10 +301,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 .iter()
                 .any(|t| t.object() == &Term::Iri(iri(OWL, "Class")));
         if !class || datatype {
-            return Err(MappingError::Malformed(
-                "class assertion requires unconflicted class declaration",
-            )
-            .into());
+            return Err(MappingError::ClassTyping(value.to_string()).into());
         }
         Ok(())
     }

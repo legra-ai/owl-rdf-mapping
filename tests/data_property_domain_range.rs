@@ -101,7 +101,7 @@ fn reverse_data_range_refuses_missing_and_conflicting_datatype_typing() {
         rows.extend(extra);
         assert!(matches!(
             run(read_axiom(&root, &Graph::new(rows), &limits, &cancel)),
-            Err(ReadError::Mapping(MappingError::Malformed(_)))
+            Err(ReadError::Mapping(MappingError::DatatypeTyping(datatype))) if datatype == "urn:unknown"
         ));
     }
 }

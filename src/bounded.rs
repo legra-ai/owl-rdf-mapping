@@ -97,6 +97,18 @@ pub enum MappingError {
     Cycle,
     #[error("object property declaration required or conflicting: {0}")]
     PropertyTyping(String),
+    /// A class assertion names a class that is not declared as a class, or is
+    /// also declared as a datatype (Mapping §3.2.4, `CE(x)` for an IRI `x`).
+    #[error("class declaration required or conflicting: {0}")]
+    ClassTyping(String),
+    /// A data range names a datatype that is not declared as a datatype, or
+    /// is also declared as a class (Mapping §3.2.3, `DR(x)` for an IRI `x`).
+    #[error("datatype declaration required or conflicting: {0}")]
+    DatatypeTyping(String),
+    /// A structural node carries two distinct values for a predicate that
+    /// its mapping pattern allows once; no unique structure matches.
+    #[error("ambiguous RDF mapping: multiple distinct values for {0}")]
+    Ambiguous(String),
 }
 /// Backend errors retain their original type.
 #[derive(Debug, thiserror::Error)]
