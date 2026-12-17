@@ -15,12 +15,13 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         property: &Iri<String>,
     ) -> Result<(), ReadError<R::Error>> {
         if matches!(
-            self.property_kind(property).await?,
+            self.property_kind(property, crate::ExpectedProperty::Object)
+                .await?,
             crate::assertions::PropertyKind::Object
         ) {
             Ok(())
         } else {
-            Err(MappingError::PropertyTyping(property.to_string()).into())
+            Err(MappingError::property_typing(crate::ExpectedProperty::Object, property).into())
         }
     }
     pub(super) async fn simple_subproperty(&mut self) -> Result<Axiom, ReadError<R::Error>> {
@@ -39,9 +40,11 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             return Err(MappingError::Unsupported("subproperty requires named operands").into());
         };
         self.budget.node(1)?;
-        let sub_kind = self.property_kind(sub).await?;
+        let sub_kind = self
+            .property_kind(sub, crate::ExpectedProperty::Any)
+            .await?;
         self.budget.node(1)?;
-        let super_kind = self.property_kind(sup).await?;
+        let super_kind = self.property_kind(sup, sub_kind.expected()).await?;
         match (sub_kind, super_kind) {
             (PropertyKind::Object, PropertyKind::Object) => Ok(Axiom::sub_object_property_of(
                 SubObjectPropertyExpression::Property(ObjectPropertyExpression::named(sub.clone())),
@@ -59,7 +62,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     annotations: Default::default(),
                 })
             }
-            _ => Err(MappingError::PropertyTyping(sup.to_string()).into()),
+            _ => Err(MappingError::property_typing(sub_kind.expected(), sup).into()),
         }
     }
 
@@ -71,7 +74,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     ) -> Result<Axiom, ReadError<R::Error>> {
         use crate::assertions::PropertyKind;
         self.budget.node(1)?;
-        let kind = self.property_kind(property).await?;
+        let kind = self
+            .property_kind(property, crate::ExpectedProperty::Any)
+            .await?;
         if matches!(kind, PropertyKind::Data) && !is_domain {
             let range = self.data_range(target, 1, &mut Vec::new()).await?;
             return Ok(Axiom::DataPropertyRange {

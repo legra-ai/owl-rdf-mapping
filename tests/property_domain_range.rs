@@ -154,7 +154,10 @@ fn refuses_wrong_property_typing_and_datatype_classes() {
         ))
         .unwrap_err();
         assert!(
-            matches!(error, ReadError::Mapping(MappingError::PropertyTyping(_))),
+            matches!(
+                error,
+                ReadError::Mapping(MappingError::PropertyTyping { .. })
+            ),
             "{error:?}"
         );
     }
@@ -248,7 +251,7 @@ fn inverse_object_property_schema_round_trips_the_operand_and_annotations() {
         rows.push(declaration("urn:property", "DatatypeProperty"));
         assert!(matches!(
             run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:property"
+            Err(ReadError::Mapping(MappingError::PropertyTyping { property, .. })) if property == "urn:property"
         ));
     }
 }

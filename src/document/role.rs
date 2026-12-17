@@ -11,6 +11,10 @@ const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 pub(super) enum Role {
     /// The subject of `rdf:type owl:Ontology`.
     Ontology,
+    /// An ontology another ontology names through an ontology property
+    /// (Mapping §3.1.2 Table 4): not a header. Table 5 removes its
+    /// `rdf:type owl:Ontology` triple; its other triples are axioms.
+    ReferencedOntology,
     /// An `owl:Axiom`/`owl:Annotation` reification descriptor.
     Descriptor,
     /// The blank node of an n-ary axiom form, with its type.
@@ -79,6 +83,8 @@ impl Role {
         match self {
             Self::Ontology if typed(OWL, "Ontology") => Selection::OntologyRoot,
             Self::Ontology => Selection::HeaderRoot,
+            Self::ReferencedOntology if typed(OWL, "Ontology") => Selection::Consumed,
+            Self::ReferencedOntology => Selection::AxiomRoot,
             Self::Descriptor => Selection::Consumed,
             Self::NaryAxiom(kind)
                 if triple.predicate() == name(RDF, "type")

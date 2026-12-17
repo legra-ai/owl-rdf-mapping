@@ -80,4 +80,9 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
         let entries = EntrySource::Stream(entries.map_err(IndexedReadError::Index)?);
         Ok(IndexedCursor::new(entries, filter, max_term_bytes))
     }
+
+    /// The full scan streams every ontology group first.
+    fn scans_ontologies_first(&self) -> bool {
+        true
+    }
 }

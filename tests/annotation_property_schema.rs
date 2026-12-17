@@ -73,7 +73,7 @@ fn annotation_property_schema_round_trips_with_axiom_annotations() {
         rows.push(declaration("urn:annotation", "ObjectProperty"));
         assert!(matches!(
             run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:annotation"
+            Err(ReadError::Mapping(MappingError::PropertyTyping { property, .. })) if property == "urn:annotation"
         ));
     }
 }

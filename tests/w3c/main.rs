@@ -12,4 +12,5 @@ mod property_typing;
 mod table14;
 mod table15;
 mod table18;
+mod table4;
 mod table5;

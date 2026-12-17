@@ -236,10 +236,15 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 );
             };
             if !matches!(
-                self.property_kind(&property).await?,
+                self.property_kind(&property, crate::ExpectedProperty::Data)
+                    .await?,
                 crate::assertions::PropertyKind::Data
             ) {
-                return Err(MappingError::PropertyTyping(property.to_string()).into());
+                return Err(MappingError::property_typing(
+                    crate::ExpectedProperty::Data,
+                    &property,
+                )
+                .into());
             }
             properties.push(property);
         }

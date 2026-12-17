@@ -90,7 +90,7 @@ fn refuses_mixed_and_ambiguous_property_typing() {
         rows.extend(declarations);
         assert!(matches!(
             run(read_axiom(&root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == offending_operand
+            Err(ReadError::Mapping(MappingError::PropertyTyping { property, .. })) if property == offending_operand
         ));
     }
 }
@@ -167,7 +167,7 @@ fn inverse_simple_subproperty_operands_preserve_order_and_annotations() {
         rows.push(declaration("urn:super", "DatatypeProperty"));
         assert!(matches!(
             run(read_axiom(&mapped.root, &Graph::new(rows), &owl_rdf_mapping::DocumentDeclarations, &limits, &cancel)),
-            Err(ReadError::Mapping(MappingError::PropertyTyping(property))) if property == "urn:super"
+            Err(ReadError::Mapping(MappingError::PropertyTyping { property, .. })) if property == "urn:super"
         ));
     }
 }

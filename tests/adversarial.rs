@@ -187,7 +187,7 @@ fn reverse_does_not_conflate_annotation_and_object_property() {
             &Limits::default(),
             &CancellationToken::default()
         )),
-        Err(ReadError::Mapping(MappingError::PropertyTyping(_)))
+        Err(ReadError::Mapping(MappingError::PropertyTyping { .. }))
     ));
 }
 #[test]

@@ -247,7 +247,7 @@ fn a_refused_root_does_not_end_the_document() {
     assert!(matches!(entries[0].1, Ok(DocumentItem::Ontology(_))));
     assert!(matches!(
         &entries[1].1,
-        Err(MappingError::PropertyTyping(property)) if property == "urn:undeclared"
+        Err(MappingError::PropertyTyping { property, .. }) if property == "urn:undeclared"
     ));
     assert!(matches!(entries[2].1, Ok(DocumentItem::Axiom(_))));
 }

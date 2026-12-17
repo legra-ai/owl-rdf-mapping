@@ -3,7 +3,7 @@ use crate::DeclarationLookup;
 use crate::decode::{Decoder, one, optional};
 use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, RDFS, iri};
-use crate::{MappingError, Pattern, RdfRead, ReadError};
+use crate::{ExpectedProperty, MappingError, Pattern, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, EntityKind, Individual,
@@ -129,10 +129,21 @@ pub(crate) fn negative_field(predicate: &Iri<String>) -> bool {
         .is_some_and(|name| NEGATIVE_FIELDS.contains(&name))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PropertyKind {
     Object,
     Data,
     Annotation,
+}
+impl PropertyKind {
+    /// This kind, as the expectation of a pattern that requires it.
+    pub(crate) const fn expected(self) -> ExpectedProperty {
+        match self {
+            Self::Object => ExpectedProperty::Object,
+            Self::Data => ExpectedProperty::Data,
+            Self::Annotation => ExpectedProperty::Annotation,
+        }
+    }
 }
 pub(crate) fn characteristic_type(value: &Iri<String>) -> Option<&str> {
     match value.as_str().strip_prefix(OWL)? {
@@ -202,8 +213,13 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     .into());
                 };
                 self.budget.node(2)?;
-                if !matches!(self.property_kind(property).await?, PropertyKind::Data) {
-                    return Err(MappingError::PropertyTyping(property.to_string()).into());
+                if !matches!(
+                    self.property_kind(property, ExpectedProperty::Data).await?,
+                    PropertyKind::Data
+                ) {
+                    return Err(
+                        MappingError::property_typing(ExpectedProperty::Data, property).into(),
+                    );
                 }
                 crate::preflight::check_literal(value)?;
                 Axiom::NegativeDataPropertyAssertion {
@@ -236,7 +252,12 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         class: &str,
     ) -> Result<Axiom, ReadError<R::Error>> {
         self.budget.node(1)?;
-        match self.property_kind(property).await? {
+        let expected = if class == "FunctionalProperty" {
+            ExpectedProperty::ObjectOrData
+        } else {
+            ExpectedProperty::Object
+        };
+        match self.property_kind(property, expected).await? {
             PropertyKind::Object => Ok(object_property_characteristic(
                 ObjectPropertyExpression::named(property.clone()),
                 class,
@@ -245,14 +266,18 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 Ok(Axiom::functional_data_property(property.clone()))
             }
             PropertyKind::Data | PropertyKind::Annotation => {
-                Err(MappingError::PropertyTyping(property.to_string()).into())
+                Err(MappingError::property_typing(expected, property).into())
             }
         }
     }
 
+    /// The declared kind of `property`; `expected` names the kinds the
+    /// calling pattern accepts, for the refusal when no single kind is
+    /// declared.
     pub(crate) async fn property_kind(
         &mut self,
         property: &Iri<String>,
+        expected: ExpectedProperty,
     ) -> Result<PropertyKind, ReadError<R::Error>> {
         if crate::reserved::BuiltinAnnotationProperty::contains(property) {
             return Ok(PropertyKind::Annotation);
@@ -267,7 +292,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             (true, false, false) => Ok(PropertyKind::Object),
             (false, true, false) => Ok(PropertyKind::Data),
             (false, false, true) => Ok(PropertyKind::Annotation),
-            _ => Err(MappingError::PropertyTyping(property.to_string()).into()),
+            _ => Err(MappingError::property_typing(expected, property).into()),
         }
     }
     async fn assertion_class(&mut self, value: &Iri<String>) -> Result<(), ReadError<R::Error>> {
@@ -302,7 +327,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 .await?;
             return Ok(Axiom::class_assertion(class, source));
         }
-        match self.property_kind(root.predicate()).await? {
+        match self
+            .property_kind(root.predicate(), ExpectedProperty::Any)
+            .await?
+        {
             PropertyKind::Object => {
                 let source = source_individual(root.subject());
                 let target = individual(root.object())?;

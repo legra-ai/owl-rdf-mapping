@@ -110,6 +110,14 @@ pub trait RdfRead: Sync {
         pattern: Pattern<'_>,
         max_term_bytes: usize,
     ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
+
+    /// Whether the empty pattern streams the complete group of every
+    /// `rdf:type owl:Ontology` subject before any other triple. The reverse
+    /// mapping then judges the ontology header (Mapping §3.1.2, Table 4)
+    /// from that prefix instead of a second scan of the whole graph.
+    fn scans_ontologies_first(&self) -> bool {
+        false
+    }
 }
 /// Awaited output provides backpressure, without buffering an ontology.
 pub trait TripleSink: Send {
@@ -133,8 +141,16 @@ pub enum MappingError {
     /// not an OWL 2 ontology document.
     #[error("graph has no ontology header (no x rdf:type owl:Ontology)")]
     MissingOntologyHeader,
-    #[error("object property declaration required or conflicting: {0}")]
-    PropertyTyping(String),
+    /// A property is not declared as the kind its mapping pattern accepts,
+    /// or is declared as more than one kind (Mapping §3.2.4, `OPE(x)`,
+    /// `DPE(x)`, `AP(x)` for an IRI `x`).
+    #[error("{expected} declaration required or conflicting: {property}")]
+    PropertyTyping {
+        /// The property kinds the pattern accepts at this position.
+        expected: ExpectedProperty,
+        /// The property IRI.
+        property: String,
+    },
     /// A class assertion names a class that is not declared as a class, or is
     /// also declared as a datatype (Mapping §3.2.4, `CE(x)` for an IRI `x`).
     #[error("class declaration required or conflicting: {0}")]
@@ -147,6 +163,40 @@ pub enum MappingError {
     /// its mapping pattern allows once; no unique structure matches.
     #[error("ambiguous RDF mapping: multiple distinct values for {0}")]
     Ambiguous(String),
+}
+impl MappingError {
+    /// `property` is not declared as exactly one of the `expected` kinds.
+    pub fn property_typing(expected: ExpectedProperty, property: &Iri<String>) -> Self {
+        Self::PropertyTyping {
+            expected,
+            property: property.to_string(),
+        }
+    }
+}
+/// The property kinds a mapping pattern accepts at one position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExpectedProperty {
+    /// An object property (`OPE(x)`).
+    Object,
+    /// A data property (`DPE(x)`).
+    Data,
+    /// An annotation property (`AP(x)`).
+    Annotation,
+    /// An object or a data property, told apart by its declaration.
+    ObjectOrData,
+    /// A property of any kind, told apart by its declaration.
+    Any,
+}
+impl std::fmt::Display for ExpectedProperty {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Object => "object property",
+            Self::Data => "data property",
+            Self::Annotation => "annotation property",
+            Self::ObjectOrData => "object or data property",
+            Self::Any => "object, data or annotation property",
+        })
+    }
 }
 /// Backend errors retain their original type.
 #[derive(Debug, thiserror::Error)]
