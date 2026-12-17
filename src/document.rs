@@ -2,7 +2,7 @@
 use crate::bounded::Budget;
 use crate::decode::Decoder;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, iri, structural_predicate};
+use crate::encode::{OWL, RDF, RDFS, axiom_predicate, iri, structural_predicate};
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 use crate::{
@@ -87,21 +87,6 @@ impl Role {
         (OWL, "Axiom"),
         (OWL, "Annotation"),
     ];
-    /// Predicates whose triple is an axiom even on a structural subject.
-    const AXIOM_PREDICATES: [(&'static str, &'static str); 11] = [
-        (RDFS, "subClassOf"),
-        (OWL, "equivalentClass"),
-        (OWL, "disjointWith"),
-        (OWL, "disjointUnionOf"),
-        (RDFS, "subPropertyOf"),
-        (RDFS, "domain"),
-        (RDFS, "range"),
-        (OWL, "propertyChainAxiom"),
-        (OWL, "hasKey"),
-        (OWL, "equivalentProperty"),
-        (OWL, "propertyDisjointWith"),
-    ];
-
     /// The constraining facets of the OWL 2 datatype map (Structural
     /// Specification §4): XSD facets and `rdf:langRange`. A blank node
     /// carrying one is a facet descriptor of a datatype restriction.
@@ -128,12 +113,6 @@ impl Role {
         local.is_some_and(|local| FACETS.contains(&local))
     }
 
-    fn is_axiom_predicate(predicate: &Iri<String>) -> bool {
-        Self::AXIOM_PREDICATES
-            .iter()
-            .any(|(ns, local)| predicate == name(ns, local))
-    }
-
     /// Mapping §3: which triples start an item and which belong to the
     /// structure of another item's root.
     fn select(&self, triple: &Triple) -> Selection {
@@ -152,7 +131,7 @@ impl Role {
             }
             Self::NaryAxiom(_) => Selection::Consumed,
             Self::Structural
-                if Self::is_axiom_predicate(triple.predicate())
+                if axiom_predicate(triple.predicate())
                     || matches!(triple.object(), Term::Iri(kind)
                         if triple.predicate() == name(RDF, "type")
                             && crate::assertions::characteristic_type(kind).is_some()) =>
@@ -192,7 +171,7 @@ impl Evidence {
                     self.structural = true;
                 }
             }
-        } else if (structural_predicate(predicate) && !Role::is_axiom_predicate(predicate))
+        } else if (structural_predicate(predicate) && !axiom_predicate(predicate))
             || Role::is_facet(predicate)
         {
             self.structural = true;
