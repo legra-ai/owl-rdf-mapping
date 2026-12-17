@@ -86,12 +86,17 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// types. A declaration type is answered first by the caller's
     /// declaration lookup, which also covers declarations made outside the
     /// graph; the graph is queried only when the lookup does not hold it.
+    /// The built-in entities are implicitly declared (Structural
+    /// Specification §5.8, Table 5).
     pub(crate) async fn has_type(
         &mut self,
         entity: &Iri<String>,
         class: Iri<String>,
     ) -> Result<bool, ReadError<R::Error>> {
         if let Some(kind) = crate::assertions::declaration_kind(&class) {
+            if crate::reserved::BuiltinEntity::kind(entity) == Some(kind) {
+                return Ok(true);
+            }
             self.budget.query()?;
             let external = self
                 .declarations

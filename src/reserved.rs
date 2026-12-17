@@ -1,6 +1,7 @@
 //! Reserved vocabulary with an implicit OWL 2 declaration.
 use crate::encode::{OWL, RDFS};
 use iri_rfc3987::Iri;
+use owl_structural_model::{EntityKind, OwlDatatype, VocabularyTerm};
 
 /// The built-in annotation properties of OWL 2.
 ///
@@ -33,5 +34,44 @@ impl BuiltinAnnotationProperty {
                 .strip_prefix(namespace)
                 .is_some_and(|rest| rest == *local)
         })
+    }
+}
+
+/// The built-in entities of OWL 2 whose declarations are implicitly
+/// present in every ontology ([OWL 2 Structural Specification §5.8],
+/// Table 5): `owl:Thing`, `owl:Nothing`, the top and bottom object and data
+/// properties, `rdfs:Literal`, every datatype of the OWL 2 datatype map and
+/// every built-in annotation property.
+///
+/// [OWL 2 Structural Specification §5.8]: https://www.w3.org/TR/owl2-syntax/#Entity_Declarations_and_Typing
+pub(crate) struct BuiltinEntity;
+
+impl BuiltinEntity {
+    const NAMED: [(EntityKind, &'static str, &'static str); 7] = [
+        (EntityKind::Class, OWL, "Thing"),
+        (EntityKind::Class, OWL, "Nothing"),
+        (EntityKind::ObjectProperty, OWL, "topObjectProperty"),
+        (EntityKind::ObjectProperty, OWL, "bottomObjectProperty"),
+        (EntityKind::DataProperty, OWL, "topDataProperty"),
+        (EntityKind::DataProperty, OWL, "bottomDataProperty"),
+        (EntityKind::Datatype, RDFS, "Literal"),
+    ];
+
+    /// The kind of the implicit declaration of `iri`, if it is built in.
+    pub(crate) fn kind(iri: &Iri<String>) -> Option<EntityKind> {
+        if BuiltinAnnotationProperty::contains(iri) {
+            return Some(EntityKind::AnnotationProperty);
+        }
+        if OwlDatatype::from_iri(iri).is_some() {
+            return Some(EntityKind::Datatype);
+        }
+        Self::NAMED
+            .iter()
+            .find(|(_, namespace, local)| {
+                iri.as_str()
+                    .strip_prefix(namespace)
+                    .is_some_and(|rest| rest == *local)
+            })
+            .map(|(kind, _, _)| *kind)
     }
 }
