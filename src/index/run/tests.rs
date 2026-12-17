@@ -148,6 +148,26 @@ where
             )
             .await;
             assert_eq!(got, want, "group of {subject:?} in {graph:?}");
+            let got =
+                entries::<I>(index.backlinks(graph, &subject).await.expect("backlinks")).await;
+            let want = entries::<crate::index::MemoryQuadIndex>(
+                expected
+                    .backlinks(graph, &subject)
+                    .await
+                    .expect("backlinks"),
+            )
+            .await;
+            assert_eq!(got, want, "backlinks of {subject:?} in {graph:?}");
+            assert!(
+                got.iter()
+                    .all(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+            );
+            let grouped = entries::<I>(index.group(graph, &subject).await.expect("group")).await;
+            let tail: Vec<_> = grouped
+                .into_iter()
+                .filter(|entry| matches!(entry.edge(), crate::index::IndexEdge::AnnotatedBy(_)))
+                .collect();
+            assert_eq!(got, tail, "backlinks are the group's descriptor tail");
         }
     }
 }

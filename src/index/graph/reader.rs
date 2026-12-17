@@ -70,7 +70,7 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                     _ => return Err(IndexedReadError::UnindexedPattern),
                 };
                 (
-                    self.index.group(&self.graph, &source).await,
+                    self.index.backlinks(&self.graph, &source).await,
                     EdgeFilter::Backlinks,
                 )
             }

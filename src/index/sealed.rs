@@ -10,8 +10,8 @@ use rdf_structural_model::{GraphName, Subject};
 
 use super::run::RunFile;
 use super::{
-    GovernedIndexError, GraphKey, IndexEntry, IndexKey, MemoryQuadIndex, PhaseRank, QuadIndex,
-    SubjectKey,
+    EdgeClass, GovernedIndexError, GraphKey, IndexEntry, IndexKey, MemoryQuadIndex, PhaseRank,
+    QuadIndex, SubjectKey,
 };
 
 /// The largest run, in records, that a sealed index loads into memory.
@@ -144,6 +144,34 @@ impl QuadIndex for SealedQuadIndex {
                 Ok(decoded(Box::pin(stream::iter(ranges).flatten())))
             }
         }
+    }
+
+    async fn backlinks(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => Ok(Box::pin(
+                index.backlinks(graph, subject).await?.map_err(Into::into),
+            )),
+            Self::Disk(run) => Self::disk_backlinks(run, graph, subject).await,
+        }
+    }
+}
+
+impl SealedQuadIndex {
+    async fn disk_backlinks(
+        run: &RunFileIndex,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<SealedEntries<'static>, GovernedIndexError> {
+        let graph = GraphKey::of(graph)?;
+        let key = SubjectKey::of(subject)?;
+        let order = move |entry: &IndexKey| -> Ordering {
+            entry.cmp_class(&graph, PhaseRank::Body, &key, EdgeClass::AnnotatedBy)
+        };
+        Ok(decoded(run.0.range(Arc::new(order))))
     }
 }
 

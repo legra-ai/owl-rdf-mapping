@@ -55,4 +55,14 @@ pub trait QuadIndex: Sync {
         graph: &GraphName,
         subject: &Subject,
     ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
+
+    /// Seek only the reification backlinks stored under `subject` in
+    /// `graph`: the [`super::EdgeClass::AnnotatedBy`] tail of its body group.
+    /// An axiom's descriptors are found without reading the subject's
+    /// outgoing edges.
+    fn backlinks(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
 }

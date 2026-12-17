@@ -6,7 +6,7 @@ use rdf_structural_model::{GraphName, Subject};
 use super::entries::{MemoryEntries, MemoryGraphs};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
-use crate::index::{GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
+use crate::index::{EdgeClass, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
 
 /// A sealed, sorted, deduplicated in-memory index.
 ///
@@ -91,5 +91,18 @@ impl QuadIndex for MemoryQuadIndex {
             }
         }
         Ok(MemoryEntries::new(self, ranges))
+    }
+
+    async fn backlinks(
+        &self,
+        graph: &GraphName,
+        subject: &Subject,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        let (Some(graph), Some(id)) = (self.terms.graph(graph), self.terms.subject(subject)) else {
+            return Ok(MemoryEntries::new(self, [&[]; 3]));
+        };
+        let tail = (graph, PhaseRank::Body, id, EdgeClass::AnnotatedBy);
+        let keys = self.slice(|key| (key.graph, key.rank, key.subject, key.class).cmp(&tail));
+        Ok(MemoryEntries::new(self, [keys, &[], &[]]))
     }
 }
