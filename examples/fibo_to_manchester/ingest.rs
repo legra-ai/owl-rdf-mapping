@@ -1,11 +1,17 @@
-//! Parse each document once into its cached quad index and declaration
-//! table.
+//! Parse each document into its index and its declaration table.
+//!
+//! A document that fits [`IN_MEMORY_DOCUMENT_BYTES`] is parsed straight into
+//! an interned in-memory index on every run: a parse is cheaper than
+//! decoding a cached run. A larger document is indexed once by the sort
+//! governor into a cached run file that later runs reuse.
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use owl_rdf_mapping::cache::{CacheBudget, CacheOutcome, IndexCache};
 use owl_rdf_mapping::index::{
-    GovernedQuadIndexWriter, GraphScope, QuadIndexWriter, ResidencyLimit, SealedQuadIndex,
+    GovernedQuadIndexWriter, GraphScope, MemoryQuadIndex, MemoryQuadIndexWriter, QuadIndexWriter,
+    ResidencyLimit, SealedQuadIndex,
 };
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 use rdf_structural_model::{GraphName, Quad};
@@ -18,7 +24,24 @@ use crate::parse::TripleSource;
 /// Memory the sort governor may plan with.
 const SORT_MEMORY_BYTES: u64 = 1 << 30;
 
-/// The cache and the sort governor every document is indexed through.
+/// The largest document, in bytes of RDF/XML, indexed in memory.
+const IN_MEMORY_DOCUMENT_BYTES: u64 = 64 << 20;
+
+/// A document's index and where it came from.
+pub enum DocumentIndex {
+    /// Parsed into memory on this run.
+    Memory(MemoryQuadIndex),
+    /// A governed run file, built on a cache miss.
+    Sealed(SealedQuadIndex, CacheOutcome),
+}
+
+/// One document's index with the time spent parsing and indexing it.
+pub struct Indexed {
+    pub index: DocumentIndex,
+    pub elapsed: Duration,
+}
+
+/// The cache and the sort governor every large document is indexed through.
 #[derive(Clone)]
 pub struct Ingest {
     cache: IndexCache,
@@ -35,20 +58,13 @@ impl Ingest {
         Ok(Self { cache, sorter })
     }
 
-    /// The document's declaration table, building its index in the same
-    /// parse when the cache holds neither.
+    /// The document's declaration table, collected by one parse on a miss.
     pub async fn declarations(
         &self,
         document: &Document,
     ) -> Result<(VocabularyTable, CacheOutcome), RunError> {
-        let mut parsed = VocabularyTable::new();
-        let (_, indexed) = self.index(document, Some(&mut parsed)).await?;
-        let table = self
-            .cache
+        self.cache
             .vocabulary(document.path(), || async {
-                if indexed == CacheOutcome::Miss {
-                    return Ok(parsed);
-                }
                 let mut table = VocabularyTable::new();
                 let mut source = TripleSource::open(document).await?;
                 while let Some(triple) = source.next().await? {
@@ -60,16 +76,45 @@ impl Ingest {
             .map_err(|error| RunError::Vocabulary {
                 path: document.path().to_owned(),
                 message: error.to_string(),
-            })?;
-        Ok(table)
+            })
     }
 
-    /// The document's sealed index, built on a miss by one parse that also
-    /// observes every triple into `table` when given.
-    pub async fn index(
+    /// The document's index: in memory when it fits, otherwise its cached
+    /// governed run.
+    pub async fn index(&self, document: &Document) -> Result<Indexed, RunError> {
+        let started = Instant::now();
+        let size = TripleSource::size(document).await?;
+        let index = if size <= IN_MEMORY_DOCUMENT_BYTES {
+            DocumentIndex::Memory(Self::memory(document).await?)
+        } else {
+            let (index, outcome) = self.sealed(document, size).await?;
+            DocumentIndex::Sealed(index, outcome)
+        };
+        Ok(Indexed {
+            index,
+            elapsed: started.elapsed(),
+        })
+    }
+
+    async fn memory(document: &Document) -> Result<MemoryQuadIndex, RunError> {
+        let failed = |source| RunError::MemoryIndex {
+            path: document.path().to_owned(),
+            source,
+        };
+        let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
+        let mut source = TripleSource::open(document).await?;
+        while let Some(triple) = source.next().await? {
+            writer
+                .push(Quad::new(triple, GraphName::Default))
+                .map_err(failed)?;
+        }
+        writer.finish().map_err(failed)
+    }
+
+    async fn sealed(
         &self,
         document: &Document,
-        mut table: Option<&mut VocabularyTable>,
+        size: u64,
     ) -> Result<(SealedQuadIndex, CacheOutcome), RunError> {
         let sorter = &self.sorter;
         self.cache
@@ -77,7 +122,6 @@ impl Ingest {
                 document.path(),
                 ResidencyLimit::default(),
                 |destination| async move {
-                    let size = TripleSource::size(document).await.unwrap_or(0);
                     let estimate = SortSpec::new(size / 64, size.saturating_mul(3));
                     let mut writer = GovernedQuadIndexWriter::new(
                         sorter,
@@ -88,9 +132,6 @@ impl Ingest {
                     .await?;
                     let mut source = TripleSource::open(document).await?;
                     while let Some(triple) = source.next().await? {
-                        if let Some(table) = table.as_deref_mut() {
-                            table.observe(&triple);
-                        }
                         writer.insert(Quad::new(triple, GraphName::Default)).await?;
                     }
                     Ok::<_, RunError>(writer.seal().await?)

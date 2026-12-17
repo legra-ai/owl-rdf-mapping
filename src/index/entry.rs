@@ -46,6 +46,11 @@ impl IndexEntry {
         (own, backlink)
     }
 
+    /// The entry's graph, rank, subject and edge.
+    pub(super) fn into_parts(self) -> (GraphName, PhaseRank, Subject, IndexEdge) {
+        (self.graph, self.rank, self.subject, self.edge)
+    }
+
     /// The graph holding the entry.
     #[must_use]
     pub fn graph(&self) -> &GraphName {

@@ -1,4 +1,4 @@
-//! Pass 2: map every document's cached index to Manchester syntax.
+//! Pass 2: index and map every document to Manchester syntax.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -6,8 +6,9 @@ use owl_rdf_mapping::vocabulary::VocabularyTable;
 
 use crate::corpus::Corpus;
 use crate::error::RunError;
-use crate::ingest::Ingest;
-use crate::report::Report;
+use crate::ingest::{DocumentIndex, Ingest};
+use crate::render::Rendered;
+use crate::report::{IndexSource, Report};
 
 /// Convert every document; the pool bounds the documents in flight.
 pub async fn convert(
@@ -25,14 +26,22 @@ pub async fn convert(
             let (ingest, vocabulary) = (worker.clone(), Arc::clone(&vocabulary));
             let target = document.output(&output);
             async move {
-                let (index, outcome) = ingest.index(&document, None).await?;
-                let counts =
-                    crate::render::write_document(&document, &index, &vocabulary, &target).await?;
-                Ok((counts, outcome))
+                let indexed = ingest.index(&document).await?;
+                let (rendered, source) = match &indexed.index {
+                    DocumentIndex::Memory(index) => (
+                        Rendered::write(&document, index, &vocabulary, &target).await?,
+                        IndexSource::Memory,
+                    ),
+                    DocumentIndex::Sealed(index, outcome) => (
+                        Rendered::write(&document, index, &vocabulary, &target).await?,
+                        IndexSource::Cache(*outcome),
+                    ),
+                };
+                Ok((rendered, source, indexed.elapsed))
             }
         },
-        |(counts, outcome)| {
-            report.document(counts, outcome);
+        |(rendered, source, indexing)| {
+            report.document(rendered, source, indexing);
             Ok(())
         },
     )

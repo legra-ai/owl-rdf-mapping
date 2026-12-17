@@ -61,7 +61,7 @@ impl SealedQuadIndex {
         }
         // bounded: at most `residency` records, by the check above.
         let keys: Vec<IndexKey> = run.all().try_collect().await?;
-        Ok(Self::Memory(MemoryQuadIndex::from_sorted(keys)))
+        Ok(Self::Memory(MemoryQuadIndex::from_keys(keys)?))
     }
 
     /// The run file path when served from disk.
