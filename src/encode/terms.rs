@@ -124,28 +124,29 @@ impl VocabularyTerm {
     }
 }
 
-/// The pre-parsed vocabulary, by namespace then local name. Immutable once
-/// built.
-static TERMS: LazyLock<HashMap<&'static str, HashMap<&'static str, VocabularyTerm>>> =
-    LazyLock::new(|| {
-        [(RDF, RDF_TERMS), (RDFS, RDFS_TERMS), (OWL, OWL_TERMS)]
-            .into_iter()
-            .map(|(namespace, locals)| {
-                let parsed = locals
-                    .iter()
-                    .map(|local| (*local, VocabularyTerm::parse(namespace, local)))
-                    .collect();
-                (namespace, parsed)
-            })
+/// The namespaces of the pre-parsed vocabulary, in [`TERMS`] order.
+const NAMESPACES: [&str; 3] = [RDF, RDFS, OWL];
+
+/// The pre-parsed vocabulary: one table of local names per entry of
+/// [`NAMESPACES`]. Immutable once built.
+static TERMS: LazyLock<[HashMap<&'static str, VocabularyTerm>; 3]> = LazyLock::new(|| {
+    [(RDF, RDF_TERMS), (RDFS, RDFS_TERMS), (OWL, OWL_TERMS)].map(|(namespace, locals)| {
+        locals
+            .iter()
+            .map(|local| (*local, VocabularyTerm::parse(namespace, local)))
             .collect()
-    });
+    })
+});
 
 fn parse(namespace: &str, local: &str) -> Iri<String> {
     Iri::parse_owned(format!("{namespace}{local}")).expect("constant absolute RDF vocabulary")
 }
 
 fn listed(namespace: &str, local: &str) -> Option<&'static VocabularyTerm> {
-    TERMS.get(namespace).and_then(|terms| terms.get(local))
+    // A namespace is matched by comparison: three short-circuiting
+    // comparisons are cheaper than hashing the namespace.
+    let table = NAMESPACES.iter().position(|known| *known == namespace)?;
+    TERMS[table].get(local)
 }
 
 /// The vocabulary IRI `namespace` + `local`, served from the parsed table.
