@@ -13,6 +13,33 @@ impl FileSize {
     }
 }
 
+impl FileTimes {
+    /// The times recorded in `metadata`: Unix mtime and ctime, or the
+    /// modification and creation times elsewhere.
+    #[must_use]
+    pub fn of(metadata: &Metadata) -> Self {
+        platform::times(metadata)
+    }
+}
+
+impl FileIdentity {
+    /// Device and inode recorded in `metadata`; zero where the platform
+    /// exposes no stable identity (the canonical path stands in).
+    #[must_use]
+    pub fn of(metadata: &Metadata) -> Self {
+        platform::identity(metadata)
+    }
+}
+
+impl FileSecurity {
+    /// Owner, group and mode recorded in `metadata`; the read-only flag
+    /// where the platform has no Unix ownership.
+    #[must_use]
+    pub fn of(metadata: &Metadata) -> Self {
+        platform::security(metadata)
+    }
+}
+
 /// Modification and status-change times, in nanoseconds where the platform
 /// records them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,38 +77,26 @@ mod platform {
 
     use super::{FileIdentity, FileSecurity, FileTimes};
 
-    impl FileTimes {
-        /// The times recorded in `metadata`.
-        #[must_use]
-        pub fn of(metadata: &Metadata) -> Self {
-            let nanos = |secs: i64, nsec: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsec);
-            Self {
-                modified_ns: nanos(metadata.mtime(), metadata.mtime_nsec()),
-                changed_ns: nanos(metadata.ctime(), metadata.ctime_nsec()),
-            }
+    pub(super) fn times(metadata: &Metadata) -> FileTimes {
+        let nanos = |secs: i64, nsec: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsec);
+        FileTimes {
+            modified_ns: nanos(metadata.mtime(), metadata.mtime_nsec()),
+            changed_ns: nanos(metadata.ctime(), metadata.ctime_nsec()),
         }
     }
 
-    impl FileIdentity {
-        /// The identity recorded in `metadata`.
-        #[must_use]
-        pub fn of(metadata: &Metadata) -> Self {
-            Self {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            }
+    pub(super) fn identity(metadata: &Metadata) -> FileIdentity {
+        FileIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
         }
     }
 
-    impl FileSecurity {
-        /// The ownership and mode recorded in `metadata`.
-        #[must_use]
-        pub fn of(metadata: &Metadata) -> Self {
-            Self {
-                owner: metadata.uid(),
-                group: metadata.gid(),
-                mode: metadata.mode(),
-            }
+    pub(super) fn security(metadata: &Metadata) -> FileSecurity {
+        FileSecurity {
+            owner: metadata.uid(),
+            group: metadata.gid(),
+            mode: metadata.mode(),
         }
     }
 }
@@ -99,37 +114,25 @@ mod platform {
             .map_or(-1, |since| since.as_nanos() as i128)
     }
 
-    impl FileTimes {
-        /// The modification and creation times recorded in `metadata`.
-        #[must_use]
-        pub fn of(metadata: &Metadata) -> Self {
-            Self {
-                modified_ns: nanos(metadata.modified()),
-                changed_ns: nanos(metadata.created()),
-            }
+    pub(super) fn times(metadata: &Metadata) -> FileTimes {
+        FileTimes {
+            modified_ns: nanos(metadata.modified()),
+            changed_ns: nanos(metadata.created()),
         }
     }
 
-    impl FileIdentity {
-        /// No stable identity is exposed here; the canonical path stands in.
-        #[must_use]
-        pub fn of(_metadata: &Metadata) -> Self {
-            Self {
-                device: 0,
-                inode: 0,
-            }
+    pub(super) fn identity(_metadata: &Metadata) -> FileIdentity {
+        FileIdentity {
+            device: 0,
+            inode: 0,
         }
     }
 
-    impl FileSecurity {
-        /// The read-only flag stands in for ownership and mode.
-        #[must_use]
-        pub fn of(metadata: &Metadata) -> Self {
-            Self {
-                owner: 0,
-                group: 0,
-                mode: u32::from(metadata.permissions().readonly()),
-            }
+    pub(super) fn security(metadata: &Metadata) -> FileSecurity {
+        FileSecurity {
+            owner: 0,
+            group: 0,
+            mode: u32::from(metadata.permissions().readonly()),
         }
     }
 }
