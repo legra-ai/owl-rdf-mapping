@@ -114,15 +114,15 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         }
         let implying = crate::assertions::declaration_kind(&class)
             .into_iter()
-            .flat_map(crate::reserved::ImpliedDeclaration::types);
-        let subject = Subject::Iri(entity.clone());
-        for class in std::iter::once(class.clone()).chain(implying) {
-            let class = Term::Iri(class);
+            .flat_map(crate::reserved::ImpliedDeclaration::types)
+            .map(|implied: &'static Term| -> &Term { implied });
+        let (subject, class) = (Subject::Iri(entity.clone()), Term::Iri(class));
+        for class in std::iter::once(&class).chain(implying) {
             let typed = self
                 .contains(Pattern {
                     subject: Some(&subject),
                     predicate: Some(crate::encode::iri_ref(crate::encode::RDF, "type")),
-                    object: Some(&class),
+                    object: Some(class),
                 })
                 .await?;
             if typed {
