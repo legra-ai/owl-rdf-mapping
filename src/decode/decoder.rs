@@ -130,7 +130,8 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// The complete outgoing edge set of one structural node, minus the root
     /// and minus the node's own axioms (Table 16: a blank class expression
     /// may be the subject of `rdfs:subClassOf`, `owl:disjointWith`, ...),
-    /// which are separate main triples.
+    /// which are separate main triples. The OWL 1 DL redundant types of
+    /// Mapping Table 5 are dropped.
     pub(crate) async fn outgoing(
         &mut self,
         node: &Subject,
@@ -142,6 +143,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
             })
             .await?;
         rows.retain(|row| row != self.main && !crate::encode::axiom_predicate(row.predicate()));
+        crate::redundant::RedundantType::prune(&mut rows);
         Ok(rows)
     }
 }

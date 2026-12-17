@@ -207,6 +207,7 @@ pub use encode::{
 mod preflight;
 
 mod implied;
+mod redundant;
 mod reserved;
 
 mod declarations;
