@@ -21,6 +21,13 @@ impl Input<'_> {
                     self.individual(individual, depth)?;
                 }
             }
+            Axiom::EquivalentClasses { classes, .. } => {
+                for (index, class) in classes.as_slice().iter().enumerate() {
+                    for _ in 0..Self::translations(index, classes.as_slice().len()) {
+                        self.expression(class, 1)?;
+                    }
+                }
+            }
             Axiom::InverseObjectProperties { properties, .. } => {
                 for property in properties.as_slice() {
                     self.property(property, 1)?;
