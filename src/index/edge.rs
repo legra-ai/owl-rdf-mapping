@@ -1,0 +1,82 @@
+//! One edge stored under a subject in a triple index.
+use iri_rfc3987::Iri;
+use rdf_structural_model::{Subject, Term, Triple};
+use serde::{Deserialize, Serialize};
+
+use crate::encode::{OWL, RDF, iri};
+
+/// Sort class of an edge within one subject group.
+///
+/// `rdf:type` edges come first so a streaming consumer knows what a
+/// structural node is before it sees the node's other edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum EdgeClass {
+    /// An `rdf:type` edge.
+    Typing,
+    /// Any other outgoing edge.
+    Outgoing,
+    /// A reification descriptor naming this subject as `owl:annotatedSource`.
+    AnnotatedBy,
+}
+
+/// An edge of a subject group.
+///
+/// Besides the subject's own outgoing edges, a group carries the inverse of
+/// every `owl:annotatedSource` edge that points at it, so the reification
+/// descriptors of an axiom are found by a subject seek alone.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IndexEdge {
+    /// An outgoing edge `subject predicate object`.
+    Outgoing {
+        /// The edge predicate.
+        predicate: Iri<String>,
+        /// The edge object.
+        object: Term,
+    },
+    /// The descriptor `descriptor owl:annotatedSource subject` exists.
+    AnnotatedBy(Subject),
+}
+
+impl IndexEdge {
+    /// Its sort class within the group.
+    #[must_use]
+    pub fn class(&self) -> EdgeClass {
+        match self {
+            Self::Outgoing { predicate, .. } if predicate == &iri(RDF, "type") => EdgeClass::Typing,
+            Self::Outgoing { .. } => EdgeClass::Outgoing,
+            Self::AnnotatedBy(_) => EdgeClass::AnnotatedBy,
+        }
+    }
+
+    /// The backlink an `owl:annotatedSource` triple adds under its object.
+    #[must_use]
+    pub fn backlink(triple: &Triple) -> Option<(Subject, Self)> {
+        if triple.predicate() != &iri(OWL, "annotatedSource") {
+            return None;
+        }
+        let source = match triple.object() {
+            Term::Iri(value) => Subject::Iri(value.clone()),
+            Term::BlankNode(value) => Subject::BlankNode(value.clone()),
+            _ => return None,
+        };
+        Some((source, Self::AnnotatedBy(triple.subject().clone())))
+    }
+
+    /// The RDF triple this edge states about `subject`.
+    #[must_use]
+    pub fn triple(&self, subject: &Subject) -> Triple {
+        match self {
+            Self::Outgoing { predicate, object } => {
+                Triple::new(subject.clone(), predicate.clone(), object.clone())
+            }
+            Self::AnnotatedBy(descriptor) => {
+                let source = match subject {
+                    Subject::Iri(value) => Term::Iri(value.clone()),
+                    Subject::BlankNode(value) => Term::BlankNode(value.clone()),
+                    Subject::Extension(never) => match *never {},
+                };
+                Triple::new(descriptor.clone(), iri(OWL, "annotatedSource"), source)
+            }
+        }
+    }
+}

@@ -193,6 +193,7 @@ fn vocabulary(value: &'static str) -> Iri<String> {
 mod bounded;
 mod decode;
 mod encode;
+pub mod index;
 pub use bounded::{
     CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, TripleSink,
 };

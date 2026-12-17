@@ -9,9 +9,14 @@ license = "Apache-2.0"
 exclude = ["integration-tests/"]
 
 [dependencies]
+ciborium = "0.2"
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.29"
 rdf-structural-model = "0.7.32"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 thiserror = "2"
 xsd-datatypes = "0.1.0-alpha.5"
 
