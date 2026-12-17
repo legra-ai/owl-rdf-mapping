@@ -1,5 +1,5 @@
 //! Checked OWL axiom and nested annotation reification.
-use crate::decode::{Decoder, one};
+use super::{Decoder, one};
 use crate::encode::{OWL, RDF, iri, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
@@ -14,16 +14,25 @@ impl<R: RdfRead> Decoder<'_, R> {
     ) -> crate::bounded::ReadFuture<'a, AxiomAnnotations, R::Error> {
         Box::pin(async move {
             self.budget.check(depth)?;
-            let candidates = self
-                .rows(Pattern {
+            // Descriptor candidates stream: only the matching descriptor's edges
+            // are retained, never every descriptor sharing this source.
+            let mut candidates = self
+                .stream(Pattern {
                     subject: None,
                     predicate: Some(iri(OWL, "annotatedSource")),
                     object: Some(term(base.subject())),
                 })
                 .await?;
             let mut matched = None;
-            for candidate in candidates {
+            while let Some(candidate) = candidates.next(&mut self.budget).await? {
                 self.budget.check(depth)?;
+                // RDF is a set: a repeated row names the descriptor already matched.
+                if matched
+                    .as_ref()
+                    .is_some_and(|(node, _)| node == candidate.subject())
+                {
+                    continue;
+                }
                 let rows = self.outgoing(candidate.subject()).await?;
                 one(&rows, OWL, "annotatedSource")?;
                 let property = one(&rows, OWL, "annotatedProperty")?;

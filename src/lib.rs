@@ -201,8 +201,6 @@ pub use encode::{
     HeaderError, HeaderItem, HeaderItems, HeaderMapError, OntologyHeader, emit_axiom,
 };
 
-mod decode_annotations;
-
 mod preflight;
 
 mod reserved;

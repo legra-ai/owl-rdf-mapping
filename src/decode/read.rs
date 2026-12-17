@@ -1,0 +1,147 @@
+//! The public rooted reverse-mapping entry point.
+use super::{Decoder, object_property_schema};
+use crate::bounded::Budget;
+use crate::encode::{OWL, RDF, RDFS, iri, term};
+use crate::{CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError};
+use owl_structural_model::{Axiom, Entity, SubObjectPropertyExpression};
+use rdf_structural_model::{Subject, Term, Triple};
+
+/// Reverse one explicit main triple from a selected RDF graph.
+///
+/// This is an axiom-local supported subset, not the W3C ontology-loading phases.
+/// Object restrictions and chains require explicit owl:ObjectProperty declarations for named
+/// properties and refuse missing/conflicting data-property typing. Supply such
+/// context separately: forward expression mapping does not invent declarations.
+/// Literal-valued restrictions require an explicit owl:DatatypeProperty declaration.
+/// The root must actually occur in the graph. No duplicate unannotated axiom is
+/// emitted when a matching owl:Axiom descriptor exists. Multiple matching
+/// descriptors are ambiguous and rejected. Positive class/object/data assertions
+/// on named or anonymous individuals require explicit unconflicted class/property typing.
+/// Inverse object assertion syntax maps back to a canonical named assertion with
+/// swapped endpoints, since RDF erases that syntactic distinction. Declaration
+/// type objects remain declarations. Supported restrictions, property chains and
+/// recursively nested annotations share the same bounds.
+pub async fn read_axiom<R: RdfRead>(
+    root: &Triple,
+    graph: &R,
+    limits: &Limits,
+    cancellation: &CancellationToken,
+) -> Result<Axiom, ReadError<R::Error>> {
+    let mut decoder = Decoder {
+        main: root,
+        reader: graph,
+        budget: Budget::new(limits, cancellation)?,
+    };
+    decoder.budget.triple(root)?;
+    let exists = decoder
+        .contains(Pattern {
+            subject: Some(root.subject().clone()),
+            predicate: Some(root.predicate().clone()),
+            object: Some(root.object().clone()),
+        })
+        .await?;
+    if !exists {
+        return Err(MappingError::Malformed("main triple missing from graph").into());
+    }
+    if root.predicate() == &iri(RDF, "type")
+        && root.object() == &Term::Iri(iri(OWL, "NegativePropertyAssertion"))
+    {
+        return decoder.negative_assertion().await;
+    }
+    if root.predicate() == &iri(RDF, "type")
+        && root.object() == &Term::Iri(iri(OWL, "AllDisjointClasses"))
+    {
+        return decoder.all_disjoint_classes().await;
+    }
+    let axiom = if root.predicate() == &iri(OWL, "disjointWith") {
+        let left = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let right = decoder
+            .expression(root.object().clone(), 1, &mut Vec::new())
+            .await?;
+        Axiom::disjoint_classes(vec![left, right])
+            .map_err(|_| MappingError::Malformed("disjointWith requires distinct classes"))?
+    } else if root.predicate() == &iri(OWL, "disjointUnionOf") {
+        let Subject::Iri(class) = root.subject() else {
+            return Err(MappingError::Malformed("disjointUnionOf requires a named class").into());
+        };
+        decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let members = decoder
+            .class_list(root.object(), 1, &mut Vec::new())
+            .await?;
+        Axiom::disjoint_union(class.clone(), members)
+            .map_err(|_| MappingError::Malformed("class list requires at least two operands"))?
+    } else if root.predicate() == &iri(RDFS, "subClassOf") {
+        let sub = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let sup = decoder
+            .expression(root.object().clone(), 1, &mut Vec::new())
+            .await?;
+        Axiom::sub_class_of(sub, sup)
+    } else if root.predicate() == &iri(RDFS, "subPropertyOf") {
+        decoder.simple_subproperty().await?
+    } else if root.predicate() == &iri(OWL, "propertyChainAxiom") {
+        let sup = decoder.property(&term(root.subject()), 1).await?;
+        let chain = decoder.chain(root.object()).await?;
+        Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
+    } else if root.predicate() == &iri(OWL, "equivalentClass") {
+        decoder.equivalence().await?
+    } else if root.predicate() == &iri(OWL, "hasKey") {
+        let class = decoder
+            .expression(term(root.subject()), 1, &mut Vec::new())
+            .await?;
+        let properties = decoder.key(root.object()).await?;
+        Axiom::HasKey {
+            class,
+            properties,
+            annotations: Default::default(),
+        }
+    } else if root.predicate() == &iri(RDFS, "domain") || root.predicate() == &iri(RDFS, "range") {
+        let is_domain = root.predicate() == &iri(RDFS, "domain");
+        if let Subject::Iri(property) = root.subject() {
+            decoder
+                .named_property_domain_or_range(property, root.object(), is_domain)
+                .await?
+        } else {
+            let property = decoder.property(&term(root.subject()), 1).await?;
+            let class = decoder
+                .expression(root.object().clone(), 1, &mut Vec::new())
+                .await?;
+            object_property_schema(property, class, is_domain)
+        }
+    } else if root.predicate() == &iri(RDF, "type") {
+        let class = match root.object() {
+            Term::Iri(value) => crate::assertions::characteristic_type(value),
+            _ => None,
+        };
+        if let Some(class) = class {
+            if let Subject::Iri(name) = root.subject() {
+                decoder.named_property_characteristic(name, class).await?
+            } else {
+                let property = decoder.property(&term(root.subject()), 1).await?;
+                crate::assertions::object_property_characteristic(property, class)?
+            }
+        } else {
+            if let Term::Iri(value) = root.object()
+                && let Some(kind) = crate::assertions::declaration_kind(value)
+            {
+                let Subject::Iri(name) = root.subject() else {
+                    return Err(MappingError::Malformed("declaration requires named entity").into());
+                };
+                Axiom::declaration(Entity::new(kind, name.clone()))
+            } else {
+                decoder.positive_assertion(root).await?
+            }
+        }
+    } else {
+        decoder.positive_assertion(root).await?
+    };
+    let annotations = decoder
+        .annotations(root, "Axiom", 1, &mut Vec::new())
+        .await?;
+    Ok(axiom.with_annotations(annotations))
+}
