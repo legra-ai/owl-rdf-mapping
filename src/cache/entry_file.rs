@@ -8,11 +8,15 @@ use async_fs_io::{AsyncFile, FsError, Operation};
 /// The largest cache file read back.
 const MAX_ENTRY_BYTES: usize = 1 << 32;
 
-/// A cache file read whole, or published whole by a rename onto its path.
+/// A cache file read whole, or published whole in place.
 ///
 /// Each operation is one job on the blocking pool: a lookup is the read
-/// itself, and a publication writes a unique temporary sibling and renames
-/// it into place in the same job, so a partial file is never visible.
+/// itself, and a publication writes the file at its path. No temporary
+/// sibling is renamed into place: on APFS a rename costs more than the
+/// write of a small entry. A reader that meets a file still being written,
+/// or torn by a crash, finds its trailer or digest wrong and builds the
+/// entry again; concurrent writers of one entry write the same bytes, as an
+/// entry is derived from the input its path names.
 #[derive(Debug, Clone)]
 pub(crate) struct EntryFile {
     path: PathBuf,
@@ -80,29 +84,23 @@ impl EntryFile {
         .await
     }
 
-    /// Write `bytes` under a unique temporary name and rename it onto the
-    /// path; the temporary file is removed when either step fails.
+    /// Write `bytes` at the path; a file left torn by a failed write is
+    /// removed.
     pub(crate) async fn publish(&self, bytes: Vec<u8>) -> Result<(), FsError> {
         let path = self.path.clone();
-        let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(format!(".{}.partial", uuid::Uuid::new_v4()));
-        let partial = path.with_file_name(name);
         async_fs_io::with_blocking_fs(move |fs| {
-            let published = fs
-                .write_bytes(&partial, &bytes)
-                .and_then(|()| fs.rename(&partial, &path));
-            if let Err(error) = published {
-                return match fs.remove_file(&partial) {
-                    Err(cleanup) if cleanup.kind() != Some(std::io::ErrorKind::NotFound) => {
-                        Err(FsError::Cleanup {
-                            primary: Box::new(error),
-                            cleanup: Box::new(cleanup),
-                        })
-                    }
-                    _ => Err(error),
-                };
+            let Err(error) = fs.write_bytes(&path, &bytes) else {
+                return Ok(());
+            };
+            match fs.remove_file(&path) {
+                Err(cleanup) if cleanup.kind() != Some(std::io::ErrorKind::NotFound) => {
+                    Err(FsError::Cleanup {
+                        primary: Box::new(error),
+                        cleanup: Box::new(cleanup),
+                    })
+                }
+                _ => Err(error),
             }
-            Ok(())
         })
         .await
     }

@@ -42,9 +42,11 @@ impl Default for CacheBudget {
 
 /// A configurable directory of sealed runs and declaration tables.
 ///
-/// Writers publish an entry by renaming a fully written temporary file onto
-/// its key path, so a partially written entry is never visible under a key;
-/// an entry a crash left torn fails its digest and is rebuilt. Eviction
+/// Writers publish a sealed run by renaming a fully written temporary file
+/// onto its key path. A document entry, small and written in one job, is
+/// written at its key path directly: one being written, or left torn by a
+/// crash, fails its trailer or digest and is rebuilt, as is a run a crash
+/// left torn. Eviction
 /// removes the least recently written entries until the directory is within
 /// its [`CacheBudget`]. The cache tracks its occupancy after one directory
 /// scan, so a publication within budget scans nothing.
