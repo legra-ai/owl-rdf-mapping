@@ -25,6 +25,26 @@ pub enum EdgeClass {
 }
 
 impl EdgeClass {
+    /// Every class, in group order.
+    pub const ALL: [Self; 4] = [
+        Self::Typing,
+        Self::Header,
+        Self::Outgoing,
+        Self::AnnotatedBy,
+    ];
+
+    /// The class as one stored byte.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    /// The class of a stored byte.
+    #[must_use]
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.to_byte() == byte)
+    }
+
     /// The class of an outgoing edge with `predicate`.
     #[must_use]
     pub fn of_predicate(predicate: &Iri<String>) -> Self {

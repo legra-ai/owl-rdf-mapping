@@ -170,7 +170,7 @@ impl IndexKey {
     }
 }
 
-pub(in crate::index) fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, IndexCodecError> {
+fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, IndexCodecError> {
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes)
         .map_err(|error| IndexCodecError::Encode(error.to_string()))?;

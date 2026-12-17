@@ -16,6 +16,9 @@ use crate::corpus::Document;
 use crate::error::RunError;
 use crate::report::DocumentCounts;
 
+/// The output buffer: most Manchester documents are written in one call.
+const WRITE_BUFFER: usize = 64 << 10;
+
 fn render_limits() -> RenderLimits {
     RenderLimits {
         output_bytes: NonZeroUsize::new(1 << 20).expect("nonzero"),
@@ -116,12 +119,8 @@ async fn write_document<I: QuadIndex>(
     vocabulary: &VocabularyTable,
     output: &Path,
 ) -> Result<DocumentCounts, RunError> {
-    if let Some(parent) = output.parent() {
-        async_fs_io::ensure_dir(parent).await?;
-    }
     let path = || document.path().to_owned();
-    let sink =
-        BufWriter::with_capacity(crate::parse::WRITE_BUFFER, AsyncFile::create(output).await?);
+    let sink = BufWriter::with_capacity(WRITE_BUFFER, AsyncFile::create(output).await?);
     let mut writer = ManchesterWriter::new(sink, render_limits())
         .map_err(|error| RunError::Write {
             path: path(),

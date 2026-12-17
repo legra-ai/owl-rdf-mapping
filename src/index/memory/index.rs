@@ -5,6 +5,7 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
 use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
+use super::persist::{ImageReader, ImageWriter};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
 use crate::index::{EdgeClass, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex};
@@ -33,6 +34,31 @@ impl MemoryQuadIndex {
             writer.push_entry(key.entry()?)?;
         }
         writer.finish()
+    }
+
+    /// The compact binary image of this index: interned terms and sorted
+    /// keys under a BLAKE3 digest. [`Self::from_image`] reads it back
+    /// without parsing or sorting.
+    ///
+    /// # Errors
+    /// Returns [`IndexCodecError::Encode`] when a term cannot be encoded.
+    pub fn to_image(&self) -> Result<Vec<u8>, IndexCodecError> {
+        let mut image = ImageWriter::new();
+        self.terms.write(&mut image)?;
+        image.keys(&self.keys);
+        Ok(image.finish())
+    }
+
+    /// Read an index from its [`Self::to_image`] image.
+    ///
+    /// # Errors
+    /// Returns [`IndexCodecError::Decode`] for a torn, altered or foreign
+    /// image.
+    pub fn from_image(image: &[u8]) -> Result<Self, IndexCodecError> {
+        let mut reader = ImageReader::open(image)?;
+        let terms = Terms::read(&mut reader)?;
+        let keys = reader.keys(&terms)?;
+        Ok(Self { terms, keys })
     }
 
     /// Number of stored entries, backlinks included.

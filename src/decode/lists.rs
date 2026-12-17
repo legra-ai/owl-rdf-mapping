@@ -58,7 +58,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         self.budget.node(1)?;
         let rows = self
             .rows(Pattern {
-                subject: Some(node.clone()),
+                subject: Some(node),
                 ..Pattern::default()
             })
             .await?;

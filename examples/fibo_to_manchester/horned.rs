@@ -20,6 +20,7 @@ use crate::report::{DocumentCounts, Report};
 
 /// Convert every document with horned-owl.
 pub async fn convert(corpus: &Corpus, output: &Path, report: &mut Report) -> Result<(), RunError> {
+    corpus.prepare_output(output).await?;
     let permits = Arc::new(Semaphore::new(crate::pool::parallelism()));
     let mut tasks = JoinSet::new();
     for document in corpus.documents().iter() {
@@ -29,9 +30,6 @@ pub async fn convert(corpus: &Corpus, output: &Path, report: &mut Report) -> Res
             .await
             .expect("the semaphore is never closed");
         let target = document.output(output);
-        if let Some(parent) = target.parent() {
-            async_fs_io::ensure_dir(parent).await?;
-        }
         tasks.spawn_blocking(move || {
             let result = convert_one(&document, &target);
             drop(permit);

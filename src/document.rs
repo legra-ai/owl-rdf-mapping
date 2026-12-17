@@ -4,7 +4,7 @@ mod role;
 use crate::bounded::Budget;
 use crate::decode::Decoder;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, iri};
+use crate::encode::{OWL, RDF, iri_ref, term_ref};
 use crate::implied::AddedDeclaration;
 use crate::redundant::RedundantType;
 use role::{Evidence, Role, Selection};
@@ -14,7 +14,7 @@ use crate::{
     ReadError, TripleCursor,
 };
 use owl_structural_model::{Axiom, OntologyId};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Subject, Triple};
 
 /// One structural item of an ontology document.
 #[derive(Debug, Clone, PartialEq)]
@@ -250,14 +250,13 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         cancellation: &CancellationToken,
         subject: &Subject,
     ) -> Result<Role, ReadError<R::Error>> {
-        let ontology_type = Term::Iri(iri(OWL, "Ontology"));
         if matches!(subject, Subject::Iri(_)) {
             let mut cursor = graph
                 .query(
                     Pattern {
-                        subject: Some(subject.clone()),
-                        predicate: Some(iri(RDF, "type")),
-                        object: Some(ontology_type),
+                        subject: Some(subject),
+                        predicate: Some(iri_ref(RDF, "type")),
+                        object: Some(term_ref(OWL, "Ontology")),
                     },
                     limits.max_term_bytes,
                 )
@@ -273,7 +272,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         let mut cursor = graph
             .query(
                 Pattern {
-                    subject: Some(subject.clone()),
+                    subject: Some(subject),
                     ..Pattern::default()
                 },
                 limits.max_term_bytes,
@@ -285,7 +284,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             if cancellation.is_cancelled() {
                 return Err(MappingError::Cancelled.into());
             }
-            if row.predicate() == name(RDF, "type") && row.object() == &ontology_type {
+            if row.predicate() == name(RDF, "type") && row.object() == term_ref(OWL, "Ontology") {
                 return Ok(Role::Ontology);
             }
             evidence.observe(&row);

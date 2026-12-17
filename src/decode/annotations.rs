@@ -2,7 +2,7 @@
 use super::{Decoder, one};
 use crate::DeclarationLookup;
 use crate::encode::{Name, name};
-use crate::encode::{OWL, RDF, iri, structural_predicate, term};
+use crate::encode::{OWL, RDF, iri_ref, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term, Triple};
@@ -18,11 +18,12 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             self.budget.check(depth)?;
             // Descriptor candidates stream: only the matching descriptor's edges
             // are retained, never every descriptor sharing this source.
+            let source = term(base.subject());
             let mut candidates = self
                 .stream(Pattern {
                     subject: None,
-                    predicate: Some(iri(OWL, "annotatedSource")),
-                    object: Some(term(base.subject())),
+                    predicate: Some(iri_ref(OWL, "annotatedSource")),
+                    object: Some(&source),
                 })
                 .await?;
             let mut matched = None;

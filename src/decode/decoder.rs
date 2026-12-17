@@ -21,12 +21,12 @@ pub(crate) struct Decoder<'a, R: RdfRead, D> {
 }
 
 /// An open graph-scoped cursor whose every row is checked and charged.
-pub(super) struct RowStream<'a, R: RdfRead + 'a> {
+pub(super) struct RowStream<'a, 'p, R: RdfRead + 'a> {
     cursor: R::Cursor<'a>,
-    pattern: Pattern,
+    pattern: Pattern<'p>,
 }
 
-impl<'a, R: RdfRead> RowStream<'a, R> {
+impl<'a, R: RdfRead> RowStream<'a, '_, R> {
     /// Pull the next matching row, charging it to `budget` before returning it.
     pub(super) async fn next(
         &mut self,
@@ -46,14 +46,14 @@ impl<'a, R: RdfRead> RowStream<'a, R> {
 
 impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// Open a lazy cursor; the query is charged to the budget.
-    pub(super) async fn stream(
+    pub(super) async fn stream<'p>(
         &mut self,
-        pattern: Pattern,
-    ) -> Result<RowStream<'a, R>, ReadError<R::Error>> {
+        pattern: Pattern<'p>,
+    ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error>> {
         self.budget.query()?;
         let reader: &'a R = self.reader;
         let cursor = reader
-            .query(pattern.clone(), self.budget.limits.max_term_bytes)
+            .query(pattern, self.budget.limits.max_term_bytes)
             .await
             .map_err(ReadError::Access)?;
         self.budget.check(0)?;
@@ -62,7 +62,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
 
     pub(crate) async fn rows(
         &mut self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
     ) -> Result<Vec<Triple>, ReadError<R::Error>> {
         let mut stream = self.stream(pattern).await?;
         // bounded: every retained row is charged to the per-call triple/byte budget.
@@ -77,7 +77,10 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     }
 
     /// Pull rows only until the first match; the cursor is dropped unread after it.
-    pub(crate) async fn contains(&mut self, pattern: Pattern) -> Result<bool, ReadError<R::Error>> {
+    pub(crate) async fn contains(
+        &mut self,
+        pattern: Pattern<'_>,
+    ) -> Result<bool, ReadError<R::Error>> {
         let mut stream = self.stream(pattern).await?;
         Ok(stream.next(&mut self.budget).await?.is_some())
     }
@@ -111,13 +114,15 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         }
         let implying = crate::assertions::declaration_kind(&class)
             .into_iter()
-            .flat_map(crate::reserved::ImpliedDeclaration::types);
-        for class in std::iter::once(class.clone()).chain(implying) {
+            .flat_map(crate::reserved::ImpliedDeclaration::types)
+            .map(|implied: &'static Term| -> &Term { implied });
+        let (subject, class) = (Subject::Iri(entity.clone()), Term::Iri(class));
+        for class in std::iter::once(&class).chain(implying) {
             let typed = self
                 .contains(Pattern {
-                    subject: Some(Subject::Iri(entity.clone())),
-                    predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
-                    object: Some(Term::Iri(class)),
+                    subject: Some(&subject),
+                    predicate: Some(crate::encode::iri_ref(crate::encode::RDF, "type")),
+                    object: Some(class),
                 })
                 .await?;
             if typed {
@@ -138,7 +143,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     ) -> Result<Vec<Triple>, ReadError<R::Error>> {
         let mut rows = self
             .rows(Pattern {
-                subject: Some(node.clone()),
+                subject: Some(node),
                 ..Pattern::default()
             })
             .await?;

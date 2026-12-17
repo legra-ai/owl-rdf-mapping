@@ -2,6 +2,7 @@
 use crate::encode::{OWL, RDFS};
 use iri_rfc3987::Iri;
 use owl_structural_model::{EntityKind, OwlDatatype, VocabularyTerm};
+use rdf_structural_model::Term;
 
 /// The built-in annotation properties of OWL 2.
 ///
@@ -99,11 +100,11 @@ impl ImpliedDeclaration {
     }
 
     /// The `rdf:type` objects that imply a declaration of `kind`.
-    pub(crate) fn types(kind: EntityKind) -> impl Iterator<Item = Iri<String>> {
+    pub(crate) fn types(kind: EntityKind) -> impl Iterator<Item = &'static Term> {
         Self::TYPES
             .into_iter()
             .filter(move |(_, implied)| *implied == kind)
-            .map(|(name, _)| crate::encode::iri(OWL, name))
+            .map(|(name, _)| crate::encode::term_ref(OWL, name))
     }
 
     /// The implying types of `kind` that precede `class` in the table: the

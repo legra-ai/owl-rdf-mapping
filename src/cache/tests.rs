@@ -1,7 +1,12 @@
 use std::path::Path;
 
 use super::{CacheBudget, CacheKey, CacheOutcome, CachePurpose, IndexCache, InputFingerprint};
-use crate::index::{GovernedIndexError, ResidencyLimit, SealedQuadIndex};
+use iri_rfc3987::Iri;
+use rdf_structural_model::{GraphName, Quad, Subject, Term, Triple};
+
+use crate::index::{
+    GovernedIndexError, GraphScope, MemoryQuadIndexWriter, ResidencyLimit, SealedQuadIndex,
+};
 
 async fn key(path: &Path) -> CacheKey {
     CacheKey::derive(
@@ -115,4 +120,59 @@ async fn second_lookup_hits_and_eviction_is_bounded() {
             .is_some()
     );
     assert!(CacheBudget::try_new(0, 1).is_err());
+}
+
+#[tokio::test]
+async fn memory_index_images_hit_and_damaged_ones_are_rebuilt() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let cache = IndexCache::open(directory.path().join("cache"), CacheBudget::default())
+        .await
+        .expect("cache");
+    let input = directory.path().join("input.rdf");
+    async_fs_io::write_bytes(&input, b"input")
+        .await
+        .expect("write");
+    let build = || async {
+        let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
+        writer
+            .push(Quad::new(
+                Triple::new(
+                    Subject::Iri(Iri::parse("urn:s").expect("iri").to_owned()),
+                    Iri::parse("urn:p").expect("iri").to_owned(),
+                    Term::Iri(Iri::parse("urn:o").expect("iri").to_owned()),
+                ),
+                GraphName::Default,
+            ))
+            .expect("push");
+        writer.finish()
+    };
+    let (built, outcome) = cache.memory_index(&input, build).await.expect("build");
+    assert_eq!(outcome, CacheOutcome::Miss);
+    let (loaded, outcome) = cache
+        .memory_index(&input, || async {
+            panic!("a hit must not build");
+            #[allow(unreachable_code)]
+            build().await
+        })
+        .await
+        .expect("hit");
+    assert_eq!(outcome, CacheOutcome::Hit);
+    assert_eq!(
+        loaded.to_image().expect("image"),
+        built.to_image().expect("image")
+    );
+    let fingerprint = InputFingerprint::of(&input).await.expect("fingerprint");
+    let stored = cache.path(
+        CacheKey::derive(&fingerprint, CachePurpose::MemoryIndex),
+        CachePurpose::MemoryIndex,
+    );
+    let mut image = async_fs_io::read_bounded(&stored, 1 << 20)
+        .await
+        .expect("read");
+    image[10] ^= 1;
+    async_fs_io::write_bytes(&stored, &image)
+        .await
+        .expect("damage");
+    let (_, outcome) = cache.memory_index(&input, build).await.expect("rebuild");
+    assert_eq!(outcome, CacheOutcome::Miss);
 }

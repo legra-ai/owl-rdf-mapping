@@ -28,13 +28,13 @@ pub async fn convert(
             async move {
                 let indexed = ingest.index(&document).await?;
                 let (rendered, source) = match &indexed.index {
-                    DocumentIndex::Memory(index) => (
+                    DocumentIndex::Memory(index, outcome) => (
                         Rendered::write(&document, index, &vocabulary, &target).await?,
-                        IndexSource::Memory,
+                        IndexSource::Memory(*outcome),
                     ),
                     DocumentIndex::Sealed(index, outcome) => (
                         Rendered::write(&document, index, &vocabulary, &target).await?,
-                        IndexSource::Cache(*outcome),
+                        IndexSource::Run(*outcome),
                     ),
                 };
                 Ok((rendered, source, indexed.elapsed))

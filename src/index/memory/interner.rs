@@ -14,6 +14,16 @@ impl TermId {
     /// An id that names no value, for an absent key component.
     pub(super) const NONE: Self = Self(u32::MAX);
 
+    /// The id as stored.
+    pub(super) fn to_bits(self) -> u32 {
+        self.0
+    }
+
+    /// An id read back from a stored index.
+    pub(super) fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
     fn index(self) -> usize {
         self.0 as usize
     }
@@ -74,6 +84,47 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
             .copied()
     }
 
+    /// An interner over `values` already in sealed order, as loaded from a
+    /// stored index.
+    pub(super) fn from_sealed(values: Vec<T>) -> Result<Self, IndexCodecError> {
+        if u32::try_from(values.len()).is_err() {
+            return Err(IndexCodecError::Decode(
+                "more than 2^32 distinct terms".into(),
+            ));
+        }
+        let mut interner = Self {
+            values,
+            ..Self::default()
+        };
+        let (values, hasher) = (&interner.values, &interner.hasher);
+        for (index, value) in values.iter().enumerate() {
+            let hash = hasher.hash_one(value);
+            if interner
+                .table
+                .find(hash, |id| values[id.index()] == *value)
+                .is_some()
+            {
+                return Err(IndexCodecError::Decode("a stored term repeats".into()));
+            }
+            interner
+                .table
+                .insert_unique(hash, TermId(index as u32), |id| {
+                    hasher.hash_one(&values[id.index()])
+                });
+        }
+        Ok(interner)
+    }
+
+    /// Every value, in id order.
+    pub(super) fn values(&self) -> &[T] {
+        &self.values
+    }
+
+    /// Whether `id` names a stored value.
+    pub(super) fn holds(&self, id: TermId) -> bool {
+        id.index() < self.values.len()
+    }
+
     /// The interned value of `id`.
     pub(super) fn get(&self, id: TermId) -> &T {
         &self.values[id.index()]
@@ -82,22 +133,28 @@ impl<T: Hash + Eq + Serialize> Interner<T> {
     /// Renumber ids into canonical encoding order; returns the map from old
     /// to new ids. Each distinct value is encoded once.
     pub(super) fn seal(&mut self) -> Result<Renumbering, IndexCodecError> {
-        // bounded: one encoding per distinct value, dropped on return.
-        let mut order = self
-            .values
-            .iter()
-            .enumerate()
-            .map(|(old, value)| Ok((crate::index::key::cbor(value)?, old)))
-            .collect::<Result<Vec<_>, IndexCodecError>>()?;
-        order.sort_unstable();
+        // bounded: one encoding per distinct value in one arena, dropped on return.
+        let mut arena = Vec::new();
+        let mut spans = Vec::with_capacity(self.values.len());
+        for value in &self.values {
+            let start = arena.len();
+            ciborium::into_writer(value, &mut arena)
+                .map_err(|error| IndexCodecError::Encode(error.to_string()))?;
+            spans.push(start..arena.len());
+        }
+        let mut order: Vec<usize> = (0..self.values.len()).collect();
+        order.sort_unstable_by(|left, right| {
+            arena[spans[*left].clone()].cmp(&arena[spans[*right].clone()])
+        });
+        drop((arena, spans));
         let mut renumbered = vec![TermId::NONE; self.values.len()];
-        for (new, (_, old)) in order.iter().enumerate() {
+        for (new, old) in order.iter().enumerate() {
             renumbered[*old] = TermId(new as u32);
         }
         let mut slots: Vec<Option<T>> = self.values.drain(..).map(Some).collect();
         self.values = order
             .iter()
-            .map(|(_, old)| slots[*old].take().expect("each old id is placed once"))
+            .map(|old| slots[*old].take().expect("each old id is placed once"))
             .collect();
         let (values, hasher) = (&self.values, &self.hasher);
         self.table.clear();

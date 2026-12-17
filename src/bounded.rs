@@ -37,21 +37,55 @@ impl CancellationToken {
         self.0.load(Ordering::Relaxed)
     }
 }
-/// An exact RDF pattern. A reader must scope it to one selected graph.
-#[derive(Debug, Clone, Default)]
-pub struct Pattern {
+/// An exact RDF pattern, borrowing its bound terms. A reader must scope it
+/// to one selected graph.
+///
+/// A probe borrows the terms it already holds instead of cloning them; a
+/// backend that keeps the pattern past [`RdfRead::query`] takes an
+/// [`OwnedPattern`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pattern<'p> {
+    pub subject: Option<&'p Subject>,
+    pub predicate: Option<&'p Iri<String>>,
+    pub object: Option<&'p Term>,
+}
+impl Pattern<'_> {
+    pub fn matches(&self, triple: &Triple) -> bool {
+        self.subject.is_none_or(|v| v == triple.subject())
+            && self.predicate.is_none_or(|v| v == triple.predicate())
+            && self.object.is_none_or(|v| v == triple.object())
+    }
+
+    /// An owned copy, for a cursor that outlives the borrowed terms.
+    #[must_use]
+    pub fn owned(&self) -> OwnedPattern {
+        OwnedPattern {
+            subject: self.subject.cloned(),
+            predicate: self.predicate.cloned(),
+            object: self.object.cloned(),
+        }
+    }
+}
+/// A [`Pattern`] owning its bound terms.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnedPattern {
     pub subject: Option<Subject>,
     pub predicate: Option<Iri<String>>,
     pub object: Option<Term>,
 }
-impl Pattern {
+impl OwnedPattern {
+    /// The pattern borrowing these terms.
+    #[must_use]
+    pub fn as_pattern(&self) -> Pattern<'_> {
+        Pattern {
+            subject: self.subject.as_ref(),
+            predicate: self.predicate.as_ref(),
+            object: self.object.as_ref(),
+        }
+    }
+
     pub fn matches(&self, triple: &Triple) -> bool {
-        self.subject.as_ref().is_none_or(|v| v == triple.subject())
-            && self
-                .predicate
-                .as_ref()
-                .is_none_or(|v| v == triple.predicate())
-            && self.object.as_ref().is_none_or(|v| v == triple.object())
+        self.as_pattern().matches(triple)
     }
 }
 /// Lazy cursor over distinct matching triples. Do not materialize a graph in `next`.
@@ -73,7 +107,7 @@ pub trait RdfRead: Sync {
         Self: 'a;
     fn query(
         &self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
         max_term_bytes: usize,
     ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
 }

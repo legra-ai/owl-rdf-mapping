@@ -2,7 +2,8 @@
 use iri_rfc3987::Iri;
 mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, TripleCursor, read_axiom,
+    CancellationToken, Limits, MappingError, OwnedPattern, Pattern, RdfRead, ReadError,
+    TripleCursor, read_axiom,
 };
 use owl_structural_model::{AnnotationValue, Axiom};
 use owl_xml_codec::{Config, OntologyEvent, OwlXmlWriter, WriteLimits, read};
@@ -33,7 +34,7 @@ impl Graph {
 }
 struct Cursor<'a> {
     rows: &'a [Triple],
-    pattern: Pattern,
+    pattern: OwnedPattern,
     offset: usize,
     term_limit: usize,
 }
@@ -88,12 +89,12 @@ impl RdfRead for Graph {
     type Cursor<'a> = Cursor<'a>;
     async fn query(
         &self,
-        pattern: Pattern,
+        pattern: Pattern<'_>,
         max_term_bytes: usize,
     ) -> Result<Self::Cursor<'_>, Self::Error> {
         Ok(Cursor {
             rows: &self.0,
-            pattern,
+            pattern: pattern.owned(),
             offset: 0,
             term_limit: max_term_bytes,
         })
