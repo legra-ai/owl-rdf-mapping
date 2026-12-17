@@ -17,6 +17,28 @@ fn transitive_property_is_an_object_property() {
         annotations: Default::default(),
     };
     assert!(axioms.contains(&expected), "{axioms:#?}");
+    let declaration = Axiom::declaration(Entity::new(
+        EntityKind::ObjectProperty,
+        iri("http://example.org/#p"),
+    ));
+    assert!(axioms.contains(&declaration), "{axioms:#?}");
+}
+
+/// Table 6 adds `x rdf:type owl:ObjectProperty`: one declaration per
+/// property however many implying types it has, none beside an explicit one.
+#[test]
+fn implied_declaration_is_emitted_once() {
+    let axioms = Fixture::new("table6-implied.rdf").axioms();
+    let declarations = |local: &str| {
+        let expected = Axiom::declaration(Entity::new(
+            EntityKind::ObjectProperty,
+            iri(&format!("urn:table6#{local}")),
+        ));
+        axioms.iter().filter(|axiom| **axiom == expected).count()
+    };
+    assert_eq!(declarations("both"), 1, "{axioms:#?}");
+    assert_eq!(declarations("declared"), 1, "{axioms:#?}");
+    assert_eq!(axioms.len(), 5, "{axioms:#?}");
 }
 
 /// WebOnt SymmetricProperty-002 and TransitiveProperty-002.

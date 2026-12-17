@@ -1,15 +1,17 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
+mod role;
+
 use crate::bounded::Budget;
 use crate::decode::Decoder;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, axiom_predicate, iri, structural_predicate};
+use crate::encode::{OWL, RDF, iri};
+use crate::implied::AddedDeclaration;
+use role::{Evidence, Role, Selection};
 
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 use crate::{
     CancellationToken, DeclarationLookup, HeaderItem, Limits, MappingError, Pattern, RdfRead,
     ReadError, TripleCursor,
 };
-use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, OntologyId};
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -49,148 +51,6 @@ impl DocumentEntry {
     }
 }
 
-/// What a subject node is, judged from its own outgoing triples.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Role {
-    /// The subject of `rdf:type owl:Ontology`.
-    Ontology,
-    /// An `owl:Axiom`/`owl:Annotation` reification descriptor.
-    Descriptor,
-    /// The blank node of an n-ary axiom form, with its type.
-    NaryAxiom(Iri<String>),
-    /// A blank class expression, data range, list, or inverse property.
-    Structural,
-    /// A named resource or an anonymous individual.
-    Resource,
-}
-
-/// How the document reader treats one triple.
-enum Selection {
-    OntologyRoot,
-    HeaderRoot,
-    AxiomRoot,
-    Consumed,
-}
-
-impl Role {
-    const NARY_TYPES: [&'static str; 4] = [
-        "AllDisjointClasses",
-        "AllDisjointProperties",
-        "AllDifferent",
-        "NegativePropertyAssertion",
-    ];
-    const STRUCTURAL_TYPES: [(&'static str, &'static str); 6] = [
-        (OWL, "Restriction"),
-        (OWL, "Class"),
-        (RDFS, "Datatype"),
-        (RDF, "List"),
-        (OWL, "Axiom"),
-        (OWL, "Annotation"),
-    ];
-    /// The constraining facets of the OWL 2 datatype map (Structural
-    /// Specification §4): XSD facets and `rdf:langRange`. A blank node
-    /// carrying one is a facet descriptor of a datatype restriction.
-    fn is_facet(predicate: &Iri<String>) -> bool {
-        const FACETS: [&str; 11] = [
-            "length",
-            "minLength",
-            "maxLength",
-            "pattern",
-            "minInclusive",
-            "minExclusive",
-            "maxInclusive",
-            "maxExclusive",
-            "totalDigits",
-            "fractionDigits",
-            "langRange",
-        ];
-        let local = predicate.as_str().strip_prefix(XSD).or_else(|| {
-            predicate
-                .as_str()
-                .strip_prefix(RDF)
-                .filter(|local| *local == "langRange")
-        });
-        local.is_some_and(|local| FACETS.contains(&local))
-    }
-
-    /// Mapping §3: which triples start an item and which belong to the
-    /// structure of another item's root.
-    fn select(&self, triple: &Triple) -> Selection {
-        let typed = |ns: &str, local: &str| {
-            triple.predicate() == name(RDF, "type") && triple.object() == name(ns, local)
-        };
-        match self {
-            Self::Ontology if typed(OWL, "Ontology") => Selection::OntologyRoot,
-            Self::Ontology => Selection::HeaderRoot,
-            Self::Descriptor => Selection::Consumed,
-            Self::NaryAxiom(kind)
-                if triple.predicate() == name(RDF, "type")
-                    && triple.object() == &Term::Iri(kind.clone()) =>
-            {
-                Selection::AxiomRoot
-            }
-            Self::NaryAxiom(_) => Selection::Consumed,
-            Self::Structural
-                if axiom_predicate(triple.predicate())
-                    || matches!(triple.object(), Term::Iri(kind)
-                        if triple.predicate() == name(RDF, "type")
-                            && crate::assertions::characteristic_type(kind).is_some()) =>
-            {
-                Selection::AxiomRoot
-            }
-            Self::Structural => Selection::Consumed,
-            Self::Resource => Selection::AxiomRoot,
-        }
-    }
-}
-
-/// Facts about a blank node gathered in one streaming pass.
-#[derive(Default)]
-struct Evidence {
-    descriptor: bool,
-    nary: Option<Iri<String>>,
-    structural: bool,
-}
-
-impl Evidence {
-    fn observe(&mut self, row: &Triple) {
-        let predicate = row.predicate();
-        if predicate == name(OWL, "annotatedSource") {
-            self.descriptor = true;
-        } else if predicate == name(RDF, "type") {
-            if let Term::Iri(kind) = row.object() {
-                if let Some(local) = kind.as_str().strip_prefix(OWL)
-                    && Role::NARY_TYPES.contains(&local)
-                {
-                    self.nary = Some(kind.clone());
-                }
-                if Role::STRUCTURAL_TYPES
-                    .iter()
-                    .any(|(ns, local)| kind == name(ns, local))
-                {
-                    self.structural = true;
-                }
-            }
-        } else if (structural_predicate(predicate) && !axiom_predicate(predicate))
-            || Role::is_facet(predicate)
-        {
-            self.structural = true;
-        }
-    }
-
-    fn role(self) -> Role {
-        if self.descriptor {
-            Role::Descriptor
-        } else if let Some(kind) = self.nary {
-            Role::NaryAxiom(kind)
-        } else if self.structural {
-            Role::Structural
-        } else {
-            Role::Resource
-        }
-    }
-}
-
 /// Reverse-map a whole ontology document graph (Mapping §3) as a pull-based
 /// asynchronous stream of [`DocumentEntry`] values.
 ///
@@ -201,7 +61,9 @@ impl Evidence {
 /// Triples of blank class expressions, data ranges, lists, inverse property
 /// expressions and reification descriptors are consumed by their root and
 /// not reported separately. Items arrive in the order of their main triples
-/// in the scan; none is buffered.
+/// in the scan; none is buffered, except the one declaration Mapping
+/// Table 6 adds beside an OWL 1 DL characteristic type, which follows the
+/// item of that type.
 ///
 /// Memory stays bounded independent of the document size: the reader keeps
 /// the scan cursor, the first ontology subject, and the role of the most
@@ -225,6 +87,8 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     scan: Option<R::Cursor<'a>>,
     ontology: Option<Subject>,
     recent: Option<(Subject, Role)>,
+    /// The declaration Table 6 adds beside the previous main triple.
+    added: Option<DocumentEntry>,
 }
 
 impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
@@ -243,11 +107,15 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             scan: None,
             ontology: None,
             recent: None,
+            added: None,
         }
     }
 
     /// The next entry, or `None` after the last triple of the document.
     pub async fn next(&mut self) -> Result<Option<DocumentEntry>, ReadError<R::Error>> {
+        if let Some(entry) = self.added.take() {
+            return Ok(Some(entry));
+        }
         loop {
             self.check()?;
             let Some(triple) = self.scanned().await? else {
@@ -262,11 +130,19 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                     Ok(Some(item)) => Ok(item),
                     Err(error) => Err(error),
                 },
-                Selection::AxiomRoot => self
-                    .decoder(&triple)?
-                    .graph_axiom()
-                    .await
-                    .map(|axiom| DocumentItem::Axiom(Box::new(axiom))),
+                Selection::AxiomRoot => {
+                    let axiom = self.decoder(&triple)?.graph_axiom().await;
+                    if axiom.is_ok()
+                        && let Some(added) =
+                            AddedDeclaration::of(self.graph, self.limits, &triple).await?
+                    {
+                        self.added = Some(DocumentEntry {
+                            root: triple.clone(),
+                            outcome: Ok(DocumentItem::Axiom(Box::new(added))),
+                        });
+                    }
+                    axiom.map(|axiom| DocumentItem::Axiom(Box::new(axiom)))
+                }
             };
             return match outcome {
                 Ok(item) => Ok(Some(DocumentEntry {

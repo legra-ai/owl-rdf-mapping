@@ -106,6 +106,23 @@ impl ImpliedDeclaration {
             .map(|(name, _)| crate::encode::iri(OWL, name))
     }
 
+    /// The implying types of `kind` that precede `class` in the table: the
+    /// first implying type present on an entity is the one whose triple
+    /// stands for the added declaration.
+    pub(crate) fn earlier_types(
+        class: &Iri<String>,
+        kind: EntityKind,
+    ) -> impl Iterator<Item = Iri<String>> {
+        let position = Self::TYPES
+            .iter()
+            .position(|(name, _)| class.as_str().strip_prefix(OWL) == Some(*name))
+            .unwrap_or(0);
+        Self::TYPES[..position]
+            .iter()
+            .filter(move |(_, implied)| *implied == kind)
+            .map(|(name, _)| crate::encode::iri(OWL, name))
+    }
+
     /// `owl:OntologyProperty`: the type whose triple is replaced by a
     /// declaration rather than kept beside it.
     pub(crate) fn replaces_triple(class: &Iri<String>) -> bool {
