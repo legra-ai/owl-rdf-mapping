@@ -107,6 +107,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
       - run: python3 scripts/test_grapharch_pages.py
+      - run: python3 scripts/test_competitor_watch.py
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: 1.99.1
