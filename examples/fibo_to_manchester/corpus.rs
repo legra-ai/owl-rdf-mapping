@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_fs_io::{DirectoryEntryKind, DirectoryReader};
 use iri_rfc3987::Iri;
+use owl_rdf_mapping::index::IndexCodecError;
 
 use crate::error::RunError;
 
@@ -16,6 +17,14 @@ pub struct Document {
 }
 
 impl Document {
+    /// The failure of interning this document into memory.
+    pub fn memory_index_failed(&self, source: IndexCodecError) -> RunError {
+        RunError::MemoryIndex {
+            path: self.path.clone(),
+            source,
+        }
+    }
+
     /// Size in bytes when discovered.
     pub fn size(&self) -> u64 {
         self.size
