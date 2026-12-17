@@ -35,7 +35,9 @@ impl VocabularyTable {
         if triple.predicate() != name(RDF, "type") {
             return;
         }
-        if let Some(kind) = declaration_kind(class) {
+        if let Some(kind) =
+            declaration_kind(class).or_else(|| crate::reserved::ImpliedDeclaration::kind(class))
+        {
             self.declare_text(entity.as_str(), DeclaredKinds::empty().with(kind));
         }
     }

@@ -87,7 +87,8 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     /// declaration lookup, which also covers declarations made outside the
     /// graph; the graph is queried only when the lookup does not hold it.
     /// The built-in entities are implicitly declared (Structural
-    /// Specification §5.8, Table 5).
+    /// Specification §5.8, Table 5), and the OWL 1 types of Mapping Table 6
+    /// imply their declarations.
     pub(crate) async fn has_type(
         &mut self,
         entity: &Iri<String>,
@@ -108,12 +109,22 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
                 return Ok(external.contains(kind));
             }
         }
-        self.contains(Pattern {
-            subject: Some(Subject::Iri(entity.clone())),
-            predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
-            object: Some(Term::Iri(class)),
-        })
-        .await
+        let implying = crate::assertions::declaration_kind(&class)
+            .into_iter()
+            .flat_map(crate::reserved::ImpliedDeclaration::types);
+        for class in std::iter::once(class.clone()).chain(implying) {
+            let typed = self
+                .contains(Pattern {
+                    subject: Some(Subject::Iri(entity.clone())),
+                    predicate: Some(crate::encode::iri(crate::encode::RDF, "type")),
+                    object: Some(Term::Iri(class)),
+                })
+                .await?;
+            if typed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The complete outgoing edge set of one structural node, minus the root

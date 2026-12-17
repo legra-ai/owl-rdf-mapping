@@ -75,3 +75,40 @@ impl BuiltinEntity {
             .map(|(kind, _, _)| *kind)
     }
 }
+
+/// Mapping §3.1.2 Table 6 (OWL 1 DL compatibility): `rdf:type` objects
+/// whose triple implies a declaration, as if the declaration triple were
+/// added to the graph.
+pub(crate) struct ImpliedDeclaration;
+
+impl ImpliedDeclaration {
+    const TYPES: [(&'static str, EntityKind); 4] = [
+        ("OntologyProperty", EntityKind::AnnotationProperty),
+        ("InverseFunctionalProperty", EntityKind::ObjectProperty),
+        ("TransitiveProperty", EntityKind::ObjectProperty),
+        ("SymmetricProperty", EntityKind::ObjectProperty),
+    ];
+
+    /// The declaration kind `class` implies as the object of `rdf:type`.
+    pub(crate) fn kind(class: &Iri<String>) -> Option<EntityKind> {
+        let local = class.as_str().strip_prefix(OWL)?;
+        Self::TYPES
+            .iter()
+            .find(|(name, _)| *name == local)
+            .map(|(_, kind)| *kind)
+    }
+
+    /// The `rdf:type` objects that imply a declaration of `kind`.
+    pub(crate) fn types(kind: EntityKind) -> impl Iterator<Item = Iri<String>> {
+        Self::TYPES
+            .into_iter()
+            .filter(move |(_, implied)| *implied == kind)
+            .map(|(name, _)| crate::encode::iri(OWL, name))
+    }
+
+    /// `owl:OntologyProperty`: the type whose triple is replaced by a
+    /// declaration rather than kept beside it.
+    pub(crate) fn replaces_triple(class: &Iri<String>) -> bool {
+        class.as_str().strip_prefix(OWL) == Some("OntologyProperty")
+    }
+}

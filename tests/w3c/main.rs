@@ -8,5 +8,6 @@ mod support;
 mod builtins;
 mod class_axioms;
 mod document;
+mod property_typing;
 mod table15;
 mod table18;
