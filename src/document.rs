@@ -6,6 +6,7 @@ use crate::decode::Decoder;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, iri};
 use crate::implied::AddedDeclaration;
+use crate::redundant::RedundantType;
 use role::{Evidence, Role, Selection};
 
 use crate::{
@@ -122,7 +123,13 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                 return Ok(None);
             };
             let role = self.role(triple.subject()).await?;
-            let outcome = match role.select(&triple) {
+            let mut selection = role.select(&triple);
+            if matches!(selection, Selection::AxiomRoot)
+                && RedundantType::is_redundant(self.graph, self.limits, &triple).await?
+            {
+                selection = Selection::Consumed;
+            }
+            let outcome = match selection {
                 Selection::Consumed => continue,
                 Selection::OntologyRoot => self.ontology(&triple).await,
                 Selection::HeaderRoot => match self.decoder(&triple)?.header_triple().await {
