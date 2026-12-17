@@ -12,6 +12,12 @@ pub enum IndexedReadError<E> {
     /// `(?, owl:annotatedSource, x)` and the full scan.
     #[error("pattern without a bound subject is not indexed")]
     UnindexedPattern,
+    /// More ontology headers than a scan holds; a document has one.
+    #[error("graph declares more than {limit} ontologies")]
+    TooManyOntologies {
+        /// The scan's bound.
+        limit: usize,
+    },
     /// A stored term exceeds the caller's `max_term_bytes`.
     #[error("stored term exceeds {limit} bytes")]
     TermTooLarge {

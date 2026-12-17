@@ -2,6 +2,7 @@
 mod cursor;
 mod error;
 mod reader;
+mod scan;
 mod tagged;
 
 pub use cursor::IndexedCursor;

@@ -3,6 +3,7 @@ use futures_util::StreamExt;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::IndexedReadError;
+use super::scan::HeaderFirstScan;
 use crate::bounded::{blank_bytes, literal_bytes};
 use crate::index::{IndexEdge, IndexEntry, QuadIndex};
 use crate::{Pattern, TripleCursor};
@@ -16,9 +17,30 @@ pub(super) enum EdgeFilter {
     Backlinks,
 }
 
+/// Where a cursor's entries come from.
+pub(super) enum EntrySource<'a, I: QuadIndex + 'a> {
+    /// One seek or range stream.
+    Stream(I::Entries<'a>),
+    /// The header-first full scan of a graph.
+    Scan(Box<HeaderFirstScan<'a, I>>),
+}
+
+impl<'a, I: QuadIndex + 'a> EntrySource<'a, I> {
+    async fn next(&mut self) -> Result<Option<IndexEntry>, IndexedReadError<I::Error>> {
+        match self {
+            Self::Stream(stream) => stream
+                .next()
+                .await
+                .transpose()
+                .map_err(IndexedReadError::Index),
+            Self::Scan(scan) => scan.next().await,
+        }
+    }
+}
+
 /// Rows of one [`crate::Pattern`] pulled one entry at a time.
 pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
-    entries: I::Entries<'a>,
+    entries: EntrySource<'a, I>,
     pattern: Pattern,
     filter: EdgeFilter,
     max_term_bytes: usize,
@@ -26,7 +48,7 @@ pub struct IndexedCursor<'a, I: QuadIndex + 'a> {
 
 impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
     pub(super) fn new(
-        entries: I::Entries<'a>,
+        entries: EntrySource<'a, I>,
         pattern: Pattern,
         filter: EdgeFilter,
         max_term_bytes: usize,
@@ -73,8 +95,8 @@ impl<'a, I: QuadIndex + 'a> TripleCursor for IndexedCursor<'a, I> {
     type Error = IndexedReadError<I::Error>;
 
     async fn next(&mut self) -> Result<Option<Triple>, Self::Error> {
-        while let Some(entry) = self.entries.next().await {
-            let Some(row) = self.row(entry.map_err(IndexedReadError::Index)?) else {
+        while let Some(entry) = self.entries.next().await? {
+            let Some(row) = self.row(entry) else {
                 continue;
             };
             if !self.pattern.matches(&row) {

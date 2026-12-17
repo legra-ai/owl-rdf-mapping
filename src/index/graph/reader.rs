@@ -1,7 +1,8 @@
 //! Graph-scoped pattern queries answered by index seeks.
 use rdf_structural_model::{GraphName, Subject, Term};
 
-use super::cursor::EdgeFilter;
+use super::cursor::{EdgeFilter, EntrySource};
+use super::scan::HeaderFirstScan;
 use super::{IndexedCursor, IndexedReadError};
 use crate::encode::{OWL, iri};
 use crate::index::QuadIndex;
@@ -11,8 +12,8 @@ use crate::{Pattern, RdfRead};
 ///
 /// A subject-bound pattern seeks the subject's group; `(?,
 /// owl:annotatedSource, x)` seeks the backlinks stored under `x`; the empty
-/// pattern scans the graph in index order (named typing first, then one
-/// subject group after another). Any other pattern is refused with
+/// pattern scans the graph with each ontology header group first, then in
+/// index order (named typing, then one subject group after another). Any other pattern is refused with
 /// [`IndexedReadError::UnindexedPattern`] rather than answered by a scan.
 #[derive(Debug)]
 pub struct IndexedGraph<'a, I> {
@@ -47,6 +48,16 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
         max_term_bytes: usize,
     ) -> Result<Self::Cursor<'_>, Self::Error> {
         let (entries, filter) = match (&pattern.subject, &pattern.predicate, &pattern.object) {
+            (None, None, None) => {
+                let scan = Box::new(HeaderFirstScan::new(self.index, self.graph.clone()));
+                let source = EntrySource::Scan(scan);
+                return Ok(IndexedCursor::new(
+                    source,
+                    pattern,
+                    EdgeFilter::Outgoing,
+                    max_term_bytes,
+                ));
+            }
             (Some(subject), _, _) => (
                 self.index.group(&self.graph, subject).await,
                 EdgeFilter::Outgoing,
@@ -62,10 +73,9 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                     EdgeFilter::Backlinks,
                 )
             }
-            (None, None, None) => (self.index.roots(&self.graph).await, EdgeFilter::Outgoing),
             _ => return Err(IndexedReadError::UnindexedPattern),
         };
-        let entries = entries.map_err(IndexedReadError::Index)?;
+        let entries = EntrySource::Stream(entries.map_err(IndexedReadError::Index)?);
         Ok(IndexedCursor::new(entries, pattern, filter, max_term_bytes))
     }
 }

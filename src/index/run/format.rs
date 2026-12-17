@@ -20,14 +20,15 @@ pub(super) const MAX_RECORD_BYTES: u32 = 64 << 20;
 /// Version of the sealed index layout and its key semantics.
 ///
 /// Part of every cache key: any change to the layout, the key order or the
-/// set of stored entries (version 1 keys by graph, rank and subject) must
+/// set of stored entries (version 2 keys by graph, rank and subject, with
+/// an ontology header rank) must
 /// bump it so stale cached indexes are never read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IndexFormatVersion(u32);
 
 impl IndexFormatVersion {
     /// The layout written by this crate.
-    pub const CURRENT: Self = Self(1);
+    pub const CURRENT: Self = Self(2);
 
     /// The numeric version.
     #[must_use]
