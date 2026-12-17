@@ -26,9 +26,9 @@ pub trait QuadIndexWriter {
 ///
 /// Within one graph and rank all entries of a subject are contiguous and its
 /// `rdf:type` edges come first; see [`super::EdgeClass`].
-pub trait QuadIndex {
+pub trait QuadIndex: Sync {
     /// Backend failure.
-    type Error;
+    type Error: Send;
     /// The stream of distinct stored graph names, in sort order.
     type Graphs<'a>: Stream<Item = Result<GraphName, Self::Error>> + Unpin + Send
     where
