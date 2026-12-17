@@ -148,7 +148,7 @@ fn data_property_does_not_make_an_unknown_filler_a_datatype() {
     graph.rows.push(declaration("urn:p", "DatatypeProperty"));
     assert!(matches!(
         error(decode(&root, &graph)),
-        MappingError::Malformed("data range requires an unambiguous named datatype")
+        MappingError::DatatypeTyping(datatype) if datatype == "urn:B"
     ));
 }
 

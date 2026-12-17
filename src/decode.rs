@@ -199,6 +199,44 @@ impl<R: RdfRead> Decoder<'_, R> {
         })
     }
 
+    /// True when the named resource is a datatype: a built-in OWL 2
+    /// datatype, `rdfs:Literal`, or a resource typed `rdfs:Datatype`.
+    async fn is_datatype(&mut self, name: &Iri<String>) -> Result<bool, ReadError<R::Error>> {
+        if name == &iri(RDFS, "Literal")
+            || owl_structural_model::OwlDatatype::from_iri(name).is_some()
+        {
+            return Ok(true);
+        }
+        self.contains(Pattern {
+            subject: Some(Subject::Iri(name.clone())),
+            predicate: Some(iri(RDF, "type")),
+            object: Some(Term::Iri(iri(RDFS, "Datatype"))),
+        })
+        .await
+    }
+
+    /// Mapping §3.2.5 Table 16: `x owl:equivalentClass y` is a datatype
+    /// definition when `x` is a datatype and an EquivalentClasses axiom over
+    /// two class expressions otherwise.
+    async fn equivalence(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+        let main = self.main;
+        if let Subject::Iri(name) = main.subject()
+            && self.is_datatype(name).await?
+        {
+            let datatype = self.named_datatype(&term(main.subject()), 1).await?;
+            let range = self.data_range(main.object(), 1, &mut Vec::new()).await?;
+            return Ok(Axiom::datatype_definition(datatype, range));
+        }
+        let left = self
+            .expression(term(main.subject()), 1, &mut Vec::new())
+            .await?;
+        let right = self
+            .expression(main.object().clone(), 1, &mut Vec::new())
+            .await?;
+        Ok(Axiom::equivalent_classes(vec![left, right])
+            .map_err(|_| MappingError::Malformed("equivalentClass requires distinct classes"))?)
+    }
+
     async fn named_datatype(
         &mut self,
         value: &Term,
@@ -227,10 +265,7 @@ impl<R: RdfRead> Decoder<'_, R> {
                 .iter()
                 .any(|row| row.object() == &Term::Iri(iri(OWL, "Class")))
         {
-            return Err(MappingError::Malformed(
-                "data range requires an unambiguous named datatype",
-            )
-            .into());
+            return Err(MappingError::DatatypeTyping(datatype.to_string()).into());
         }
         Ok(datatype.clone())
     }
@@ -534,6 +569,9 @@ impl<R: RdfRead> Decoder<'_, R> {
             }
             path.push(node.clone());
             let rows = self.outgoing(&node).await?;
+            if one(&rows, RDF, "type")? == &Term::Iri(iri(RDFS, "Datatype")) {
+                return Err(MappingError::Malformed("datatype used as class expression").into());
+            }
             if one(&rows, RDF, "type")? == &Term::Iri(iri(OWL, "Class")) {
                 let expression = self.class_constructor(&rows, depth, path).await?;
                 path.pop();
@@ -921,7 +959,7 @@ pub(crate) fn optional<'a>(
     let mut found = None;
     for row in rows.iter().filter(|t| t.predicate() == &predicate) {
         if found.is_some_and(|v| v != row.object()) {
-            return Err(MappingError::Malformed("multiple distinct values"));
+            return Err(MappingError::Ambiguous(predicate.to_string()));
         }
         found = Some(row.object());
     }
@@ -1024,11 +1062,7 @@ pub async fn read_axiom<R: RdfRead>(
         let chain = decoder.chain(root.object()).await?;
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), sup)
     } else if root.predicate() == &iri(OWL, "equivalentClass") {
-        let datatype = decoder.named_datatype(&term(root.subject()), 1).await?;
-        let range = decoder
-            .data_range(root.object(), 1, &mut Vec::new())
-            .await?;
-        Axiom::datatype_definition(datatype, range)
+        decoder.equivalence().await?
     } else if root.predicate() == &iri(OWL, "hasKey") {
         let class = decoder
             .expression(term(root.subject()), 1, &mut Vec::new())
