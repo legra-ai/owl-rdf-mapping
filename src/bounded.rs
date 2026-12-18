@@ -216,6 +216,10 @@ pub enum MappingError {
     /// its mapping pattern allows once; no unique structure matches.
     #[error("ambiguous RDF mapping: multiple distinct values for {0}")]
     Ambiguous(String),
+    /// A list's last `rdf:rest` is an IRI other than `rdf:nil`, so it is not
+    /// a sequence (Mapping §3, Table 3: `T(SEQ ...)` ends in `rdf:nil`).
+    #[error("RDF list ends in {0}, not rdf:nil (Mapping §3, Table 3)")]
+    ListTerminator(String),
 }
 impl MappingError {
     /// `property` is not declared as exactly one of the `expected` kinds.
