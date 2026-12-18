@@ -49,7 +49,9 @@ impl Input<'_> {
     fn data_range(&mut self, range: &DataRange, depth: usize) -> Result<(), MappingError> {
         self.budget.node(depth)?;
         match range {
-            DataRange::Datatype(iri) => self.iri(iri),
+            DataRange::Datatype(iri) | DataRange::NaryDatatype { datatype: iri, .. } => {
+                self.iri(iri)
+            }
             DataRange::DataIntersectionOf(members) | DataRange::DataUnionOf(members) => {
                 for member in members.as_slice() {
                     self.data_range(member, depth + 1)?;
@@ -289,14 +291,16 @@ pub(crate) fn validate(
         }
         Axiom::DataPropertyRange {
             property, range, ..
-        }
-        | Axiom::DatatypeDefinition {
-            datatype: property,
-            range,
-            ..
         } => {
             input.budget.node(1)?;
             input.iri(property)?;
+            input.data_range(range.as_data_range(), 1)?;
+        }
+        Axiom::DatatypeDefinition {
+            datatype, range, ..
+        } => {
+            input.budget.node(1)?;
+            input.iri(datatype)?;
             input.data_range(range, 1)?;
         }
         Axiom::AnnotationPropertyDomain {

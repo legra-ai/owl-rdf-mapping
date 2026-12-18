@@ -1,11 +1,12 @@
 //! Recursive class expressions: constructors and restrictions.
+use super::data_range_arity::UNARY_DATA_RANGE;
 use super::{Decoder, allowed, nonnegative_integer, one, optional};
 use crate::DeclarationLookup;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, XSD_BOOLEAN, iri, subject};
 use crate::{MappingError, RdfRead};
 use owl_structural_model::{
-    ClassExpression, DataRange, EntityKind, ObjectPropertyExpression, VocabularyTerm,
+    ClassExpression, EntityKind, ObjectPropertyExpression, UnaryDataRange, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term};
 
@@ -121,8 +122,11 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                     match self.property_kind(name, expected).await? {
                         PropertyKind::Data if on_class.is_none() => {
                             let range = match on_data_range {
-                                Some(range) => self.data_range(range, depth + 1, path).await?,
-                                None => DataRange::datatype(iri(RDFS, "Literal")),
+                                Some(range) => UnaryDataRange::try_new(
+                                    self.data_range(range, depth + 1, path).await?,
+                                )
+                                .map_err(|_| MappingError::Malformed(UNARY_DATA_RANGE))?,
+                                None => UnaryDataRange::datatype(iri(RDFS, "Literal")),
                             };
                             let property = name.clone();
                             path.pop();

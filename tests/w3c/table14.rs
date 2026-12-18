@@ -9,7 +9,7 @@ fn ranges(file: &'static str) -> Vec<DataRange> {
         .axioms()
         .into_iter()
         .filter_map(|axiom| match axiom {
-            Axiom::DataPropertyRange { range, .. } => Some(range),
+            Axiom::DataPropertyRange { range, .. } => Some(range.into_data_range()),
             _ => None,
         })
         .collect()

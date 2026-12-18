@@ -6,10 +6,10 @@ use owl_rdf_mapping::{
     TripleCursor, read_axiom,
 };
 use owl_structural_model::{AnnotationValue, Axiom};
-use owl_xml_codec::{Config, OntologyEvent, OwlXmlWriter, WriteLimits, read};
+use owl_xml_codec::{Config, OntologyEvent, OwlXmlWriter, WriteLimits};
 use rdf_structural_model::{LiteralFacets, Subject, Term, Triple};
 use std::{collections::BTreeMap, convert::Infallible, num::NonZeroUsize};
-use support::map_axiom;
+use support::{map_axiom, read};
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()

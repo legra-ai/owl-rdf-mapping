@@ -19,6 +19,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         if *tail == name(RDF, "nil") {
             return Ok(None);
         }
+        if let Term::Iri(terminator) = tail {
+            return Err(MappingError::ListTerminator(terminator.to_string()).into());
+        }
         self.budget.node(1)?;
         let node = subject(tail)?;
         if visited.contains(&node) {

@@ -1,11 +1,12 @@
 //! Object-property typing, subproperties, domains and ranges.
 use super::Decoder;
+use super::data_range_arity::UNARY_DATA_RANGE;
 use crate::DeclarationLookup;
 use crate::encode::term;
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, ObjectPropertyExpression, SubObjectPropertyExpression,
+    Axiom, ClassExpression, ObjectPropertyExpression, SubObjectPropertyExpression, UnaryDataRange,
 };
 use rdf_structural_model::{Subject, Term};
 
@@ -78,7 +79,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             .property_kind(property, crate::ExpectedProperty::Any)
             .await?;
         if matches!(kind, PropertyKind::Data) && !is_domain {
-            let range = self.data_range(target, 1, &mut Vec::new()).await?;
+            let range = UnaryDataRange::try_new(self.data_range(target, 1, &mut Vec::new()).await?)
+                .map_err(|_| MappingError::Malformed(UNARY_DATA_RANGE))?;
             return Ok(Axiom::DataPropertyRange {
                 property: property.clone(),
                 range,

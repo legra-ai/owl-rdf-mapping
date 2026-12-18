@@ -14,14 +14,14 @@ impl<S: TripleSink> Encoder<'_, S> {
         depth: usize,
     ) -> Result<Term, ReadError<S::Error>> {
         self.budget.check(depth)?;
-        if let DataRange::Datatype(datatype) = range {
+        if let DataRange::Datatype(datatype) | DataRange::NaryDatatype { datatype, .. } = range {
             return Ok(Term::Iri(datatype.clone()));
         }
         let node = self.blank(depth)?;
         self.edge(&node, RDF, "type", Term::Iri(iri(RDFS, "Datatype")))
             .await?;
         match range {
-            DataRange::Datatype(_) => {
+            DataRange::Datatype(_) | DataRange::NaryDatatype { .. } => {
                 unreachable!("named ranges return before descriptor allocation")
             }
             DataRange::DataIntersectionOf(members) | DataRange::DataUnionOf(members) => {

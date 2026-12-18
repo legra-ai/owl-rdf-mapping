@@ -2,6 +2,7 @@
 mod annotations;
 mod constructor;
 mod data_range;
+mod data_range_arity;
 mod decoder;
 mod enumeration;
 mod expression;
