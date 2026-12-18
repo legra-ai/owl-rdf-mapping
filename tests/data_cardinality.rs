@@ -1,7 +1,7 @@
 mod support;
 
 use owl_rdf_mapping::{CancellationToken, Limits, read_axiom};
-use owl_structural_model::{Axiom, Cardinality, ClassExpression, DataRange};
+use owl_structural_model::{Axiom, Cardinality, ClassExpression, UnaryDataRange};
 use rdf_structural_model::{Literal, Subject, Term};
 use support::map_axiom;
 use support::{Graph, OWL, iri, run, vocab};
@@ -16,7 +16,7 @@ fn qualified_and_unqualified_data_cardinality_use_w3c_rdf_shapes() {
     let property = p.clone();
     let cardinality = Cardinality::try_new("184467440737095516160").unwrap();
     let named = ClassExpression::named(iri("urn:Named"));
-    let filler = DataRange::datatype(vocab(XSD, "integer"));
+    let filler = UnaryDataRange::datatype(vocab(XSD, "integer"));
     let cases = [
         (
             ClassExpression::DataMinCardinality {
@@ -40,7 +40,7 @@ fn qualified_and_unqualified_data_cardinality_use_w3c_rdf_shapes() {
             ClassExpression::DataExactCardinality {
                 cardinality: cardinality.clone(),
                 property,
-                range: DataRange::datatype(vocab(
+                range: UnaryDataRange::datatype(vocab(
                     "http://www.w3.org/2000/01/rdf-schema#",
                     "Literal",
                 )),

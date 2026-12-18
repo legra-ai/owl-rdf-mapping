@@ -2,7 +2,7 @@ mod support;
 
 use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
 use owl_structural_model::{
-    Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, DataRange,
+    Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, UnaryDataRange,
 };
 use rdf_structural_model::{Subject, Term, Triple};
 use support::map_axiom;
@@ -43,7 +43,7 @@ fn named_data_domains_and_ranges_round_trip_with_annotations() {
         (
             Axiom::DataPropertyRange {
                 property: iri("urn:data"),
-                range: DataRange::Datatype(iri(XSD_STRING)),
+                range: UnaryDataRange::datatype(iri(XSD_STRING)),
                 annotations: Default::default(),
             },
             root("range", XSD_STRING),
@@ -52,7 +52,7 @@ fn named_data_domains_and_ranges_round_trip_with_annotations() {
         (
             Axiom::DataPropertyRange {
                 property: iri("urn:data"),
-                range: DataRange::Datatype(iri("urn:custom")),
+                range: UnaryDataRange::datatype(iri("urn:custom")),
                 annotations: Default::default(),
             },
             root("range", "urn:custom"),

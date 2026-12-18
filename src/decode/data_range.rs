@@ -1,4 +1,5 @@
 //! Named datatypes and recursive data ranges.
+use super::data_range_arity::DataRangeArity;
 use super::{Decoder, allowed, one, optional};
 use crate::DeclarationLookup;
 use crate::encode::name;
@@ -209,7 +210,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         some: bool,
         depth: usize,
     ) -> Result<ClassExpression, ReadError<R::Error>> {
-        let range = self.data_range(value, depth, &mut Vec::new()).await?;
+        let range = self
+            .data_range(value, depth, &mut Vec::new())
+            .await?
+            .at_property_count(properties.len())?;
         let build = if some {
             ClassExpression::data_some_values_from
         } else {

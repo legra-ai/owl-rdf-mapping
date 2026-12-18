@@ -1,7 +1,9 @@
 mod support;
 
 use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
-use owl_structural_model::{Axiom, ClassExpression, DataRange, FacetRestriction, OwlLiteral};
+use owl_structural_model::{
+    Axiom, ClassExpression, DataRange, FacetRestriction, OwlLiteral, UnaryDataRange,
+};
 use rdf_structural_model::{Subject, Term};
 use support::map_axiom;
 use support::*;
@@ -31,7 +33,7 @@ fn all_data_range_forms_round_trip_in_property_ranges_and_quantifiers() {
     for axiom in [
         Axiom::DataPropertyRange {
             property: iri("urn:p"),
-            range: range(),
+            range: UnaryDataRange::try_new(range()).unwrap(),
             annotations: Default::default(),
         },
         Axiom::sub_class_of(
@@ -85,9 +87,10 @@ fn all_data_range_forms_round_trip_in_property_ranges_and_quantifiers() {
 fn compound_range_rejects_cycles_and_competing_operators() {
     let axiom = Axiom::DataPropertyRange {
         property: iri("urn:p"),
-        range: DataRange::data_complement_of(DataRange::datatype(iri(
+        range: UnaryDataRange::try_new(DataRange::data_complement_of(DataRange::datatype(iri(
             "http://www.w3.org/2001/XMLSchema#string",
-        ))),
+        ))))
+        .unwrap(),
         annotations: Default::default(),
     };
     let limits = Limits::default();
@@ -136,7 +139,7 @@ fn compound_range_rejects_cycles_and_competing_operators() {
 fn nested_data_ranges_share_the_existing_depth_budget() {
     let axiom = Axiom::DataPropertyRange {
         property: iri("urn:p"),
-        range: range(),
+        range: UnaryDataRange::try_new(range()).unwrap(),
         annotations: Default::default(),
     };
     let limits = Limits {

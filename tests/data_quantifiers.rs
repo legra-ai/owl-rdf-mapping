@@ -1,7 +1,7 @@
 mod support;
 
 use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
-use owl_structural_model::{Axiom, ClassExpression, DataRange};
+use owl_structural_model::{Axiom, ClassExpression, DataArity, DataRange};
 use rdf_structural_model::{Subject, Term, Triple};
 use support::map_axiom;
 use support::*;
@@ -70,12 +70,13 @@ fn singleton_data_existential_uses_on_property_and_named_datatype() {
 
 #[test]
 fn multi_property_data_universal_preserves_order_and_repetition_and_rejects_mixed_fields() {
-    // Arity validation belongs to the datatype/profile layer. This checks the RDF
-    // syntax and reverse mapping of an ordered multi-position operand.
-    let datatype = "http://www.w3.org/2001/XMLSchema#string";
+    // The model checks that the range arity equals the property count
+    // (owl-structural-model 2.3.34); the RDF mapping names an n-ary datatype by
+    // its IRI, and the decoder takes its arity from owl:onProperties.
+    let datatype = "urn:triple-datatype";
     let expected = sub(ClassExpression::data_all_values_from(
         vec![iri("urn:p"), iri("urn:q"), iri("urn:p")],
-        DataRange::datatype(iri(datatype)),
+        DataRange::nary_datatype(iri(datatype), DataArity::try_new(3).unwrap()).unwrap(),
     )
     .unwrap());
     let output = map_axiom(
@@ -123,6 +124,12 @@ fn multi_property_data_universal_preserves_order_and_repetition_and_rejects_mixe
     rows.extend([
         declaration("urn:p", "DatatypeProperty"),
         declaration("urn:q", "DatatypeProperty"),
+        triple(
+            Subject::Iri(iri(datatype)),
+            RDF,
+            "type",
+            Term::Iri(vocab(RDFS, "Datatype")),
+        ),
     ]);
     assert_eq!(read(&output.root, rows.clone()).unwrap(), expected);
     let mut cyclic = rows.clone();
@@ -136,5 +143,63 @@ fn multi_property_data_universal_preserves_order_and_repetition_and_rejects_mixe
     assert!(matches!(
         read(&output.root, rows),
         Err(ReadError::Mapping(MappingError::Malformed(_)))
+    ));
+}
+
+fn blank(label: &str) -> Subject {
+    Subject::BlankNode(
+        rdf_structural_model::BlankNodeId::try_new(iri("urn:document"), label.to_owned()).unwrap(),
+    )
+}
+
+#[test]
+fn multi_property_quantifier_with_a_unary_only_range_is_malformed() {
+    let p = Term::Iri(iri("urn:p"));
+    let q = Term::Iri(iri("urn:q"));
+    let restriction = blank("r");
+    let list = blank("l1");
+    let list_tail = blank("l2");
+    let range = blank("d");
+    let values = blank("v");
+    let root = triple(
+        Subject::Iri(iri("urn:C")),
+        RDFS,
+        "subClassOf",
+        term(&restriction),
+    );
+    let rows = vec![
+        root.clone(),
+        triple(
+            restriction.clone(),
+            RDF,
+            "type",
+            Term::Iri(vocab(OWL, "Restriction")),
+        ),
+        triple(restriction.clone(), OWL, "onProperties", term(&list)),
+        triple(restriction, OWL, "someValuesFrom", term(&range)),
+        triple(list.clone(), RDF, "first", p),
+        triple(list, RDF, "rest", term(&list_tail)),
+        triple(list_tail.clone(), RDF, "first", q),
+        triple(list_tail, RDF, "rest", Term::Iri(vocab(RDF, "nil"))),
+        triple(
+            range.clone(),
+            RDF,
+            "type",
+            Term::Iri(vocab(RDFS, "Datatype")),
+        ),
+        triple(range, OWL, "oneOf", term(&values)),
+        triple(
+            values.clone(),
+            RDF,
+            "first",
+            Term::Literal(rdf_structural_model::Literal::string("a")),
+        ),
+        triple(values, RDF, "rest", Term::Iri(vocab(RDF, "nil"))),
+        declaration("urn:p", "DatatypeProperty"),
+        declaration("urn:q", "DatatypeProperty"),
+    ];
+    assert!(matches!(
+        read(&root, rows),
+        Err(ReadError::Mapping(MappingError::Malformed(message))) if message.contains("arity")
     ));
 }
