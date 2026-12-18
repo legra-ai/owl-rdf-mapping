@@ -41,3 +41,30 @@ pub async fn map_axiom(
         Err(ReadError::Access(never)) => match never {},
     }
 }
+
+/// Why OWL/XML ingestion into a consumer stopped.
+#[derive(Debug)]
+pub enum Ingestion<E> {
+    /// The OWL/XML reader refused the document.
+    Codec(owl_xml_codec::Error),
+    /// The consumer refused an event.
+    Sink(E),
+}
+
+/// Pull every event of `source` and await `consume` on each before pulling
+/// the next, so a stalled consumer stalls the reader (back-pressure).
+pub async fn read<R, F, E>(
+    source: R,
+    config: &owl_xml_codec::Config,
+    mut consume: F,
+) -> Result<(), Ingestion<E>>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    F: AsyncFnMut(owl_xml_codec::OntologyEvent) -> Result<(), E>,
+{
+    let mut reader = owl_xml_codec::OwlXmlReader::new(source, config.clone());
+    while let Some(event) = reader.next_event().await.map_err(Ingestion::Codec)? {
+        consume(event).await.map_err(Ingestion::Sink)?;
+    }
+    Ok(())
+}

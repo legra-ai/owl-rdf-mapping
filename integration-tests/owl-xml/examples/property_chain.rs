@@ -67,17 +67,19 @@ async fn parse_fixture(format: &str, fixture: &str) -> Result<Vec<Axiom>, Box<dy
             Iri::parse_owned("https://example.org/".into()).expect("valid fixture base"),
             bytes(4096),
         );
-        owl_xml_codec::read(input, &config, async |event| {
+        let mut reader = owl_xml_codec::OwlXmlReader::new(input, config);
+        while let Some(event) = reader
+            .next_event()
+            .await
+            .map_err(|error| error.to_string())?
+        {
             if let OntologyEvent::Axiom(value) = event {
                 if axioms.len() == expected {
-                    return Err("fixture emitted too many axioms");
+                    return Err("fixture emitted too many axioms".into());
                 }
                 axioms.push(*value);
             }
-            Ok(())
-        })
-        .await
-        .map_err(|error| error.to_string())?;
+        }
     }
     if axioms.len() != expected {
         return Err("fixture emitted too few axioms".into());

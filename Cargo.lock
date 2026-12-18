@@ -213,9 +213,9 @@ dependencies = [
 
 [[package]]
 name = "datalog-structural-model"
-version = "3.2.45"
+version = "3.2.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fffe3049872c8570ce5b2c6084071a034e661a695f57245296cbd300117dee39"
+checksum = "65527a7453c4ac89fc0e62398cda03f221629c826bc3bab0a114015e6057b28b"
 dependencies = [
  "blake3",
  "rhusky",
@@ -594,17 +594,6 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "owl-functional-codec"
-version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-functional-codec#f220c2edbb35d0365af258f7c9654a98bd6cfead"
-dependencies = [
- "iri-rfc3987",
- "owl-structural-model",
- "rdf-winnow",
- "tokio",
-]
-
-[[package]]
-name = "owl-functional-codec"
 version = "0.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b61b556cf1c832b22a25a3b59cfc4c68e6199d291ade427de6e8d3917977ea6a"
@@ -647,7 +636,7 @@ dependencies = [
  "horned-pretty-rdf",
  "iri-rfc3987",
  "libc",
- "owl-functional-codec 0.0.9",
+ "owl-functional-codec",
  "owl-manchester-codec",
  "owl-structural-model",
  "oxrdf",
@@ -669,7 +658,7 @@ name = "owl-rdf-mapping-xml-integration"
 version = "0.0.0"
 dependencies = [
  "iri-rfc3987",
- "owl-functional-codec 0.0.0",
+ "owl-functional-codec",
  "owl-rdf-mapping",
  "owl-structural-model",
  "owl-xml-codec",
@@ -694,13 +683,18 @@ dependencies = [
 
 [[package]]
 name = "owl-xml-codec"
-version = "0.0.0"
-source = "git+https://github.com/legra-ai/owl-xml-codec?rev=b105da7a4bec521ae5397d882d3b22215b788502#b105da7a4bec521ae5397d882d3b22215b788502"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173ef2733138f777a7557ed766131b8c31f0b9d304387b5be827a2d2658768bc"
 dependencies = [
+ "iri-namespace",
  "iri-rfc3987",
+ "memchr",
  "owl-structural-model",
  "quick-xml 0.42.0",
  "rdf-structural-model",
+ "rustc-hash 2.1.5",
+ "smallvec",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -878,9 +872,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-reasoning"
-version = "2.23.15"
+version = "2.23.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1be75295ceb182079fae21e245b6ada205474fff9ca367e4949a7f2e4109cb61"
+checksum = "ed3334db5e1f7a83915bb1e63947a00b5fb1a91e8207c03ff2ced7496610e4fb"
 dependencies = [
  "datalog-structural-model",
  "iri-rfc3987",
@@ -1122,10 +1116,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
-name = "sort-governor"
-version = "0.4.16"
+name = "smallvec"
+version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89e4d46ad701a53a0791dc4e36d5b5b1e31e1dd554dade96208fdb21e41d844c"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "sort-governor"
+version = "0.4.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c01caaf314ebdd3c20f5c522b8c3d3dd950e03d2211105a2cea10380aeaf5dea"
 dependencies = [
  "async-fs-io",
  "ciborium",
@@ -1513,9 +1513,9 @@ dependencies = [
 
 [[package]]
 name = "xsd-datatypes"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dd6510057b07580a6f8bc9fdd5051f046649611888e92d7b0a53800cc5d10ed"
+checksum = "3e6324ce078cd3bc05fc6d1bff9fcb444393733da954b917c2ac9f0ef2c7513e"
 dependencies = [
  "num-bigint",
  "rhusky",

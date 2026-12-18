@@ -2,7 +2,7 @@
 use iri_rfc3987::Iri;
 mod support;
 use owl_rdf_mapping::{CancellationToken, Limits, TripleSink, emit_axiom};
-use owl_xml_codec::{Config, OntologyEvent, read};
+use owl_xml_codec::{Config, OntologyEvent};
 use rdf_structural_model::{Subject, Term, Triple};
 use std::{
     convert::Infallible,
@@ -11,7 +11,7 @@ use std::{
     pin::{Pin, pin},
     task::{Context, Poll, Waker},
 };
-use support::map_axiom;
+use support::{Ingestion, map_axiom, read};
 use tokio::io::{AsyncRead, ReadBuf};
 
 fn iri(value: &str) -> Iri<String> {
@@ -54,16 +54,16 @@ async fn xml_axioms_map_to_shared_rdf_values_without_collecting_the_ontology() {
     })
     .await
     .unwrap();
+    assert_eq!(metadata.len(), 2);
     assert_eq!(
-        metadata,
-        vec![
-            OntologyEvent::Ontology(owl_structural_model::OntologyId::anonymous()),
-            OntologyEvent::Prefix {
-                name: "ex".into(),
-                iri: iri("https://example.org/terms#")
-            },
-        ]
-    ); // Ontology identity and prefixes stay with the caller, outside axiom mapping.
+        metadata[0],
+        OntologyEvent::Ontology(owl_structural_model::OntologyId::anonymous())
+    );
+    assert!(matches!(
+        &metadata[1],
+        OntologyEvent::Prefix { name, iri: prefix }
+            if name.as_str() == "ex" && prefix == &iri("https://example.org/terms#")
+    )); // Ontology identity and prefixes stay with the caller, outside axiom mapping.
     assert_eq!(
         observed,
         vec![
@@ -169,9 +169,9 @@ async fn rejected_rdf_destination_terminates_xml_ingestion() {
     .await;
     assert!(matches!(
         result,
-        Err(owl_xml_codec::Error::Sink(
-            owl_rdf_mapping::ReadError::Access("destination unavailable")
-        ))
+        Err(Ingestion::Sink(owl_rdf_mapping::ReadError::Access(
+            "destination unavailable"
+        )))
     ));
     assert_eq!(accepted, 1);
 }
@@ -204,7 +204,10 @@ async fn chunked_xml_preserves_partial_progress_on_a_late_error() {
         .await
     };
     let (_, result) = tokio::join!(writer, ingestion);
-    assert!(matches!(result, Err(owl_xml_codec::Error::Unsupported(_))));
+    assert!(matches!(
+        result,
+        Err(Ingestion::Codec(owl_xml_codec::Error::Unsupported(_)))
+    ));
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].subject(), &Subject::Iri(iri("urn:first")));
     // Successful writes before failure are observable. Atomic import requires a transactional sink.
@@ -227,9 +230,7 @@ async fn cancelled_mapping_propagates_as_a_typed_consumer_error() {
     .await;
     assert!(matches!(
         result,
-        Err(owl_xml_codec::Error::Sink(
-            owl_rdf_mapping::MappingError::Cancelled
-        ))
+        Err(Ingestion::Sink(owl_rdf_mapping::MappingError::Cancelled))
     ));
     assert_eq!(axioms, 1);
 }
