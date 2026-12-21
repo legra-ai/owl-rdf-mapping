@@ -107,11 +107,11 @@ impl RedundantType {
     /// Whether the main triple `x rdf:type T` is removed by Table 5: `x`
     /// also has a companion type that makes `T` redundant. Probes only;
     /// nothing is retained.
-    pub(crate) async fn is_redundant<R: RdfRead>(
+    pub(crate) async fn is_redundant<R: RdfRead, L>(
         graph: &R,
         limits: &Limits,
         triple: &Row<'_>,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, L>> {
         if triple.predicate() != name(RDF, "type") {
             return Ok(false);
         }

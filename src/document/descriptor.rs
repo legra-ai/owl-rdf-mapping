@@ -67,7 +67,7 @@ impl Annotated {
     }
 }
 
-impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
+impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D> {
     /// The refusal of the left-over `triple`.
     ///
     /// A triple of a reification descriptor whose annotated triple is not
@@ -79,7 +79,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     pub(super) async fn leftover_refusal(
         &mut self,
         triple: &Row<'_>,
-    ) -> Result<MappingError, ReadError<R::Error>> {
+    ) -> Result<MappingError, ReadError<R::Error, D::Error>> {
         let absent = match &self.judged {
             Some((subject, absent)) if subject == triple.subject() => *absent,
             _ => {
@@ -110,7 +110,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
         limits: &Limits,
         cancellation: &CancellationToken,
         subject: &Subject,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, D::Error>> {
         let mut annotated = Annotated::default();
         {
             let mut rows = graph

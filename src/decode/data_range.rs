@@ -12,10 +12,13 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// True when the named resource is a datatype: a built-in OWL 2
     /// datatype, `rdfs:Literal`, or a resource typed `rdfs:Datatype`.
-    async fn is_datatype(&mut self, datatype: &Iri<String>) -> Result<bool, ReadError<R::Error>> {
+    async fn is_datatype(
+        &mut self,
+        datatype: &Iri<String>,
+    ) -> Result<bool, ReadError<R::Error, D::Error>> {
         if datatype == name(RDFS, "Literal")
             || owl_structural_model::OwlDatatype::from_iri(datatype).is_some()
         {
@@ -27,7 +30,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     /// Mapping §3.2.5 Table 16: `x owl:equivalentClass y` is a datatype
     /// definition when `x` is a datatype and an EquivalentClasses axiom over
     /// two class expressions otherwise.
-    pub(super) async fn equivalence(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(super) async fn equivalence(&mut self) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let main = self.main;
         if let Subject::Iri(name) = main.subject()
             && self.is_datatype(name).await?
@@ -50,7 +53,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         value: &Term,
         depth: usize,
-    ) -> Result<Iri<String>, ReadError<R::Error>> {
+    ) -> Result<Iri<String>, ReadError<R::Error, D::Error>> {
         self.budget.node(depth)?;
         let Term::Iri(datatype) = value else {
             return Err(
@@ -71,7 +74,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         value: &'a Term,
         depth: usize,
         path: &'a mut Vec<Subject>,
-    ) -> crate::bounded::ReadFuture<'a, DataRange, R::Error> {
+    ) -> crate::bounded::ReadFuture<'a, DataRange, R::Error, D::Error> {
         Box::pin(async move {
             if matches!(value, Term::Iri(_)) {
                 return self
@@ -209,7 +212,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         value: &Term,
         some: bool,
         depth: usize,
-    ) -> Result<ClassExpression, ReadError<R::Error>> {
+    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
         let range = self
             .data_range(value, depth, &mut Vec::new())
             .await?
@@ -228,7 +231,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         head: &Term,
         depth: usize,
-    ) -> Result<Vec<Iri<String>>, ReadError<R::Error>> {
+    ) -> Result<Vec<Iri<String>>, ReadError<R::Error, D::Error>> {
         let mut tail = head.clone();
         // bounded: each list cell and its member are charged to the node budget.
         let mut visited = Vec::new();
@@ -265,7 +268,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         value: &Term,
         depth: usize,
-    ) -> Result<ObjectPropertyExpression, ReadError<R::Error>> {
+    ) -> Result<ObjectPropertyExpression, ReadError<R::Error, D::Error>> {
         self.budget.node(depth)?;
         match value {
             Term::Iri(p) => {

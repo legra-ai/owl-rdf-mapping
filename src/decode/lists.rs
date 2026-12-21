@@ -10,12 +10,12 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     pub(super) async fn next_list_member(
         &mut self,
         tail: &mut Term,
         visited: &mut Vec<Subject>,
-    ) -> Result<Option<Term>, ReadError<R::Error>> {
+    ) -> Result<Option<Term>, ReadError<R::Error, D::Error>> {
         if *tail == name(RDF, "nil") {
             return Ok(None);
         }
@@ -40,7 +40,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         list: &Term,
         depth: usize,
         path: &mut Vec<Subject>,
-    ) -> Result<Vec<ClassExpression>, ReadError<R::Error>> {
+    ) -> Result<Vec<ClassExpression>, ReadError<R::Error, D::Error>> {
         let mut tail = list.clone();
         // bounded: each list cell and its member are charged to the node budget.
         let mut visited = Vec::new();
@@ -51,7 +51,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         Ok(members)
     }
 
-    pub(super) async fn all_disjoint_classes(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(super) async fn all_disjoint_classes(
+        &mut self,
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let node = self.main.subject();
         if !matches!(node, Subject::BlankNode(_)) {
             return Err(
@@ -86,7 +88,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn chain(
         &mut self,
         head: &Term,
-    ) -> Result<ObjectPropertyChain, ReadError<R::Error>> {
+    ) -> Result<ObjectPropertyChain, ReadError<R::Error, D::Error>> {
         let mut tail = head.clone();
         // bounded: list cells and resulting source occurrences consume the node budget.
         let mut path = Vec::new();
@@ -99,7 +101,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         })
     }
 
-    pub(super) async fn key(&mut self, head: &Term) -> Result<KeyProperties, ReadError<R::Error>> {
+    pub(super) async fn key(
+        &mut self,
+        head: &Term,
+    ) -> Result<KeyProperties, ReadError<R::Error, D::Error>> {
         use crate::assertions::PropertyKind;
         let mut tail = head.clone();
         // bounded: the shared list reader charges each cell and each operand is charged below.

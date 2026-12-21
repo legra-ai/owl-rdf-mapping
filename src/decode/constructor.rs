@@ -44,7 +44,7 @@ impl ClassConstructor {
     }
 }
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// Table 13 (with Table 15): the class expression of a blank
     /// `owl:Class` node, from its retained outgoing edges.
     pub(super) async fn class_constructor(
@@ -52,7 +52,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         rows: &[Row<'_>],
         depth: usize,
         path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error>> {
+    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
         let mut permitted = vec![(RDF, "type")];
         permitted.extend(ClassConstructor::ALL.map(|constructor| (OWL, constructor.local())));
         allowed(rows, &permitted)?;
@@ -82,7 +82,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         operand: &Term,
         depth: usize,
         path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error>> {
+    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
         match constructor {
             ClassConstructor::Intersection | ClassConstructor::Union => {
                 let mut members = self.class_list(operand, depth + 1, path).await?;
@@ -127,7 +127,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn named_class_construction(
         &mut self,
         constructor: ClassConstructor,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let root = self.main;
         let Subject::Iri(class) = root.subject() else {
             return Err(MappingError::Malformed("class constructor on a non-class node").into());

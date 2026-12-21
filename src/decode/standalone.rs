@@ -44,7 +44,7 @@ impl StandaloneStructure {
     }
 }
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// Translate `node` as `structure` when it carries the structure's
     /// type, reading its triples; `true` when translated, and the caller
     /// marks them consumed.
@@ -52,7 +52,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         node: &Subject,
         structure: StandaloneStructure,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, D::Error>> {
         let mut typed = false;
         for (namespace, local) in structure.node_types() {
             typed = self

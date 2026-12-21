@@ -78,9 +78,11 @@ impl IndividualRelation {
     }
 }
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// `x owl:inverseOf y`: both operands are object property expressions.
-    pub(super) async fn inverse_properties(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(super) async fn inverse_properties(
+        &mut self,
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let first = self.property(&term(self.main.subject()), 1).await?;
         let second = self.property(self.main.object(), 1).await?;
         Ok(Axiom::inverse_object_properties(first, second))
@@ -90,7 +92,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) async fn property_relation(
         &mut self,
         relation: PropertyRelation,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let operands = [term(self.main.subject()), self.main.object().clone()];
         self.typed_properties(relation, operands.into()).await
     }
@@ -100,7 +102,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         relation: PropertyRelation,
         operands: Vec<Term>,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         // bounded: operands come from one axiom and each is charged to the node budget.
         let (mut object, mut data) = (Vec::new(), Vec::new());
         for operand in operands {
@@ -139,7 +141,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(super) fn individual_relation(
         &mut self,
         relation: IndividualRelation,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         self.budget.node(2)?;
         let first = individual(&term(self.main.subject()))?;
         let second = individual(self.main.object())?;
@@ -148,7 +150,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
 
     /// An `owl:AllDisjointProperties` or `owl:AllDifferent` descriptor, with
     /// its directly attached annotations.
-    pub(super) async fn nary_relation(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(super) async fn nary_relation(&mut self) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let node = self.main.subject().clone();
         if !matches!(node, Subject::BlankNode(_)) {
             return Err(

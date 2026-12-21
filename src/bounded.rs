@@ -1,7 +1,7 @@
 //! Per-axiom bounds and asynchronous RDF access contracts.
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
-use std::future::Future;
+use std::{convert::Infallible, future::Future};
 
 use crate::Row;
 use crate::document::OntologyNode;
@@ -290,12 +290,21 @@ impl std::fmt::Display for ExpectedProperty {
     }
 }
 /// Backend errors retain their original type.
+///
+/// `E` is the graph reader's error. `L` is the error of the caller's
+/// [`crate::DeclarationLookup`]; it defaults to [`Infallible`], the error of
+/// a lookup answered from memory, so `ReadError<E>` names the error of
+/// every read whose declaration lookup cannot fail, and of every operation
+/// that asks no lookup at all.
 #[derive(Debug, thiserror::Error)]
-pub enum ReadError<E> {
+pub enum ReadError<E, L = Infallible> {
     #[error(transparent)]
     Mapping(#[from] MappingError),
     #[error("RDF access failed")]
     Access(E),
+    /// The caller's declaration lookup failed, with its own error.
+    #[error("declaration lookup failed")]
+    Declarations(L),
 }
 pub(crate) struct Budget<'a> {
     pub limits: &'a Limits,
@@ -395,8 +404,8 @@ fn charge(
     Ok(())
 }
 
-pub(crate) type ReadFuture<'a, T, E> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E>>> + Send + 'a>>;
+pub(crate) type ReadFuture<'a, T, E, L> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E, L>>> + Send + 'a>>;
 
 pub(crate) fn blank_bytes(value: &BlankNodeId) -> Result<usize, MappingError> {
     value

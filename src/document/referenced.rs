@@ -44,10 +44,10 @@ impl<'a, R: RdfRead> OntologyReference<'a, R> {
     /// first ([`RdfRead::scans_ontologies_first`]) is read only up to the
     /// first subject that is not an ontology, where every `u w x` with an
     /// ontology `u` has already passed.
-    pub(super) async fn is_referenced(
+    pub(super) async fn is_referenced<L>(
         &self,
         ontology: &Subject,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, L>> {
         let object = match ontology {
             Subject::Iri(iri) => Term::Iri(iri.clone()),
             Subject::BlankNode(blank) => Term::BlankNode(blank.clone()),
@@ -89,10 +89,10 @@ impl<'a, R: RdfRead> OntologyReference<'a, R> {
         Ok(false)
     }
 
-    async fn is_ontology_property(
+    async fn is_ontology_property<L>(
         &self,
         property: &Iri<String>,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, L>> {
         if property
             .as_str()
             .strip_prefix(OWL)
@@ -107,7 +107,11 @@ impl<'a, R: RdfRead> OntologyReference<'a, R> {
         .await
     }
 
-    async fn is_typed(&self, subject: &Subject, class: &Term) -> Result<bool, ReadError<R::Error>> {
+    async fn is_typed<L>(
+        &self,
+        subject: &Subject,
+        class: &Term,
+    ) -> Result<bool, ReadError<R::Error, L>> {
         let mut cursor = self
             .graph
             .query(

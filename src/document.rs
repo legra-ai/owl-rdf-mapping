@@ -128,7 +128,7 @@ pub struct DocumentReader<'a, R: ConsumptionRead + 'a, D> {
     ended: bool,
 }
 
-impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
+impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D> {
     /// A reader over one document graph; nothing is read until [`Self::next`].
     pub fn new(
         graph: &'a R,
@@ -174,12 +174,14 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     )]
     pub fn next(
         &mut self,
-    ) -> impl Future<Output = Result<Option<DocumentEntry<'a>>, ReadError<R::Error>>> + Send + '_
+    ) -> impl Future<Output = Result<Option<DocumentEntry<'a>>, ReadError<R::Error, D::Error>>> + Send + '_
     {
         self.advance()
     }
 
-    async fn advance(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
+    async fn advance(
+        &mut self,
+    ) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error, D::Error>> {
         if let Some(entry) = self.added.take() {
             return Ok(Some(entry));
         }
@@ -259,7 +261,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     /// header ("It MUST be possible to match exactly one such pattern to G
     /// in exactly one way"), so a document without one, or with more than
     /// one, ends with a typed refusal, once.
-    async fn ended(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
+    async fn ended(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error, D::Error>> {
         if let Some(leftover) = self.leftover().await? {
             let refusal = self.leftover_refusal(&leftover).await?;
             return Ok(Some(DocumentEntry {
@@ -284,7 +286,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
         Ok(())
     }
 
-    async fn scanned(&mut self) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
+    async fn scanned(&mut self) -> Result<Option<Row<'a>>, ReadError<R::Error, D::Error>> {
         if self.scan.is_none() {
             let graph = self.graph;
             let cursor = graph
@@ -315,7 +317,10 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     /// exactly one header, but which of several a scan meets first is the
     /// store's choice, so every header is read alike and the document is
     /// refused as a whole when the scan has ended ([`Self::ended`]).
-    async fn ontology(&mut self, triple: &Row<'_>) -> Result<DocumentItem, ReadError<R::Error>> {
+    async fn ontology(
+        &mut self,
+        triple: &Row<'_>,
+    ) -> Result<DocumentItem, ReadError<R::Error, D::Error>> {
         self.headers.observe(triple.subject());
         self.decoder(triple)?
             .ontology_id()
@@ -323,7 +328,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
             .map(DocumentItem::Ontology)
     }
 
-    async fn role(&mut self, subject: &Subject) -> Result<Role, ReadError<R::Error>> {
+    async fn role(&mut self, subject: &Subject) -> Result<Role, ReadError<R::Error, D::Error>> {
         if let Some((recent, role)) = &self.recent
             && recent == subject
         {
@@ -343,7 +348,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
         limits: &Limits,
         cancellation: &CancellationToken,
         subject: &Subject,
-    ) -> Result<Role, ReadError<R::Error>> {
+    ) -> Result<Role, ReadError<R::Error, D::Error>> {
         if matches!(subject, Subject::Iri(_)) {
             let mut cursor = graph
                 .query(
@@ -394,7 +399,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
         limits: &Limits,
         cancellation: &CancellationToken,
         subject: &Subject,
-    ) -> Result<Role, ReadError<R::Error>> {
+    ) -> Result<Role, ReadError<R::Error, D::Error>> {
         Ok(
             if OntologyReference::new(graph, limits, cancellation)
                 .is_referenced(subject)

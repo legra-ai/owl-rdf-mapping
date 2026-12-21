@@ -19,10 +19,13 @@ pub(super) enum Leftovers<C> {
     Done,
 }
 
-impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
+impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D> {
     /// End the item begun with [`ConsumptionRead::begin_consumption`]: when
     /// `consumed`, mark the scanned row and every row its decode read.
-    pub(super) async fn consume(&mut self, consumed: bool) -> Result<(), ReadError<R::Error>> {
+    pub(super) async fn consume(
+        &mut self,
+        consumed: bool,
+    ) -> Result<(), ReadError<R::Error, D::Error>> {
         if consumed {
             self.graph
                 .consume_scanned()
@@ -36,7 +39,9 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     }
 
     /// The next triple no item and no standalone structure consumed.
-    pub(super) async fn leftover(&mut self) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
+    pub(super) async fn leftover(
+        &mut self,
+    ) -> Result<Option<Row<'a>>, ReadError<R::Error, D::Error>> {
         loop {
             self.check()?;
             match &mut self.leftovers {
@@ -71,7 +76,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
         }
     }
 
-    async fn unconsumed(&mut self) -> Result<R::Cursor<'a>, ReadError<R::Error>> {
+    async fn unconsumed(&mut self) -> Result<R::Cursor<'a>, ReadError<R::Error, D::Error>> {
         let graph: &'a R = self.graph;
         let opened = graph
             .unconsumed(self.limits.max_term_bytes, self.cancellation)
@@ -85,7 +90,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     fn accessed<T>(
         cancellation: &CancellationToken,
         outcome: Result<T, R::Error>,
-    ) -> Result<T, ReadError<R::Error>> {
+    ) -> Result<T, ReadError<R::Error, D::Error>> {
         outcome.map_err(|error| {
             if cancellation.is_cancelled() {
                 ReadError::Mapping(crate::MappingError::Cancelled)
@@ -97,7 +102,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
 
     /// Translate the subject of `triple` as each standalone structure in
     /// turn; the first that succeeds consumes the triples it read.
-    async fn translate(&mut self, triple: &Row<'_>) -> Result<(), ReadError<R::Error>> {
+    async fn translate(&mut self, triple: &Row<'_>) -> Result<(), ReadError<R::Error, D::Error>> {
         // A structure has no main triple: the decoder excludes its main
         // triple from a node's edges, so it gets one no graph holds.
         let main = Row::shared(StandaloneStructure::main(triple.subject()));

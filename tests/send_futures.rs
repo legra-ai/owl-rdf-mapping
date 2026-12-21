@@ -13,7 +13,7 @@ use support::*;
 async fn count_entries<R, D>(graph: R, declarations: D) -> usize
 where
     R: RdfRead + Send + 'static,
-    D: DeclarationLookup<R::Error> + Send + 'static,
+    D: DeclarationLookup + Send + 'static,
 {
     tokio::spawn(async move {
         let limits = Limits::default();

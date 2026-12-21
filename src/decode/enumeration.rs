@@ -7,13 +7,13 @@ use crate::{MappingError, RdfRead, ReadError};
 use owl_structural_model::DataRange;
 use rdf_structural_model::{Literal, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// The literal members of the RDF list `list`, each charged to the budget.
     pub(super) async fn literal_list(
         &mut self,
         list: &Term,
         depth: usize,
-    ) -> Result<Vec<Literal>, ReadError<R::Error>> {
+    ) -> Result<Vec<Literal>, ReadError<R::Error, D::Error>> {
         let mut tail = list.clone();
         // bounded: each list cell and its member are charged to the node budget.
         let mut visited = Vec::new();
@@ -38,7 +38,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         rows: &[Row<'_>],
         depth: usize,
-    ) -> Result<DataRange, ReadError<R::Error>> {
+    ) -> Result<DataRange, ReadError<R::Error, D::Error>> {
         allowed(rows, &[(RDF, "type"), (OWL, "oneOf")])?;
         let list = one(rows, OWL, "oneOf")
             .map_err(|_| MappingError::Malformed("owl:DataRange requires owl:oneOf"))?;

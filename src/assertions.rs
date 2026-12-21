@@ -188,8 +188,10 @@ pub(crate) fn object_property_characteristic(
     })
 }
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
-    pub(crate) async fn negative_assertion(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
+    pub(crate) async fn negative_assertion(
+        &mut self,
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let node = self.main.subject();
         if !matches!(node, Subject::BlankNode(_)) {
             return Err(
@@ -264,7 +266,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         property: &Iri<String>,
         class: &str,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         self.budget.node(1)?;
         let expected = if class == "FunctionalProperty" {
             ExpectedProperty::ObjectOrData
@@ -292,7 +294,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         &mut self,
         property: &Iri<String>,
         expected: ExpectedProperty,
-    ) -> Result<PropertyKind, ReadError<R::Error>> {
+    ) -> Result<PropertyKind, ReadError<R::Error, D::Error>> {
         if crate::reserved::BuiltinAnnotationProperty::contains(property) {
             return Ok(PropertyKind::Annotation);
         }
@@ -312,7 +314,10 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             _ => Err(MappingError::property_typing(expected, property).into()),
         }
     }
-    async fn assertion_class(&mut self, value: &Iri<String>) -> Result<(), ReadError<R::Error>> {
+    async fn assertion_class(
+        &mut self,
+        value: &Iri<String>,
+    ) -> Result<(), ReadError<R::Error, D::Error>> {
         if ambiguous_class(value) {
             return Err(MappingError::Unsupported(
                 "class assertion collides with reserved RDF mapping type",
@@ -332,7 +337,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     pub(crate) async fn positive_assertion(
         &mut self,
         root: &Row<'_>,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         self.budget.node(1)?;
         if root.predicate() == name(RDF, "type") {
             let source = source_individual(root.subject());

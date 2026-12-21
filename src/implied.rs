@@ -15,11 +15,11 @@ impl AddedDeclaration {
     /// The declaration `triple` adds, unless the graph already has it:
     /// `x` is explicitly declared, or an earlier implying type of `x`
     /// stands for it. Probes only; nothing is retained.
-    pub(crate) async fn of<R: RdfRead>(
+    pub(crate) async fn of<R: RdfRead, L>(
         graph: &R,
         limits: &Limits,
         triple: &Row<'_>,
-    ) -> Result<Option<Axiom>, ReadError<R::Error>> {
+    ) -> Result<Option<Axiom>, ReadError<R::Error, L>> {
         let (Subject::Iri(entity), Term::Iri(class)) = (triple.subject(), triple.object()) else {
             return Ok(None);
         };

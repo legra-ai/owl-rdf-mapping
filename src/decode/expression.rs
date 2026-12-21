@@ -10,13 +10,13 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     pub(crate) fn expression<'a>(
         &'a mut self,
         value: Term,
         depth: usize,
         path: &'a mut Vec<Subject>,
-    ) -> crate::bounded::ReadFuture<'a, ClassExpression, R::Error> {
+    ) -> crate::bounded::ReadFuture<'a, ClassExpression, R::Error, D::Error> {
         Box::pin(async move {
             self.budget.node(depth)?;
             if let Term::Iri(v) = value {

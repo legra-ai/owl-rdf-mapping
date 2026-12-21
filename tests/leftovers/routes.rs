@@ -2,13 +2,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use iri_rfc3987::Iri;
 use owl_rdf_mapping::index::{
     GraphDocumentReader, GraphScope, IndexedGraph, MemoryQuadIndexWriter,
 };
 use owl_rdf_mapping::leftover::{LeftoverBudget, LeftoverSpill, LeftoverStats, TrackedReadError};
 use owl_rdf_mapping::{
-    CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, Limits, MappingError,
-    ReadError, TrackedGraph,
+    CancellationToken, DeclarationLookup, DeclaredKinds, DocumentDeclarations, DocumentItem,
+    DocumentReader, Limits, MappingError, ReadError, TrackedGraph,
 };
 use rdf_structural_model::{GraphName, Quad, Triple};
 use sort_governor::{MemoryPressure, SorterConfig, SorterHandle, StaticPressure};
@@ -187,6 +188,42 @@ impl Tracked {
             leftovers,
             stats: graph.stats().await,
         })
+    }
+}
+
+/// Why the stand-in closure store of [`unreachable_lookup`] failed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClosureUnreachable;
+
+/// A declaration lookup whose store cannot be reached: its error type is
+/// its own, not the tracked graph's.
+struct UnreachableLookup;
+
+impl DeclarationLookup for UnreachableLookup {
+    type Error = ClosureUnreachable;
+
+    async fn declared_kinds(&self, _: &Iri<String>) -> Result<DeclaredKinds, ClosureUnreachable> {
+        Err(ClosureUnreachable)
+    }
+}
+
+/// Read `triples` through a tracked graph under a lookup that fails, and
+/// return what ended the read. The lookup's error needs no wrapping in
+/// [`TrackedReadError`]: it arrives in its own variant.
+pub async fn unreachable_lookup(
+    triples: Vec<Triple>,
+) -> Option<ReadError<TrackedReadError<std::convert::Infallible>, ClosureUnreachable>> {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let spill = spill(scratch.path(), 64 << 20);
+    let graph = TrackedGraph::new(Graph::new(triples), &spill, LeftoverBudget::DEFAULT);
+    let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+    let mut reader = DocumentReader::new(&graph, &UnreachableLookup, &limits, &cancellation);
+    loop {
+        match reader.next().await {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(error) => return Some(error),
+        }
     }
 }
 

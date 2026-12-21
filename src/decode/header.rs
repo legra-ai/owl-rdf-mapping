@@ -8,9 +8,11 @@ use crate::{DeclarationLookup, HeaderItem, MappingError, Pattern, RdfRead, ReadE
 use owl_structural_model::OntologyId;
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// The ontology ID whose `rdf:type owl:Ontology` triple is `self.main`.
-    pub(crate) async fn ontology_id(&mut self) -> Result<OntologyId, ReadError<R::Error>> {
+    pub(crate) async fn ontology_id(
+        &mut self,
+    ) -> Result<OntologyId, ReadError<R::Error, D::Error>> {
         let main = self.main;
         self.budget.triple(main)?;
         let versions = self
@@ -46,7 +48,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
     /// nested annotations. Any other triple is read as an axiom.
     pub(crate) async fn header_triple(
         &mut self,
-    ) -> Result<Option<DocumentItem>, ReadError<R::Error>> {
+    ) -> Result<Option<DocumentItem>, ReadError<R::Error, D::Error>> {
         let main = self.main;
         let predicate = main.predicate();
         if predicate == name(OWL, "versionIRI") {
