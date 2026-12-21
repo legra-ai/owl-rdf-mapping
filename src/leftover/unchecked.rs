@@ -86,6 +86,12 @@ impl<R: RdfRead> ConsumptionRead for WithoutLeftoverDetection<R> {
         Ok(())
     }
 
+    fn recorded(&self) -> usize {
+        0
+    }
+
+    fn forget_recorded_from(&self, _recorded: usize) {}
+
     fn hold_scanned(&self) {}
 
     async fn consume_scanned(&self) -> Result<(), Self::Error> {

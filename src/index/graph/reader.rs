@@ -147,6 +147,14 @@ impl<I: QuadIndex> ConsumptionRead for IndexedGraph<'_, I> {
         Ok(())
     }
 
+    fn recorded(&self) -> usize {
+        self.consumption.recorded()
+    }
+
+    fn forget_recorded_from(&self, recorded: usize) {
+        self.consumption.forget_from(recorded);
+    }
+
     fn hold_scanned(&self) {
         self.consumption.hold();
     }

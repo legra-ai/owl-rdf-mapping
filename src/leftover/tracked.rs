@@ -150,6 +150,14 @@ impl<R: RdfRead> ConsumptionRead for TrackedGraph<R> {
         Ok(())
     }
 
+    fn recorded(&self) -> usize {
+        self.recorder.recorded()
+    }
+
+    fn forget_recorded_from(&self, recorded: usize) {
+        self.recorder.forget_from(recorded);
+    }
+
     fn hold_scanned(&self) {
         self.recorder.hold();
     }

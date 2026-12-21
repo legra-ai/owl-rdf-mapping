@@ -2,6 +2,7 @@
 use super::{Decoder, one};
 use crate::DeclarationLookup;
 use crate::Row;
+use crate::consumption::Recording;
 use crate::encode::{Name, name};
 use crate::encode::{OWL, RDF, iri_ref, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
@@ -37,6 +38,12 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                 {
                     continue;
                 }
+                // A candidate annotates some triple of this source, not
+                // necessarily this one. Its rows are read to find out, and
+                // given back when it annotates another: they are consumed
+                // by the item of the triple it annotates, and left over
+                // when the graph holds no such triple.
+                let before = self.recording.map_or(0, Recording::recorded);
                 let rows = self.outgoing(candidate.subject()).await?;
                 one(&rows, OWL, "annotatedSource")?;
                 let property = one(&rows, OWL, "annotatedProperty")?;
@@ -65,6 +72,8 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
                         .into());
                     }
                     matched = Some((candidate.subject().clone(), rows));
+                } else if let Some(recording) = self.recording {
+                    recording.forget_from(before);
                 }
             }
             let Some((node, rows)) = matched else {

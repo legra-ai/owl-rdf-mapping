@@ -78,6 +78,58 @@ pub fn descriptor_without_main_triple(label: &str, source: &str) -> Vec<Triple> 
     ]
 }
 
+/// Two ontology headers, each with an import and a declaration between.
+pub fn two_headers() -> Vec<Triple> {
+    let imports = |local: &str| Term::Iri(iri(&format!("http://example.org/imported-{local}")));
+    vec![
+        triple(subject("second"), RDF, "type", owl("Ontology")),
+        triple(subject("second"), OWL, "imports", imports("b")),
+        declaration("http://example.org/A", "Class"),
+        triple(subject("first"), RDF, "type", owl("Ontology")),
+        triple(subject("first"), OWL, "imports", imports("a")),
+    ]
+}
+
+/// `source rdfs:subClassOf target` with the annotation `rdfs:label "why"`
+/// on a descriptor `label`.
+pub fn annotated_subclass(label: &str, source: &str, target: &str) -> Vec<Triple> {
+    let mut triples = vec![triple(subject(source), RDFS, "subClassOf", named(target))];
+    triples.extend(
+        descriptor_without_main_triple(label, source)
+            .into_iter()
+            .map(|row| {
+                if row.predicate() == &vocab(OWL, "annotatedTarget") {
+                    triple(blank(label), OWL, "annotatedTarget", named(target))
+                } else {
+                    row
+                }
+            }),
+    );
+    triples
+}
+
+/// An `owl:Annotation` descriptor `label` of the triple
+/// `source property target`, carrying `rdfs:label "nested"`.
+pub fn annotation_descriptor(
+    label: &str,
+    source: Term,
+    property: iri_rfc3987::Iri<String>,
+    target: Term,
+) -> Vec<Triple> {
+    vec![
+        triple(blank(label), RDF, "type", owl("Annotation")),
+        triple(blank(label), OWL, "annotatedSource", source),
+        triple(blank(label), OWL, "annotatedProperty", Term::Iri(property)),
+        triple(blank(label), OWL, "annotatedTarget", target),
+        triple(
+            blank(label),
+            RDFS,
+            "label",
+            Term::Literal(Literal::string("nested")),
+        ),
+    ]
+}
+
 /// `label` is the complete restriction `p some filler`.
 pub fn some_values_from(label: &str, filler: Term) -> Vec<Triple> {
     vec![
@@ -211,6 +263,16 @@ pub fn cases() -> Vec<(&'static str, Vec<Triple>)> {
         ("refused root", on_header(refused_root())),
         ("everything", on_header(everything)),
         ("everything, scattered", scattered),
+        ("two headers", two_headers()),
+        (
+            "annotated axiom beside a descriptor of an absent triple",
+            on_header(
+                annotated_subclass("kept", "A", "B")
+                    .into_iter()
+                    .chain(descriptor_without_main_triple("gone", "B"))
+                    .collect(),
+            ),
+        ),
         ("no header", restriction_fragment("r")),
     ]
 }

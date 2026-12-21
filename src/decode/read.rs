@@ -42,6 +42,7 @@ pub async fn read_axiom<R: RdfRead, D: DeclarationLookup<R::Error>>(
         reader: graph,
         declarations,
         budget: Budget::new(limits, cancellation)?,
+        recording: None,
     }
     .axiom()
     .await

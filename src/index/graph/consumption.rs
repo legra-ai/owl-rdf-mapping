@@ -32,6 +32,27 @@ impl Consumption {
             .unwrap_or_default()
     }
 
+    /// How many rows the current item has recorded.
+    pub(super) fn recorded(&self) -> usize {
+        self.recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, Vec::len)
+    }
+
+    /// Forget what the current item recorded after its first `recorded` rows.
+    pub(super) fn forget_from(&self, recorded: usize) {
+        if let Some(rows) = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            rows.truncate(recorded);
+        }
+    }
+
     /// A row served at `ordinal` by a seek.
     pub(super) fn served(&self, ordinal: EntryOrdinal) {
         if let Some(recorded) = self

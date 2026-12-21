@@ -181,10 +181,12 @@ itself, so callers never guess which triples start an axiom:
 - the ontology header (§3.1.2) yields `DocumentItem::Ontology` with the
   ontology and version IRI, a `HeaderItem::Import` per `owl:imports` and a
   `HeaderItem::Annotation` per ontology annotation, including
-  `owl:Annotation`-reified nested annotations. A second ontology header is
-  refused. A graph with no header is not an ontology document: once its
-  items have streamed, `next()` fails with
-  `MappingError::MissingOntologyHeader`;
+  `owl:Annotation`-reified nested annotations. A graph must have exactly
+  one header (§3.1.2). A graph with none is not an ontology document: once
+  its items have streamed, `next()` fails with
+  `MappingError::MissingOntologyHeader`. A graph with more than one fails
+  the same way with `MappingError::MultipleOntologyHeaders` (see
+  "Left-over triples" below);
 - every other main triple yields `DocumentItem::Axiom`, decoded exactly as
   `read_axiom` would;
 - triples of blank class expressions, data ranges, lists, inverse property
@@ -238,22 +240,40 @@ refusals for the same graph; `tests/leftovers/equivalence.rs` checks this
 over hand-made broken graphs and over every W3C fixture with each of its
 triples removed in turn.
 
-Two limits apply to both checked routes alike:
+Two cases have a refusal of their own, on both checked routes:
 
-- A document with two ontology headers has one accepted and one refused.
-  Which is which follows the order the graph serves them in, so two stores
-  holding the same triples may disagree.
-- A triple counts as used when an item's decode read it. A reification
-  descriptor (`owl:Axiom` or `owl:Annotation` node) whose
-  `owl:annotatedSource` is a subject that does have an axiom, but whose
-  property and target match none of that subject's triples, is read while
-  that subject is decoded and is therefore not reported. A descriptor whose
-  source has no axiom at all is reported.
+- **An annotation of a triple that is not in the graph.** A reification
+  descriptor (an `owl:Axiom` or `owl:Annotation` node) says which triple it
+  annotates through `owl:annotatedSource`, `owl:annotatedProperty` and
+  `owl:annotatedTarget`. The patterns that read a descriptor (Mapping
+  §3.2.2 Table 10 for annotations of annotations, §3.2.5 Table 17 for
+  annotated axioms) contain that triple itself, so a descriptor of a triple
+  the graph does not hold matches nothing and its triples stay behind,
+  where §3.2.5 ends with "the graph G MUST be empty". Each triple of such
+  a descriptor, its annotations included, is refused with
+  `MappingError::AnnotatedTripleAbsent`. This holds whether or not the
+  source has other axioms: a descriptor is consumed only by the item of
+  the triple it annotates. A left-over descriptor whose triple is in the
+  graph (for example an annotation on a triple of a refused construct) is
+  a plain `MappingError::Unconsumed`.
+- **More than one ontology header.** Mapping §3.1.2 says of the header
+  patterns of Table 4: "It MUST be possible to match exactly one such
+  pattern to G in exactly one way." A graph with two header nodes is
+  therefore not an ontology document. Which header a store serves first is
+  the store's choice, so the reader prefers neither. It reads every header
+  alike (each yields its `DocumentItem::Ontology`, imports and
+  annotations), reports the left-over triples, and then `next()` fails
+  with `MappingError::MultipleOntologyHeaders`, naming the two least
+  header nodes in `OntologyNode` order (IRIs before blank nodes, then by
+  text). The outcome is the same for every scan order. An ontology that
+  another ontology names through an ontology property is not a header and
+  does not count.
 
 ### Memory
 
 The reader itself is bounded regardless of document size. It holds one scan
-cursor, the first ontology subject and the role of the most recent subject,
+cursor, at most two ontology header nodes and the role of the most recent
+subject,
 and decodes each item under a fresh `Limits` budget. It never collects the
 document or its axioms. The mapping needs lookups over the document graph:
 declarations, a blank node's role (its outgoing triples, streamed once and

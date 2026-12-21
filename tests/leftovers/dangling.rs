@@ -27,13 +27,20 @@ fn document() -> Vec<Triple> {
 #[tokio::test(flavor = "multi_thread")]
 async fn rootless_triples_are_reported_on_the_rdf_read_route() {
     let read = Tracked::read(document()).await;
+    let descriptor = graphs::descriptor_without_main_triple("d", "Unstated");
     for orphan in orphans() {
+        // The descriptor's triples have a refusal of their own kind.
+        let kind = if descriptor.contains(&orphan) {
+            "AnnotatedTripleAbsent"
+        } else {
+            "Unconsumed"
+        };
         assert!(
-            read.leftovers.contains(&orphan),
+            read.reported.refuses(kind, &orphan),
             "silently dropped: {orphan:?}"
         );
     }
-    assert_eq!(read.leftovers.len(), orphans().len());
+    assert_eq!(read.leftovers.len(), orphans().len() - descriptor.len());
     assert_eq!(read.reported.refusals.len(), orphans().len());
     assert_eq!(read.stats.leftovers, orphans().len() as u64);
 }

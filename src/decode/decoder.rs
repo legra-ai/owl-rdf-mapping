@@ -11,6 +11,7 @@ use owl_structural_model::EntityKind;
 use rdf_structural_model::Subject;
 
 use crate::bounded::Budget;
+use crate::consumption::Recording;
 use crate::{MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor};
 
 pub(crate) struct Decoder<'a, R: RdfRead, D> {
@@ -19,6 +20,9 @@ pub(crate) struct Decoder<'a, R: RdfRead, D> {
     /// Declarations made outside the selected graph.
     pub declarations: &'a D,
     pub budget: Budget<'a>,
+    /// The rows the graph records for the item being decoded, when it
+    /// records any: a rooted read ([`crate::read_axiom`]) has none.
+    pub recording: Option<&'a dyn Recording>,
 }
 
 /// An open graph-scoped cursor whose every row is checked and charged.

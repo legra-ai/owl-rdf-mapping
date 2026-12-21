@@ -62,11 +62,6 @@ async fn w3c_documents_report_the_same_on_both_routes() {
                 continue;
             }
             let index = indexed(cut.clone()).await;
-            if index.has_second_header() {
-                // Which of two headers is the document's and which is
-                // refused follows the order a store scans in.
-                continue;
-            }
             let tracked = Tracked::read_within(cut, 64 << 20, narrow())
                 .await
                 .unwrap_or_else(|error| panic!("{file} without {gone:?}: {error:?}"));

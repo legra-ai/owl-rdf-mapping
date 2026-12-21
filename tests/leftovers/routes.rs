@@ -37,10 +37,15 @@ pub fn spill(scratch: &Path, memory_bytes: u64) -> LeftoverSpill {
 pub struct Reported {
     pub items: Vec<String>,
     pub refusals: Vec<String>,
+    /// The typed refusal of the whole document that ended the stream.
+    pub terminal: Option<MappingError>,
 }
 
 impl Reported {
-    fn of(entries: Vec<(Triple, Result<DocumentItem, MappingError>)>) -> Self {
+    fn of(
+        entries: Vec<(Triple, Result<DocumentItem, MappingError>)>,
+        terminal: Option<MappingError>,
+    ) -> Self {
         // bounded: one test document.
         let (mut items, mut refusals) = (Vec::new(), Vec::new());
         for (root, outcome) in entries {
@@ -51,7 +56,24 @@ impl Reported {
         }
         items.sort();
         refusals.sort();
-        Self { items, refusals }
+        Self {
+            items,
+            refusals,
+            terminal,
+        }
+    }
+
+    /// The triples refused with `kind`, by the `Debug` name of the error.
+    pub fn refused_as(&self, kind: &str) -> usize {
+        self.refusals
+            .iter()
+            .filter(|refusal| refusal.starts_with(kind))
+            .count()
+    }
+
+    /// Whether `triple` was refused with the error named `kind`.
+    pub fn refuses(&self, kind: &str, triple: &Triple) -> bool {
+        self.refusals.contains(&format!("{kind} at {triple:?}"))
     }
 
     /// Assert that `self` reports what `expected` does, showing only the
@@ -77,8 +99,11 @@ impl Reported {
         };
         assert!(
             self == expected,
-            "{case}:\nrefused only here: {:#?}\nrefused only by the index: {:#?}\n\
+            "{case}:\nended with {:?}, the index with {:?}\n\
+             refused only here: {:#?}\nrefused only by the index: {:#?}\n\
              items only here: {:#?}\nitems only from the index: {:#?}",
+            self.terminal,
+            expected.terminal,
             short(only(&self.refusals, &expected.refusals)),
             short(only(&expected.refusals, &self.refusals)),
             short(only(&self.items, &expected.items)),
@@ -86,19 +111,9 @@ impl Reported {
         );
     }
 
-    /// Whether a second ontology header was refused.
-    pub fn has_second_header(&self) -> bool {
-        self.refusals
-            .iter()
-            .any(|refusal| refusal.contains("more than one ontology"))
-    }
-
     /// The triples refused as left over.
     pub fn leftover_count(&self) -> usize {
-        self.refusals
-            .iter()
-            .filter(|refusal| refusal.starts_with("Unconsumed"))
-            .count()
+        self.refused_as("Unconsumed") + self.refused_as("AnnotatedTripleAbsent")
     }
 }
 
@@ -146,18 +161,29 @@ impl Tracked {
         let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
         // bounded: one test document.
         let mut entries = Vec::new();
-        while let Some(entry) = reader.next().await? {
-            let (root, outcome) = entry.into_parts();
-            entries.push((root.to_triple(), outcome));
-        }
-        assert!(reader.coverage().is_some(), "an ended read has a coverage");
+        let terminal = loop {
+            match reader.next().await {
+                Ok(Some(entry)) => {
+                    let (root, outcome) = entry.into_parts();
+                    entries.push((root.to_triple(), outcome));
+                }
+                Ok(None) => break None,
+                Err(ReadError::Mapping(refusal)) => break Some(refusal),
+                Err(access) => return Err(access),
+            }
+        };
+        assert_eq!(
+            reader.coverage().is_some(),
+            terminal.is_none(),
+            "a read has a coverage when its document was not refused"
+        );
         let leftovers = entries
             .iter()
             .filter(|(_, outcome)| matches!(outcome, Err(MappingError::Unconsumed)))
             .map(|(root, _)| root.clone())
             .collect();
         Ok(Self {
-            reported: Reported::of(entries),
+            reported: Reported::of(entries, terminal),
             leftovers,
             stats: graph.stats().await,
         })
@@ -177,9 +203,16 @@ pub async fn indexed(triples: Vec<Triple>) -> Reported {
         GraphDocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
     // bounded: one test document.
     let mut entries = Vec::new();
-    while let Some(entry) = reader.next().await.expect("indexed read") {
-        let (root, outcome) = entry.into_parts().1.into_parts();
-        entries.push((root.to_triple(), outcome));
-    }
-    Reported::of(entries)
+    let terminal = loop {
+        match reader.next().await {
+            Ok(Some(entry)) => {
+                let (root, outcome) = entry.into_parts().1.into_parts();
+                entries.push((root.to_triple(), outcome));
+            }
+            Ok(None) => break None,
+            Err(ReadError::Mapping(refusal)) => break Some(refusal),
+            Err(access) => panic!("indexed read: {access:?}"),
+        }
+    };
+    Reported::of(entries, terminal)
 }
