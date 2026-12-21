@@ -29,13 +29,13 @@ use rdf_structural_model::{Subject, Term, Triple};
 /// `declarations` supplies entity declarations made outside `graph`, such as
 /// in the imports closure; pass [`crate::DocumentDeclarations`] when the graph
 /// is the whole context.
-pub async fn read_axiom<R: RdfRead, D: DeclarationLookup<R::Error>>(
+pub async fn read_axiom<R: RdfRead, D: DeclarationLookup>(
     root: &Triple,
     graph: &R,
     declarations: &D,
     limits: &Limits,
     cancellation: &CancellationToken,
-) -> Result<Axiom, ReadError<R::Error>> {
+) -> Result<Axiom, ReadError<R::Error, D::Error>> {
     let root = Row::of(root);
     Decoder {
         main: &root,
@@ -48,10 +48,10 @@ pub async fn read_axiom<R: RdfRead, D: DeclarationLookup<R::Error>>(
     .await
 }
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     /// Reverse the axiom whose main triple is `self.main`, first checking
     /// that the graph holds it.
-    pub(crate) async fn axiom(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(crate) async fn axiom(&mut self) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let root = self.main;
         let exists = self
             .contains(Pattern {
@@ -68,7 +68,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
 
     /// Reverse the axiom whose main triple `self.main` was read from the
     /// graph itself, as a document scan reads it.
-    pub(crate) async fn graph_axiom(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(crate) async fn graph_axiom(&mut self) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         let root = self.main;
         let decoder = self;
         decoder.budget.triple(root)?;

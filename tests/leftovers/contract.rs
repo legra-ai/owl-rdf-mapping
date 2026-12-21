@@ -164,3 +164,22 @@ async fn a_tracked_reader_runs_on_a_spawned_task() {
     });
     assert_eq!(task.await.expect("joined"), (2, true));
 }
+
+/// A declaration lookup fails with its own error type. Over a tracked
+/// graph it arrives in `ReadError::Declarations`, beside the graph's
+/// `TrackedReadError`, with no wrapping in `TrackedReadError::Graph`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_lookup_keeps_its_own_error_type_over_a_tracked_graph() {
+    let mut triples = graphs::header();
+    triples.push(crate::support::triple(
+        rdf_structural_model::Subject::Iri(crate::support::iri("urn:x")),
+        crate::support::RDF,
+        "type",
+        rdf_structural_model::Term::Iri(crate::support::iri("urn:Imported")),
+    ));
+    let failure = crate::routes::unreachable_lookup(triples).await;
+    assert!(matches!(
+        failure,
+        Some(ReadError::Declarations(crate::routes::ClosureUnreachable))
+    ));
+}

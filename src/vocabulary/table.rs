@@ -1,6 +1,8 @@
 //! The in-memory table, bounded by the number of declared entities.
 use crate::encode::name;
 
+use std::convert::Infallible;
+
 use hashbrown::HashMap;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Subject, Term, Triple};
@@ -95,8 +97,10 @@ impl VocabularyTable {
     }
 }
 
-impl<E> DeclarationLookup<E> for VocabularyTable {
-    async fn declared_kinds(&self, entity: &Iri<String>) -> Result<DeclaredKinds, E> {
+impl DeclarationLookup for VocabularyTable {
+    type Error = Infallible;
+
+    async fn declared_kinds(&self, entity: &Iri<String>) -> Result<DeclaredKinds, Infallible> {
         Ok(self.kinds(entity))
     }
 }

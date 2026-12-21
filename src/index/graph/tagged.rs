@@ -37,6 +37,11 @@ impl<'a> GraphEntry<'a> {
     }
 }
 
+/// Why reading a document through index `I` under declaration lookup `D`
+/// failed: the index's read error, or the lookup's own.
+type GraphReadError<I, D> =
+    ReadError<IndexedReadError<<I as QuadIndex>::Error>, <D as DeclarationLookup>::Error>;
+
 /// A [`DocumentReader`] over one [`IndexedGraph`] that tags every entry with
 /// that graph. Map the union of a dataset by indexing it with
 /// [`crate::index::GraphScope::Union`] and reading the default graph.
@@ -45,9 +50,7 @@ pub struct GraphDocumentReader<'a, I: QuadIndex, D> {
     graph: &'a GraphName,
 }
 
-impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
-    GraphDocumentReader<'a, I, D>
-{
+impl<'a, I: QuadIndex, D: DeclarationLookup> GraphDocumentReader<'a, I, D> {
     /// Read `graph`; nothing is read until [`Self::next`].
     pub fn new(
         graph: &'a IndexedGraph<'a, I>,
@@ -81,9 +84,8 @@ impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
     )]
     pub fn next(
         &mut self,
-    ) -> impl Future<Output = Result<Option<GraphEntry<'a>>, ReadError<IndexedReadError<I::Error>>>>
-    + Send
-    + '_ {
+    ) -> impl Future<Output = Result<Option<GraphEntry<'a>>, GraphReadError<I, D>>> + Send + '_
+    {
         let graph = self.graph;
         let next = self.reader.next();
         async move { Ok(next.await?.map(|entry| GraphEntry { graph, entry })) }

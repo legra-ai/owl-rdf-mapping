@@ -10,11 +10,11 @@ use owl_structural_model::{
 };
 use rdf_structural_model::{Subject, Term};
 
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     pub(super) async fn object_property(
         &mut self,
         property: &Iri<String>,
-    ) -> Result<(), ReadError<R::Error>> {
+    ) -> Result<(), ReadError<R::Error, D::Error>> {
         if matches!(
             self.property_kind(property, crate::ExpectedProperty::Object)
                 .await?,
@@ -25,7 +25,9 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
             Err(MappingError::property_typing(crate::ExpectedProperty::Object, property).into())
         }
     }
-    pub(super) async fn simple_subproperty(&mut self) -> Result<Axiom, ReadError<R::Error>> {
+    pub(super) async fn simple_subproperty(
+        &mut self,
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         if matches!(self.main.subject(), Subject::BlankNode(_))
             || matches!(self.main.object(), Term::BlankNode(_))
         {
@@ -72,7 +74,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         property: &Iri<String>,
         target: &Term,
         is_domain: bool,
-    ) -> Result<Axiom, ReadError<R::Error>> {
+    ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
         use crate::assertions::PropertyKind;
         self.budget.node(1)?;
         let kind = self

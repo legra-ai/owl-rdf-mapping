@@ -8,14 +8,14 @@ use crate::encode::{OWL, RDF, iri_ref, structural_predicate, term};
 use crate::{MappingError, Pattern, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term};
-impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     pub(crate) fn annotations<'a>(
         &'a mut self,
         base: &'a Row<'_>,
         kind: &'static str,
         depth: usize,
         path: &'a mut Vec<Subject>,
-    ) -> crate::bounded::ReadFuture<'a, AxiomAnnotations, R::Error> {
+    ) -> crate::bounded::ReadFuture<'a, AxiomAnnotations, R::Error, D::Error> {
         Box::pin(async move {
             self.budget.check(depth)?;
             // Descriptor candidates stream: only the matching descriptor's edges
@@ -113,7 +113,7 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         row: &Row<'_>,
         depth: usize,
         path: &mut Vec<Subject>,
-    ) -> Result<Annotation, ReadError<R::Error>> {
+    ) -> Result<Annotation, ReadError<R::Error, D::Error>> {
         if structural_predicate(row.predicate()) {
             return Err(
                 MappingError::Unsupported("structural predicate on annotation descriptor").into(),

@@ -235,7 +235,15 @@ something else already proved the graph complete, or when a partial reading
 is acceptable; a triple no item reaches is then skipped without a report.
 
 `TrackedGraph::new(graph, &LeftoverSpill::new(sorter, directory), budget)`
-follows one read of one graph. The first two routes report the same
+follows one read of one graph. `LeftoverSpill` takes two things because
+left-over detection keeps two kinds of data on disk. The sorts go through
+`sorter`, the process-wide `sort_governor::SorterHandle`, which bounds
+their memory and open files and gives each sort a private directory for as
+long as that sort runs. The scanned triples go to one unnamed file in
+`directory`, held open for the whole read. The handle cannot name its
+scratch directory, and the log is not a sort the governor accounts for, so
+the caller says where the log goes. Passing the directory the governor was
+spawned with is fine. The first two routes report the same
 refusals for the same graph; `tests/leftovers/equivalence.rs` checks this
 over hand-made broken graphs and over every W3C fixture with each of its
 triples removed in turn.
@@ -339,7 +347,15 @@ graph are read from it. Declarations made elsewhere, such as in the imports
 closure, come from a caller-supplied `DeclarationLookup`, which answers
 `declared_kinds` for one IRI at a time. The two sources are united, and a
 conflict between them is refused like a local conflict. Pass
-`DocumentDeclarations` when the document is the whole context. The lookup is
+`DocumentDeclarations` when the document is the whole context.
+
+A lookup has its own error type, `DeclarationLookup::Error`, which need
+not be the graph reader's. A read fails with `ReadError<E, L>`: `E` is the
+graph's error, in `ReadError::Access`, and `L` is the lookup's, in
+`ReadError::Declarations`. A lookup answered from memory, such as
+`DocumentDeclarations` or a `VocabularyTable`, names
+`std::convert::Infallible`; `L` defaults to it, so the error of such a read
+is written `ReadError<E>` and has no lookup failure to handle. The lookup is
 deliberately minimal. A future ontology registry or pool in
 `owl-structural-model` can implement it over persistent storage, so callers
 need not hold a closure-wide declaration set in memory or layer foreign

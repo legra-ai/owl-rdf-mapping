@@ -1,5 +1,5 @@
 //! Caller-supplied declaration context from outside the selected document.
-use std::future::Future;
+use std::{convert::Infallible, future::Future};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::EntityKind;
@@ -102,14 +102,23 @@ impl FromIterator<EntityKind> for DeclaredKinds {
 /// one IRI at a time, so no caller has to materialize a closure-wide set or
 /// layer foreign triples under the document. The result for an IRI is the
 /// union of both sources. A future ontology registry or pool can implement
-/// this trait over persistent storage. `E` is the graph reader's error type,
-/// so lookup failures surface as `ReadError::Access`.
-pub trait DeclarationLookup<E>: Sync {
+/// this trait over persistent storage.
+///
+/// A lookup fails with its own [`Error`](Self::Error), whatever the graph
+/// reader's error type is; a read reports it as
+/// [`ReadError::Declarations`](crate::ReadError::Declarations), apart from
+/// the graph's own failures in `ReadError::Access`. A lookup answered from
+/// memory names [`Infallible`], and the read's error is then plain
+/// `ReadError<E>`.
+pub trait DeclarationLookup: Sync {
+    /// Why a lookup failed; [`Infallible`] when it cannot.
+    type Error: Send;
+
     /// The kinds `entity` is declared as outside the document.
     fn declared_kinds(
         &self,
         entity: &Iri<String>,
-    ) -> impl Future<Output = Result<DeclaredKinds, E>> + Send;
+    ) -> impl Future<Output = Result<DeclaredKinds, Self::Error>> + Send;
 
     /// Whether this lookup also holds every declaration of the selected
     /// graph, so a declaration absent here is absent there too and the
@@ -135,11 +144,13 @@ impl<'a, L> CoveringDeclarations<'a, L> {
     }
 }
 
-impl<E, L: DeclarationLookup<E>> DeclarationLookup<E> for CoveringDeclarations<'_, L> {
+impl<L: DeclarationLookup> DeclarationLookup for CoveringDeclarations<'_, L> {
+    type Error = L::Error;
+
     fn declared_kinds(
         &self,
         entity: &Iri<String>,
-    ) -> impl Future<Output = Result<DeclaredKinds, E>> + Send {
+    ) -> impl Future<Output = Result<DeclaredKinds, L::Error>> + Send {
         self.0.declared_kinds(entity)
     }
 
@@ -152,8 +163,10 @@ impl<E, L: DeclarationLookup<E>> DeclarationLookup<E> for CoveringDeclarations<'
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DocumentDeclarations;
 
-impl<E> DeclarationLookup<E> for DocumentDeclarations {
-    async fn declared_kinds(&self, _entity: &Iri<String>) -> Result<DeclaredKinds, E> {
+impl DeclarationLookup for DocumentDeclarations {
+    type Error = Infallible;
+
+    async fn declared_kinds(&self, _entity: &Iri<String>) -> Result<DeclaredKinds, Infallible> {
         Ok(DeclaredKinds::empty())
     }
 }

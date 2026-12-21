@@ -33,10 +33,10 @@ pub(super) struct RowStream<'a, 'p, R: RdfRead + 'a> {
 
 impl<'a, R: RdfRead> RowStream<'a, '_, R> {
     /// Pull the next matching row, charging it to `budget` before returning it.
-    pub(super) async fn next(
+    pub(super) async fn next<L>(
         &mut self,
         budget: &mut Budget<'_>,
-    ) -> Result<Option<Row<'a>>, ReadError<R::Error>> {
+    ) -> Result<Option<Row<'a>>, ReadError<R::Error, L>> {
         budget.check(0)?;
         let next = self.cursor.next().await.map_err(ReadError::Access)?;
         budget.check(0)?;
@@ -49,12 +49,12 @@ impl<'a, R: RdfRead> RowStream<'a, '_, R> {
     }
 }
 
-impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
+impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
     /// Open a lazy cursor; the query is charged to the budget.
     pub(super) async fn stream<'p>(
         &mut self,
         pattern: Pattern<'p>,
-    ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error>> {
+    ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error, D::Error>> {
         self.budget.query()?;
         let reader: &'a R = self.reader;
         let cursor = reader
@@ -68,7 +68,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     pub(crate) async fn rows(
         &mut self,
         pattern: Pattern<'_>,
-    ) -> Result<Vec<Row<'a>>, ReadError<R::Error>> {
+    ) -> Result<Vec<Row<'a>>, ReadError<R::Error, D::Error>> {
         let mut stream = self.stream(pattern).await?;
         // bounded: every retained row is charged to the per-call triple/byte budget.
         let mut rows = Vec::new();
@@ -85,7 +85,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     pub(crate) async fn contains(
         &mut self,
         pattern: Pattern<'_>,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, D::Error>> {
         let mut stream = self.stream(pattern).await?;
         Ok(stream.next(&mut self.budget).await?.is_some())
     }
@@ -95,7 +95,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         &mut self,
         entity: &Iri<String>,
         kind: EntityKind,
-    ) -> Result<bool, ReadError<R::Error>> {
+    ) -> Result<bool, ReadError<R::Error, D::Error>> {
         let wanted = DeclaredKinds::empty().with(kind);
         Ok(self.declared_as(entity, wanted).await?.contains(kind))
     }
@@ -111,7 +111,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
         &mut self,
         entity: &Iri<String>,
         wanted: DeclaredKinds,
-    ) -> Result<DeclaredKinds, ReadError<R::Error>> {
+    ) -> Result<DeclaredKinds, ReadError<R::Error, D::Error>> {
         let mut found = crate::reserved::BuiltinEntity::kind(entity)
             .map_or(DeclaredKinds::empty(), |kind| {
                 DeclaredKinds::empty().with(kind)
@@ -125,7 +125,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
             .declarations
             .declared_kinds(entity)
             .await
-            .map_err(ReadError::Access)?;
+            .map_err(ReadError::Declarations)?;
         self.budget.check(0)?;
         found = found.union(external.intersection(wanted));
         if found == wanted || self.declarations.covers_graph() {
@@ -160,7 +160,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'a, R, D> {
     pub(crate) async fn outgoing(
         &mut self,
         node: &Subject,
-    ) -> Result<Vec<Row<'a>>, ReadError<R::Error>> {
+    ) -> Result<Vec<Row<'a>>, ReadError<R::Error, D::Error>> {
         let mut rows = self
             .rows(Pattern {
                 subject: Some(node),
