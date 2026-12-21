@@ -5,7 +5,7 @@ use std::convert::Infallible;
 
 use owl_rdf_mapping::{
     CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, HeaderItem, Limits,
-    MappingError, ReadError,
+    MappingError, ReadError, WithoutLeftoverDetection,
 };
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression,
@@ -34,6 +34,7 @@ fn read_all(rows: Vec<Triple>) -> Result<Vec<(Triple, Outcome)>, ReadError<Infal
     let graph = Graph::new(rows);
     let limits = Limits::default();
     let cancellation = CancellationToken::default();
+    let graph = WithoutLeftoverDetection::new(graph);
     let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
     // bounded: test fixtures hold fewer than 100 triples.
     let mut entries = Vec::new();
@@ -260,6 +261,7 @@ fn cancellation_is_terminal() {
     let limits = Limits::default();
     let cancellation = CancellationToken::default();
     cancellation.cancel();
+    let graph = WithoutLeftoverDetection::new(graph);
     let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
     assert!(matches!(
         run(reader.next()),
@@ -277,6 +279,7 @@ fn missing_header_ends_with_a_refusal() {
     let graph = Graph::new(rows);
     let limits = Limits::default();
     let cancellation = CancellationToken::default();
+    let graph = WithoutLeftoverDetection::new(graph);
     let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
     assert!(run(reader.next()).unwrap().is_some());
     assert!(matches!(

@@ -11,7 +11,7 @@ use owl_rdf_mapping::index::{
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{
     CancellationToken, CoveringDeclarations, DocumentDeclarations, DocumentReader, Limits,
-    MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor,
+    MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor, WithoutLeftoverDetection,
 };
 use rdf_structural_model::GraphName;
 
@@ -61,6 +61,7 @@ async fn a_document_reader_runs_on_a_spawned_task() {
     let task = tokio::spawn(async move {
         let graph = EmptyGraph;
         let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+        let graph = WithoutLeftoverDetection::new(graph);
         let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
         headerless(reader.next().await.map(|entry| entry.is_some()))
     });

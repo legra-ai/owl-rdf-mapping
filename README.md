@@ -152,7 +152,7 @@ translation are separate operations.
 ## Send futures
 
 Every asynchronous trait of the mapper declares `Send` futures:
-`RdfRead`, `TripleCursor`, `TripleSink`, `HeaderItems`,
+`RdfRead`, `ConsumptionRead`, `TripleCursor`, `TripleSink`, `HeaderItems`,
 `DeclarationLookup`, `QuadIndexWriter` and `QuadIndex`. Implementors may
 write plain `async fn`. Readers and declaration lookups are `Sync`, cursors
 and sinks are `Send`, and their errors are `Send`. As a result
@@ -164,7 +164,9 @@ their futures `Send`, and `tests/send.rs` drives both inside
 `index::IndexedGraph`, use `GraphDocumentReader`: it ties the graph's
 lifetime to the reader's, which a plain `DocumentReader` over a borrowing
 graph cannot, and without that tie rustc cannot prove the spawned task
-`Send`.
+`Send`. For the same reason `TrackedGraph` and `WithoutLeftoverDetection`
+own the graph they wrap; `tests/leftovers/contract.rs` reads a tracked
+graph inside `tokio::spawn`.
 
 ## Whole-document reverse mapping
 
@@ -177,8 +179,8 @@ backend failures and cancellation do. The reader selects main triples
 itself, so callers never guess which triples start an axiom:
 
 - the ontology header (§3.1.2) yields `DocumentItem::Ontology` with the
-  ontology and version IRI, then a `HeaderItem::Import` per `owl:imports` and
-  a `HeaderItem::Annotation` per ontology annotation, including
+  ontology and version IRI, a `HeaderItem::Import` per `owl:imports` and a
+  `HeaderItem::Annotation` per ontology annotation, including
   `owl:Annotation`-reified nested annotations. A second ontology header is
   refused. A graph with no header is not an ontology document: once its
   items have streamed, `next()` fails with
@@ -187,17 +189,128 @@ itself, so callers never guess which triples start an axiom:
   `read_axiom` would;
 - triples of blank class expressions, data ranges, lists, inverse property
   expressions, n-ary axiom nodes and reification descriptors belong to their
-  root and are not reported separately.
+  root and are not reported separately;
+- after the last main triple, every triple that no item used is reported as
+  a `MappingError::Unconsumed` refusal (see "Left-over triples" below).
 
-Memory is bounded regardless of document size. The reader holds one scan
+**Do not rely on the order of items.** Items arrive in the order the graph
+serves their main triples. The ontology node's own triples are served
+together, but in no fixed order among themselves: imports, ontology
+annotations and any axiom whose main triple has the ontology node as its
+subject may interleave. Over an index the ontology node comes first; over
+a plain `RdfRead` it arrives when the scan reaches it, which may be after
+axioms. The registry contracts of `owl-structural-model` say the same:
+consumers must not assume an order.
+
+### Left-over triples
+
+OWL 2 DL requires that a document graph is used up completely: every
+triple must belong to some axiom, annotation or header item (Mapping §3).
+A triple that belongs to nothing usually means a broken or split construct,
+such as a restriction without its `owl:onProperty`, a list cell nothing
+points at, or an annotation of a triple that is not in the document. The
+reader never drops such triples. After the last item it first translates
+complete blank class expressions and data ranges that no axiom used, and
+then reports each remaining triple as its own entry, refused with
+`MappingError::Unconsumed`.
+
+To do that the reader must know which triples were used. `DocumentReader`
+therefore reads a `ConsumptionRead`, not a bare `RdfRead`, and there are
+exactly three:
+
+| Graph | Left-overs reported | `DocumentReader::coverage()` |
+|---|---|---|
+| `index::IndexedGraph` over a `QuadIndex` | yes | `Complete` |
+| `TrackedGraph` over any `RdfRead` | yes | `Complete` |
+| `WithoutLeftoverDetection` over any `RdfRead` | **no** | `LeftoversUnchecked` |
+
+`coverage()` returns a value only when the stream has ended without an
+error. `Complete` can only be obtained from a read that checked every
+triple, so code that requires a completely mapped document asks for
+`Complete` in its types and cannot be handed an unchecked read by mistake.
+`WithoutLeftoverDetection` is the only way to skip the check. Use it when
+something else already proved the graph complete, or when a partial reading
+is acceptable; a triple no item reaches is then skipped without a report.
+
+`TrackedGraph::new(graph, &LeftoverSpill::new(sorter, directory), budget)`
+follows one read of one graph. The first two routes report the same
+refusals for the same graph; `tests/leftovers/equivalence.rs` checks this
+over hand-made broken graphs and over every W3C fixture with each of its
+triples removed in turn.
+
+Two limits apply to both checked routes alike:
+
+- A document with two ontology headers has one accepted and one refused.
+  Which is which follows the order the graph serves them in, so two stores
+  holding the same triples may disagree.
+- A triple counts as used when an item's decode read it. A reification
+  descriptor (`owl:Axiom` or `owl:Annotation` node) whose
+  `owl:annotatedSource` is a subject that does have an axiom, but whose
+  property and target match none of that subject's triples, is read while
+  that subject is decoded and is therefore not reported. A descriptor whose
+  source has no axiom at all is reported.
+
+### Memory
+
+The reader itself is bounded regardless of document size. It holds one scan
 cursor, the first ontology subject and the role of the most recent subject,
 and decodes each item under a fresh `Limits` budget. It never collects the
-document or its axioms. The mapping genuinely needs lookups over the
-document graph: declarations, a blank node's role (its outgoing triples,
-streamed once and not retained) and the structure below each root. Those
-lookups go through `RdfRead` and stay inside the one document. Because it
-keeps no set of consumed triples, the reader does not report structural
-triples that no root reaches.
+document or its axioms. The mapping needs lookups over the document graph:
+declarations, a blank node's role (its outgoing triples, streamed once and
+not retained) and the structure below each root. Those lookups go through
+`RdfRead` and stay inside the one document.
+
+What grows with the document is the record of which triples were used, and
+it differs per route:
+
+- **`IndexedGraph`** keeps one bit per index entry. Beside an in-memory
+  index (`MemoryQuadIndex`) the bits are in memory, next to an index that
+  already holds every term and entry in memory. Beside a disk-resident
+  index (`SealedQuadIndex`) the bits live in an unlinked spill file in the
+  index's `spill_directory`, read through a bounded page cache.
+- **`TrackedGraph`** keeps nothing per triple in memory. Each scanned
+  triple is appended to a log file (about the size of the document, removed
+  by the operating system when the read ends) and its 32-byte BLAKE3
+  identity is handed to a sort; so is the identity of each used triple. The
+  sorts are admitted by a process-wide `sort_governor::SorterHandle`, stay
+  within its byte ceiling and spill to its scratch directory beyond it. At
+  the end of the scan one merge of the two sorted streams finds the
+  left-over triples, and they are read back from the log a window at a
+  time. In memory at once: the sorts' governed buffers (the governor needs
+  room for about four small sorts, 1 MiB each at the least), a 64 KiB
+  write buffer, the identities one item's decode was served (at most
+  `Limits::max_triples` of 32 bytes), and one window of left-over rows of at
+  most `LeftoverBudget::window_bytes` (4 MiB by default). A budget too
+  small for a single row, or a governor too small to admit the sorts, is a
+  typed error (`TrackedReadError::WindowBudget`,
+  `TrackedReadError::Sort`), never a silent skip.
+- **`WithoutLeftoverDetection`** keeps nothing, and proves nothing.
+
+Tracking costs time: each scanned triple is encoded, hashed, logged and
+sorted. On a generated document of 1.2 million triples (840,001 axioms,
+no left-overs; `BENCH_LEFTOVERS=1 BENCH_CLASSES=120000 cargo bench --bench
+comparison`, Apple M3 Max, shared machine) the read took 1.7 s without
+detection, 4.4 s tracked under a 1 GiB governor (106 MiB peak heap, sorts
+in memory) and 5.7 s tracked under a 16 MiB governor (13 MiB peak heap,
+sorts spilled). The wrapped graph is scanned once either way.
+
+### Which route should I implement?
+
+| | `QuadIndex` (read through `IndexedGraph`) | `RdfRead` (read through `TrackedGraph`) |
+|---|---|---|
+| What the store must offer | Entries numbered densely per graph and served by number (`entry_count`, `ordinals`, `entry_at`); entries ordered by `PhaseRank` (header, typing, body) before subject; one subject's group on demand (`group`, `outgoing`); reification backlinks as entries (`backlinks`); a `spill_directory` when it is not in memory | One method, `query(pattern, max_term_bytes)`, for three pattern shapes: a bound subject (with or without predicate and object), `(?, owl:annotatedSource, x)`, and the empty pattern (a scan of the whole graph, in any order) |
+| Typical implementer | An index built for the purpose: `MemoryQuadIndex`, or `SealedQuadIndex` written by `GovernedQuadIndexWriter` | A store that answers subject, predicate and object lookups, such as a graph database |
+| Item order | Ontology header first, then typing, then the rest | The store's scan order; set `scans_ontologies_first` if the store can serve ontology nodes first, otherwise classifying an ontology node scans the graph a second time |
+| Memory that grows with the graph | One bit per entry, in memory or spilled | None in memory; a log file and governed sorts on disk |
+| Left-over triples | Always reported | Reported through `TrackedGraph`; skipped only by naming `WithoutLeftoverDetection` |
+| Completeness | `Complete` | `Complete` with `TrackedGraph`, `LeftoversUnchecked` without |
+
+If the store only has subject, predicate and object lookups, implement
+`RdfRead`. Do not try to fit it under `QuadIndex`: that contract describes a
+sorted, numbered index, not a lookup interface. `RdfRead` has no
+consumption methods of its own; `TrackedGraph` supplies them. See also
+[Guidance for implementers](https://legra-ai.github.io/owl-structural-model/docs/ontology-registry/#guidance-for-implementers)
+in the `owl-structural-model` registry design.
 
 ## Declaration context
 
@@ -369,7 +482,16 @@ and seals them into a run sorted by (graph, phase rank, subject): named
 `rdf:type` triples first, then every other triple. `roots(graph)` streams one
 graph in that order and `group(graph, subject)` seeks one subject's edges,
 including the `owl:annotatedSource` backlinks of its reification
-descriptors. `MemoryQuadIndex` is the in-memory implementation: every
+descriptors; `outgoing` serves the group without them and `backlinks` only
+them. Every entry also has a number: `entry_count()` is the number of
+stored entries, `ordinals(graph)` the contiguous range of one graph's
+entries, and `entry_at(ordinal)` resolves a number back to its entry. The
+reverse mapping keeps one consumed mark per number and walks the numbers at
+the end to report left-over triples, so an index must number densely and
+serve by number. `spill_directory()` names where a disk-resident index lets
+those marks spill; an in-memory index returns `None` and the marks stay in
+memory beside it. An index is therefore more than subject-clustered
+storage: see "Which route should I implement?" above. `MemoryQuadIndex` is the in-memory implementation: every
 distinct term is interned once, entries are fixed-size keys of term ids
 renumbered into the run order, and a group seek is a hash lookup of the
 subject plus a lookup of its key range (per rank, the first key of every

@@ -9,7 +9,7 @@ use iri_rfc3987::Iri;
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{
     CancellationToken, CoveringDeclarations, DocumentItem, DocumentReader, HeaderItem, HeaderItems,
-    Limits, OntologyHeader, TripleSink, emit_axiom,
+    Limits, OntologyHeader, TripleSink, WithoutLeftoverDetection, emit_axiom,
 };
 use owl_structural_model::{Axiom, OntologyId};
 use rdf_structural_model::Triple;
@@ -37,6 +37,7 @@ fn stream(
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
         let declarations = CoveringDeclarations::new(&declarations);
+        let graph = WithoutLeftoverDetection::new(graph);
         let mut reader = DocumentReader::new(&graph, &declarations, &limits, &cancellation);
         while let Some(entry) = reader.next().await.unwrap() {
             let (root, outcome) = entry.into_parts();

@@ -4,7 +4,7 @@ use rdf_structural_model::Subject;
 
 use super::DocumentReader;
 use crate::decode::StandaloneStructure;
-use crate::{DeclarationLookup, RdfRead, ReadError, Row, TripleCursor};
+use crate::{CancellationToken, ConsumptionRead, DeclarationLookup, ReadError, Row, TripleCursor};
 
 /// The state of the final passes over unconsumed triples.
 pub(super) enum Leftovers<C> {
@@ -15,12 +15,12 @@ pub(super) enum Leftovers<C> {
     Translating { cursor: C, last: Option<Subject> },
     /// Second pass: reporting what is still unconsumed.
     Reporting(C),
-    /// Done, or the backend keeps no marks.
+    /// Done.
     Done,
 }
 
-impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
-    /// End the item begun with [`RdfRead::begin_consumption`]: when
+impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
+    /// End the item begun with [`ConsumptionRead::begin_consumption`]: when
     /// `consumed`, mark the scanned row and every row its decode read.
     pub(super) async fn consume(&mut self, consumed: bool) -> Result<(), ReadError<R::Error>> {
         if consumed {
@@ -41,17 +41,15 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             self.check()?;
             match &mut self.leftovers {
                 Leftovers::Pending => {
-                    self.leftovers = match self.unconsumed().await? {
-                        Some(cursor) => Leftovers::Translating { cursor, last: None },
-                        None => Leftovers::Done,
-                    };
+                    let cursor = self.unconsumed().await?;
+                    self.leftovers = Leftovers::Translating { cursor, last: None };
                 }
                 Leftovers::Translating { cursor, last } => {
-                    let Some(triple) = cursor.next().await.map_err(ReadError::Access)? else {
-                        self.leftovers = match self.unconsumed().await? {
-                            Some(cursor) => Leftovers::Reporting(cursor),
-                            None => Leftovers::Done,
-                        };
+                    let next = cursor.next().await;
+                    let Some(triple) = Self::accessed(self.cancellation, next)? else {
+                        // Release the first pass before the second opens.
+                        self.leftovers = Leftovers::Done;
+                        self.leftovers = Leftovers::Reporting(self.unconsumed().await?);
                         continue;
                     };
                     let subject = triple.subject();
@@ -61,7 +59,8 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
                     }
                 }
                 Leftovers::Reporting(cursor) => {
-                    let next = cursor.next().await.map_err(ReadError::Access)?;
+                    let next = cursor.next().await;
+                    let next = Self::accessed(self.cancellation, next)?;
                     if next.is_none() {
                         self.leftovers = Leftovers::Done;
                     }
@@ -72,12 +71,28 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         }
     }
 
-    async fn unconsumed(&mut self) -> Result<Option<R::Cursor<'a>>, ReadError<R::Error>> {
+    async fn unconsumed(&mut self) -> Result<R::Cursor<'a>, ReadError<R::Error>> {
         let graph: &'a R = self.graph;
-        graph
-            .unconsumed(self.limits.max_term_bytes)
-            .await
-            .map_err(ReadError::Access)
+        let opened = graph
+            .unconsumed(self.limits.max_term_bytes, self.cancellation)
+            .await;
+        Self::accessed(self.cancellation, opened)
+    }
+
+    /// The outcome of a step of the final passes. Finding the left-over
+    /// triples of a large graph is long work inside the backend; when it
+    /// ends because the caller cancelled, the read reports the cancellation.
+    fn accessed<T>(
+        cancellation: &CancellationToken,
+        outcome: Result<T, R::Error>,
+    ) -> Result<T, ReadError<R::Error>> {
+        outcome.map_err(|error| {
+            if cancellation.is_cancelled() {
+                ReadError::Mapping(crate::MappingError::Cancelled)
+            } else {
+                ReadError::Access(error)
+            }
+        })
     }
 
     /// Translate the subject of `triple` as each standalone structure in

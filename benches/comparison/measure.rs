@@ -24,13 +24,13 @@ impl PeakAllocator {
         }
     }
 
-    fn reset_peak(&self) -> usize {
+    pub fn reset_peak(&self) -> usize {
         let live = self.live.load(Ordering::SeqCst);
         self.peak.store(live, Ordering::SeqCst);
         live
     }
 
-    fn peak(&self) -> usize {
+    pub fn peak(&self) -> usize {
         self.peak.load(Ordering::SeqCst)
     }
 

@@ -192,6 +192,10 @@ fn vocabulary(value: &'static str) -> Iri<String> {
 
 mod bounded;
 pub mod cache;
+mod consumption;
+pub use consumption::{Complete, ConsumptionRead, Coverage, LeftoversUnchecked};
+pub mod leftover;
+pub use leftover::{TrackedGraph, WithoutLeftoverDetection};
 mod decode;
 mod encode;
 pub mod index;

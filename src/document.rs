@@ -13,9 +13,10 @@ use leftovers::Leftovers;
 use referenced::OntologyReference;
 use role::{Evidence, Role, Selection};
 
+use crate::consumption::Attested;
 use crate::{
-    CancellationToken, DeclarationLookup, HeaderItem, Limits, MappingError, Pattern, RdfRead,
-    ReadError, Row, TripleCursor,
+    CancellationToken, ConsumptionRead, DeclarationLookup, HeaderItem, Limits, MappingError,
+    Pattern, ReadError, Row, TripleCursor,
 };
 use owl_structural_model::{Axiom, OntologyId};
 use rdf_structural_model::Subject;
@@ -73,25 +74,29 @@ impl<'a> DocumentEntry<'a> {
 /// Table 6 adds beside an OWL 1 DL characteristic type, which follows the
 /// item of that type.
 ///
-/// Memory stays bounded independent of the document size: the reader keeps
+/// The reader itself keeps a bounded state whatever the document size:
 /// the scan cursor, the first ontology subject, and the role of the most
 /// recent subject. Each item is decoded under a fresh [`Limits`] budget.
 /// The mapping genuinely needs lookups over the document graph: typing
 /// declarations, a blank node's role (judged by streaming its outgoing
 /// triples once, without retaining them), and the structure below each
-/// root. Those lookups go through [`RdfRead`] and stay within this single
-/// document; declarations made elsewhere come from `declarations`.
+/// root. Those lookups go through [`crate::RdfRead`] and stay within this single
+/// document; declarations made elsewhere come from `declarations`. What
+/// the graph keeps to know which triples were consumed is the graph's:
+/// see [`ConsumptionRead`] and its implementations.
 ///
 /// A refused root is reported as an entry carrying its [`MappingError`] and
 /// the stream continues. Backend failures and cancellation end the stream.
 /// Every triple an item maps, the item's main triple and the rows its
-/// decode read, is marked consumed in the graph ([`RdfRead::end_consumption`]);
-/// a refused item's triples are marked too, as its refusal reports them.
-/// After the scan, each triple left unmarked is reported as an entry
-/// refused with [`MappingError::Unconsumed`]: Mapping §3 admits a graph as
-/// OWL 2 DL only when no triple is left over. A backend that keeps no
-/// marks reports none.
-pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
+/// decode read, is marked consumed in the graph
+/// ([`ConsumptionRead::end_consumption`]); a refused item's triples are
+/// marked too, as its refusal reports them. After the scan, each triple
+/// left unmarked is reported as an entry refused with
+/// [`MappingError::Unconsumed`]: Mapping §3 admits a graph as OWL 2 DL only
+/// when no triple is left over. Nothing is dropped without a report,
+/// unless the caller gave that up by name with
+/// [`crate::WithoutLeftoverDetection`]; [`Self::coverage`] says which.
+pub struct DocumentReader<'a, R: ConsumptionRead + 'a, D> {
     graph: &'a R,
     declarations: &'a D,
     limits: &'a Limits,
@@ -105,9 +110,11 @@ pub struct DocumentReader<'a, R: RdfRead + 'a, D> {
     refused_headerless: bool,
     /// The final pass over the triples no item consumed.
     leftovers: Leftovers<R::Cursor<'a>>,
+    /// Whether the stream ended: `next` returned `None`.
+    ended: bool,
 }
 
-impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
+impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, D> {
     /// A reader over one document graph; nothing is read until [`Self::next`].
     pub fn new(
         graph: &'a R,
@@ -126,7 +133,21 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             added: None,
             refused_headerless: false,
             leftovers: Leftovers::Pending,
+            ended: false,
         }
+    }
+
+    /// What this read proves about left-over triples, once the stream has
+    /// ended (`next` returned `None`); `None` before that, and after a
+    /// stream that ended in an error.
+    ///
+    /// [`crate::Complete`] says every triple was mapped or reported as a
+    /// refused entry. [`crate::LeftoversUnchecked`] says left-over triples
+    /// were not looked for. The type follows from the graph, so a caller
+    /// that needs a complete mapping asks for `Complete` in its signature.
+    #[must_use]
+    pub fn coverage(&self) -> Option<R::Coverage> {
+        self.ended.then(R::Coverage::attest)
     }
 
     /// The next entry, or `None` after the last triple of the document.
@@ -232,6 +253,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
             self.refused_headerless = true;
             return Err(MappingError::MissingOntologyHeader.into());
         }
+        self.ended = !self.refused_headerless;
         Ok(None)
     }
 
@@ -246,7 +268,7 @@ impl<'a, R: RdfRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader<'a, R, 
         if self.scan.is_none() {
             let graph = self.graph;
             let cursor = graph
-                .query(Pattern::default(), self.limits.max_term_bytes)
+                .scan(self.limits.max_term_bytes)
                 .await
                 .map_err(ReadError::Access)?;
             self.scan = Some(cursor);

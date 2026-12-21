@@ -6,14 +6,48 @@ use std::future::Future;
 use crate::Row;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Hard caps for one mapping call; no graph-wide state is retained.
+/// Hard caps for one mapping call: mapping one axiom (or one header item)
+/// to triples, or reading one back from the graph.
+///
+/// The counters start at zero for each call, so the caps bound what one
+/// axiom may cost, however large the graph is. They do not bound the graph.
+/// Exceeding a cap fails that one call with [`MappingError::Limit`], which
+/// names the cap; a whole-document read reports it as the refusal of that
+/// one root and goes on with the next. A cap of zero is refused as
+/// `Limit("zero configuration")`.
 #[derive(Debug, Clone)]
 pub struct Limits {
+    /// The most triples one call may read from the graph or write to the
+    /// sink. Unit: triples. Default 4,096. Exceeding it fails the call
+    /// with `Limit("triples")`. On the tracked `RdfRead` route it also
+    /// bounds the consumed marks one item holds in memory before they are
+    /// spilled (32 bytes each).
     pub max_triples: usize,
+    /// The most structural nodes one call may visit: every class
+    /// expression, data range, property expression, list cell and
+    /// annotation counts as one. Unit: nodes. Default 1,024. Exceeding it
+    /// fails the call with `Limit("nodes")`.
     pub max_nodes: usize,
+    /// How deeply expressions may nest inside one axiom; this bounds the
+    /// recursion, and with it the stack. Unit: nesting levels. Default 64.
+    /// Exceeding it fails the call with `Limit("depth")`.
     pub max_depth: usize,
+    /// The largest single term (subject, predicate or object) accepted.
+    /// Unit: bytes of UTF-8 content; a literal counts its lexical form,
+    /// datatype IRI and language tag, a blank node its label and scope.
+    /// Default 65,536. The mapper refuses a larger term with
+    /// `Limit("term bytes")`; a backend is handed this value with every
+    /// query and must refuse a larger term with its own error before it
+    /// allocates the row.
     pub max_term_bytes: usize,
+    /// The most term content one call may read or write in total, summed
+    /// over the subject, predicate and object of every triple it touches.
+    /// Unit: bytes of UTF-8 content. Default 1,048,576 (1 MiB). Exceeding
+    /// it fails the call with `Limit("total bytes")`.
     pub max_total_bytes: usize,
+    /// The most queries one call may ask of the graph. Unit: calls to
+    /// [`RdfRead::query`]. Default 4,096. Exceeding it fails the call with
+    /// `Limit("queries")`.
     pub max_queries: usize,
 }
 impl Default for Limits {
@@ -110,6 +144,14 @@ pub trait TripleCursor<'a>: Send {
     fn next(&mut self) -> impl Future<Output = Result<Option<Row<'a>>, Self::Error>> + Send;
 }
 /// Async access to a caller-selected graph. Queries must be lazy and obey the pattern.
+///
+/// This is the whole contract a store with subject, predicate and object
+/// lookups implements. The mapper asks three shapes of pattern: a bound
+/// subject (with or without predicate and object), `(?, owl:annotatedSource,
+/// x)`, and the empty pattern, which is a scan of the whole graph. The
+/// whole-document reader additionally needs to know which triples were
+/// consumed; it gets that from a [`crate::ConsumptionRead`], which
+/// [`crate::TrackedGraph`] adds to any `RdfRead`.
 /// The mapper bounds polls and retained rows. The backend MUST enforce
 /// `max_term_bytes` (UTF-8 content including literal metadata/blank scope)
 /// before allocating an owned returned row, and bound its own I/O buffers.
@@ -132,40 +174,6 @@ pub trait RdfRead: Sync {
     /// from that prefix instead of a second scan of the whole graph.
     fn scans_ontologies_first(&self) -> bool {
         false
-    }
-
-    /// Start recording the rows served from now on as consumed by one
-    /// item. Mapping §3 makes a graph OWL 2 DL only when every triple is
-    /// consumed; a backend that keeps no marks ignores this, while
-    /// [`crate::index::IndexedGraph`] keeps one bit per index entry.
-    fn begin_consumption(&self) {}
-
-    /// Stop recording; mark the recorded rows consumed when `consumed`.
-    fn end_consumption(
-        &self,
-        consumed: bool,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let _ = consumed;
-        std::future::ready(Ok(()))
-    }
-
-    /// Hold the latest row of the full scan (the empty pattern) as the
-    /// current item's main row, so later scans do not displace it.
-    fn hold_scanned(&self) {}
-
-    /// Mark the held row of the full scan consumed.
-    fn consume_scanned(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        std::future::ready(Ok(()))
-    }
-
-    /// After the mapping, every triple never marked consumed, in scan
-    /// order; `None` from a backend that keeps no marks.
-    fn unconsumed(
-        &self,
-        max_term_bytes: usize,
-    ) -> impl Future<Output = Result<Option<Self::Cursor<'_>>, Self::Error>> + Send {
-        let _ = max_term_bytes;
-        std::future::ready(Ok(None))
     }
 }
 /// Awaited output provides backpressure, without buffering an ontology.

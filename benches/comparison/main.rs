@@ -11,12 +11,14 @@
 //! size; without `--bench`, as under `cargo test`, a small corpus runs as a
 //! smoke test. `BENCH_RESULTS=<path>` writes one TSV row per subject for
 //! `scripts/competitor_watch.py`. `BENCH_SUBJECT=<index>` runs only that
-//! subject repeatedly, for a profiler.
+//! subject repeatedly, for a profiler. `BENCH_LEFTOVERS=1` instead reports
+//! what left-over detection costs on the `RdfRead` route.
 
 mod convert;
 mod corpus;
 mod graph;
 mod horned;
+mod leftovers;
 mod measure;
 mod ours;
 mod subjects;
@@ -41,6 +43,10 @@ fn main() {
         workload.axioms.len(),
         workload.rdfxml.len()
     );
+    if std::env::var_os("BENCH_LEFTOVERS").is_some() {
+        leftovers::report(&ALLOCATOR, &workload.triples);
+        return;
+    }
     if let Some(subject) = Subject::from_env() {
         for _ in 0..10 {
             workload.run(&runtime, subject);

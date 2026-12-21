@@ -1,0 +1,185 @@
+//! One document graph read through each route.
+use std::path::Path;
+use std::sync::Arc;
+
+use owl_rdf_mapping::index::{
+    GraphDocumentReader, GraphScope, IndexedGraph, MemoryQuadIndexWriter,
+};
+use owl_rdf_mapping::leftover::{LeftoverBudget, LeftoverSpill, LeftoverStats, TrackedReadError};
+use owl_rdf_mapping::{
+    CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, Limits, MappingError,
+    ReadError, TrackedGraph,
+};
+use rdf_structural_model::{GraphName, Quad, Triple};
+use sort_governor::{MemoryPressure, SorterConfig, SorterHandle, StaticPressure};
+
+use crate::support::Graph;
+
+/// A failure of the tracked route over the in-memory fixture graph.
+pub type TrackedFailure = ReadError<TrackedReadError<std::convert::Infallible>>;
+
+/// A governor that may hold `memory_bytes`, and a row log, both spilling
+/// under `scratch`.
+pub fn spill(scratch: &Path, memory_bytes: u64) -> LeftoverSpill {
+    let pressure: Arc<dyn MemoryPressure> = Arc::new(StaticPressure::new(memory_bytes, 0));
+    let sorter = SorterHandle::spawn(
+        SorterConfig::from_fd_limit(256),
+        160,
+        pressure,
+        scratch.to_path_buf(),
+    );
+    LeftoverSpill::new(sorter, scratch)
+}
+
+/// What a read reported: every item and every refusal, as sorted
+/// renderings, so two routes compare whatever order they scan in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reported {
+    pub items: Vec<String>,
+    pub refusals: Vec<String>,
+}
+
+impl Reported {
+    fn of(entries: Vec<(Triple, Result<DocumentItem, MappingError>)>) -> Self {
+        // bounded: one test document.
+        let (mut items, mut refusals) = (Vec::new(), Vec::new());
+        for (root, outcome) in entries {
+            match outcome {
+                Ok(item) => items.push(format!("{item:?}")),
+                Err(error) => refusals.push(format!("{error:?} at {root:?}")),
+            }
+        }
+        items.sort();
+        refusals.sort();
+        Self { items, refusals }
+    }
+
+    /// Assert that `self` reports what `expected` does, showing only the
+    /// entries that differ.
+    pub fn assert_same(&self, expected: &Self, case: &str) {
+        let only = |one: &[String], other: &[String]| -> Vec<String> {
+            let mut other = other.to_vec();
+            // bounded: one test document.
+            let mut only = Vec::new();
+            for entry in one {
+                match other.iter().position(|candidate| candidate == entry) {
+                    Some(at) => drop(other.swap_remove(at)),
+                    None => only.push(entry.clone()),
+                }
+            }
+            only
+        };
+        let short = |entries: Vec<String>| -> Vec<String> {
+            entries
+                .into_iter()
+                .map(|entry| entry.chars().take(160).collect())
+                .collect()
+        };
+        assert!(
+            self == expected,
+            "{case}:\nrefused only here: {:#?}\nrefused only by the index: {:#?}\n\
+             items only here: {:#?}\nitems only from the index: {:#?}",
+            short(only(&self.refusals, &expected.refusals)),
+            short(only(&expected.refusals, &self.refusals)),
+            short(only(&self.items, &expected.items)),
+            short(only(&expected.items, &self.items)),
+        );
+    }
+
+    /// Whether a second ontology header was refused.
+    pub fn has_second_header(&self) -> bool {
+        self.refusals
+            .iter()
+            .any(|refusal| refusal.contains("more than one ontology"))
+    }
+
+    /// The triples refused as left over.
+    pub fn leftover_count(&self) -> usize {
+        self.refusals
+            .iter()
+            .filter(|refusal| refusal.starts_with("Unconsumed"))
+            .count()
+    }
+}
+
+/// The read of `triples` through a `TrackedGraph` over a plain `RdfRead`.
+pub struct Tracked {
+    pub reported: Reported,
+    pub leftovers: Vec<Triple>,
+    pub stats: LeftoverStats,
+}
+
+impl Tracked {
+    /// Read with a 64 MiB governor and the default window.
+    pub async fn read(triples: Vec<Triple>) -> Self {
+        Self::read_within(triples, 64 << 20, LeftoverBudget::DEFAULT)
+            .await
+            .expect("tracked read")
+    }
+
+    /// Read with a governor of `memory_bytes` and the window `budget`.
+    pub async fn read_within(
+        triples: Vec<Triple>,
+        memory_bytes: u64,
+        budget: LeftoverBudget,
+    ) -> Result<Self, TrackedFailure> {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        Self::read_with(triples, &spill(scratch.path(), memory_bytes), budget).await
+    }
+
+    /// Read spilling to `spill`, with the window `budget`.
+    pub async fn read_with(
+        triples: Vec<Triple>,
+        spill: &LeftoverSpill,
+        budget: LeftoverBudget,
+    ) -> Result<Self, TrackedFailure> {
+        // A cursor serves distinct triples; a parsed fixture may repeat one.
+        // bounded: one test document.
+        let mut distinct: Vec<Triple> = Vec::new();
+        for triple in triples {
+            if !distinct.contains(&triple) {
+                distinct.push(triple);
+            }
+        }
+        let graph = TrackedGraph::new(Graph::new(distinct), spill, budget);
+        let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+        let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
+        // bounded: one test document.
+        let mut entries = Vec::new();
+        while let Some(entry) = reader.next().await? {
+            let (root, outcome) = entry.into_parts();
+            entries.push((root.to_triple(), outcome));
+        }
+        assert!(reader.coverage().is_some(), "an ended read has a coverage");
+        let leftovers = entries
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, Err(MappingError::Unconsumed)))
+            .map(|(root, _)| root.clone())
+            .collect();
+        Ok(Self {
+            reported: Reported::of(entries),
+            leftovers,
+            stats: graph.stats().await,
+        })
+    }
+}
+
+/// The read of `triples` through an in-memory index.
+pub async fn indexed(triples: Vec<Triple>) -> Reported {
+    let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
+    for triple in triples {
+        writer.push(Quad::new(triple, GraphName::Default)).unwrap();
+    }
+    let index = writer.finish().unwrap();
+    let graph = IndexedGraph::new(&index, GraphName::Default);
+    let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+    let mut reader =
+        GraphDocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
+    // bounded: one test document.
+    let mut entries = Vec::new();
+    while let Some(entry) = reader.next().await.expect("indexed read") {
+        let (root, outcome) = entry.into_parts().1.into_parts();
+        entries.push((root.to_triple(), outcome));
+    }
+    Reported::of(entries)
+}

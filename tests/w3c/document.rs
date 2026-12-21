@@ -5,6 +5,7 @@ use iri_rfc3987::Iri;
 use owl_rdf_mapping::index::{GraphScope, IndexedGraph, MemoryQuadIndexWriter, QuadIndex};
 use owl_rdf_mapping::{
     CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, Limits, MappingError,
+    WithoutLeftoverDetection,
 };
 use owl_structural_model::Axiom;
 use rdf_structural_model::{BlankNodeId, GraphName, Literal, Quad, Subject, Term, Triple};
@@ -67,6 +68,7 @@ impl Fixture {
         let graph = Graph::new(triples);
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
+        let graph = WithoutLeftoverDetection::new(graph);
         let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
         // bounded: one W3C test document.
         let mut entries = Vec::new();
