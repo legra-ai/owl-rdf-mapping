@@ -11,9 +11,13 @@ pub enum TrackedReadError<E> {
     /// its typed memory-budget refusal.
     #[error(transparent)]
     Sort(#[from] sort_governor::SorterError),
-    /// A triple could not be encoded for its identity.
+    /// The log of scanned triples could not be written or read.
     #[error(transparent)]
-    Identity(#[from] IndexCodecError),
+    RowLog(#[from] async_fs_io::FsError),
+    /// A triple could not be encoded for its identity, or a logged triple
+    /// could not be decoded.
+    #[error(transparent)]
+    Codec(#[from] IndexCodecError),
     /// One left-over row is larger than the whole window budget.
     #[error("left-over row needs {needed} bytes, over the window budget of {budget} bytes")]
     WindowBudget {

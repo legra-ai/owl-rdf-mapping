@@ -5,7 +5,7 @@ use std::sync::Arc;
 use owl_rdf_mapping::index::{
     GraphDocumentReader, GraphScope, IndexedGraph, MemoryQuadIndexWriter,
 };
-use owl_rdf_mapping::leftover::{LeftoverBudget, LeftoverStats, TrackedReadError};
+use owl_rdf_mapping::leftover::{LeftoverBudget, LeftoverSpill, LeftoverStats, TrackedReadError};
 use owl_rdf_mapping::{
     CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, Limits, MappingError,
     ReadError, TrackedGraph,
@@ -18,15 +18,17 @@ use crate::support::Graph;
 /// A failure of the tracked route over the in-memory fixture graph.
 pub type TrackedFailure = ReadError<TrackedReadError<std::convert::Infallible>>;
 
-/// A governor that may hold `memory_bytes` and spills under `scratch`.
-pub fn sorter(scratch: &Path, memory_bytes: u64) -> SorterHandle {
+/// A governor that may hold `memory_bytes`, and a row log, both spilling
+/// under `scratch`.
+pub fn spill(scratch: &Path, memory_bytes: u64) -> LeftoverSpill {
     let pressure: Arc<dyn MemoryPressure> = Arc::new(StaticPressure::new(memory_bytes, 0));
-    SorterHandle::spawn(
+    let sorter = SorterHandle::spawn(
         SorterConfig::from_fd_limit(256),
         160,
         pressure,
         scratch.to_path_buf(),
-    )
+    );
+    LeftoverSpill::new(sorter, scratch)
 }
 
 /// What a read reported: every item and every refusal, as sorted
@@ -122,13 +124,13 @@ impl Tracked {
         budget: LeftoverBudget,
     ) -> Result<Self, TrackedFailure> {
         let scratch = tempfile::tempdir().expect("tempdir");
-        Self::read_with(triples, sorter(scratch.path(), memory_bytes), budget).await
+        Self::read_with(triples, &spill(scratch.path(), memory_bytes), budget).await
     }
 
-    /// Read with the governor `sorter` and the window `budget`.
+    /// Read spilling to `spill`, with the window `budget`.
     pub async fn read_with(
         triples: Vec<Triple>,
-        sorter: SorterHandle,
+        spill: &LeftoverSpill,
         budget: LeftoverBudget,
     ) -> Result<Self, TrackedFailure> {
         // A cursor serves distinct triples; a parsed fixture may repeat one.
@@ -139,7 +141,7 @@ impl Tracked {
                 distinct.push(triple);
             }
         }
-        let graph = TrackedGraph::new(Graph::new(distinct), sorter, budget);
+        let graph = TrackedGraph::new(Graph::new(distinct), spill, budget);
         let (limits, cancellation) = (Limits::default(), CancellationToken::default());
         let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
         // bounded: one test document.

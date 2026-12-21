@@ -63,11 +63,11 @@ async fn the_sorts_stay_within_the_governor() {
     }
     assert!(content > CEILING);
     let scratch = tempfile::tempdir().expect("tempdir");
-    let sorter = crate::routes::sorter(scratch.path(), CEILING);
-    let read = Tracked::read_with(triples.clone(), sorter.clone(), LeftoverBudget::DEFAULT)
+    let spill = crate::routes::spill(scratch.path(), CEILING);
+    let read = Tracked::read_with(triples.clone(), &spill, LeftoverBudget::DEFAULT)
         .await
         .expect("read");
-    let stats = sorter.stats().await.expect("governor");
+    let stats = spill.sorter().stats().await.expect("governor");
     assert!(stats.memory_bytes_limit <= CEILING, "{stats:?}");
     assert!(stats.memory_bytes_peak <= CEILING, "{stats:?}");
     assert_eq!(read.stats.scanned, triples.len() as u64);

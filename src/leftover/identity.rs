@@ -2,6 +2,7 @@
 //! numbers.
 use serde::{Deserialize, Serialize};
 
+use super::encoded::EncodedTriple;
 use crate::Row;
 use crate::index::IndexCodecError;
 
@@ -24,22 +25,18 @@ impl TripleIdentity {
     /// Returns [`IndexCodecError::Encode`] when a term fails to encode.
     pub fn of(row: &Row<'_>) -> Result<Self, IndexCodecError> {
         let mut hasher = blake3::Hasher::new_derive_key(Self::CONTEXT);
-        // Each CBOR item delimits itself, so the three in a row are one
-        // unambiguous preimage.
-        Self::absorb(&mut hasher, row.subject())?;
-        Self::absorb(&mut hasher, row.predicate())?;
-        Self::absorb(&mut hasher, row.object())?;
+        EncodedTriple::write(row, &mut hasher)?;
         Ok(Self(*hasher.finalize().as_bytes()))
+    }
+
+    /// The identity of the triple whose canonical encoding is `encoded`.
+    pub(super) fn of_encoded(encoded: &EncodedTriple) -> Self {
+        Self(blake3::derive_key(Self::CONTEXT, encoded.as_bytes()))
     }
 
     /// The digest bytes.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
-    }
-
-    fn absorb<T: Serialize>(hasher: &mut blake3::Hasher, term: &T) -> Result<(), IndexCodecError> {
-        ciborium::into_writer(term, hasher)
-            .map_err(|error| IndexCodecError::Encode(error.to_string()))
     }
 }

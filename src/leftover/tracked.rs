@@ -1,11 +1,12 @@
 //! Any [`RdfRead`] with bounded, spill-backed consumption tracking.
-use sort_governor::SorterHandle;
 use tokio::sync::Mutex;
 
 use super::cursor::Source;
 use super::marks::Marks;
 use super::recorder::Recorder;
-use super::{LeftoverBudget, LeftoverStats, TrackedCursor, TrackedReadError, TripleIdentity};
+use super::{
+    LeftoverBudget, LeftoverSpill, LeftoverStats, TrackedCursor, TrackedReadError, TripleIdentity,
+};
 use crate::{CancellationToken, Complete, ConsumptionRead, Pattern, RdfRead, Row};
 
 /// A graph read through [`RdfRead`] that also knows which triples a
@@ -13,22 +14,25 @@ use crate::{CancellationToken, Complete, ConsumptionRead, Pattern, RdfRead, Row}
 /// triple, as it does over an index.
 ///
 /// The wrapped graph needs nothing beyond [`RdfRead`]. While the document
-/// reader scans, the tracked graph hands every scanned triple and every
-/// consumed mark to a sort keyed by [`TripleIdentity`]. When the scan has
-/// ended it merges the two sorted streams once: a scanned triple without a
-/// mark is left over. Left-over rows are then served in scan order.
+/// reader scans, the tracked graph appends every scanned triple to a log on
+/// disk and hands its [`TripleIdentity`] to one sort and the identity of
+/// every consumed triple to another. When the scan has ended it merges the
+/// two sorted streams once: a scanned triple without a mark is left over.
+/// Left-over rows are then read back from the log and served in scan order.
 ///
 /// Memory does not grow with the graph. The sorts are admitted by the
-/// given `sort_governor::SorterHandle`, held within its byte ceiling and
-/// spilled to its scratch directory past it. Beside them the graph holds
-/// the identities one item's decode was served (at most
-/// [`crate::Limits::max_triples`] of 32 bytes) and one window of left-over
-/// rows of at most [`LeftoverBudget::window_bytes`], plus the one row read
-/// past it.
+/// `sort_governor::SorterHandle` of the [`LeftoverSpill`], held within its
+/// byte ceiling and spilled to its scratch directory past it. Beside them
+/// the graph holds the identities one item's decode was served (at most
+/// [`crate::Limits::max_triples`] of 32 bytes each), a 64 KiB write buffer
+/// of the log, and one window of left-over rows of at most
+/// [`LeftoverBudget::window_bytes`].
 ///
-/// The cost is one sort of the document's triples and one of its marks:
-/// each scanned triple is hashed, copied once and written to the sort. The
-/// wrapped graph is scanned once, by the reader; it is not scanned again.
+/// The cost is paid per scanned triple: it is encoded and hashed once,
+/// written to the log once, and its 32-byte identity is sorted, as is the
+/// identity of every consumed mark. The wrapped graph is scanned once, by
+/// the reader; it is not scanned again, and the log is read back only for
+/// the rows that are left over.
 ///
 /// A tracked graph follows one whole-document read. Use a new one for the
 /// next read.
@@ -39,14 +43,14 @@ pub struct TrackedGraph<R> {
 }
 
 impl<R: RdfRead> TrackedGraph<R> {
-    /// Track what a read of `graph` consumes. Sorts go through `sorter`;
-    /// `budget` bounds the window of left-over rows.
+    /// Track what a read of `graph` consumes. Sorts and the row log go
+    /// where `spill` says; `budget` bounds the window of left-over rows.
     #[must_use]
-    pub fn new(graph: R, sorter: SorterHandle, budget: LeftoverBudget) -> Self {
+    pub fn new(graph: R, spill: &LeftoverSpill, budget: LeftoverBudget) -> Self {
         Self {
             graph,
             recorder: Recorder::default(),
-            marks: Mutex::new(Marks::new(sorter, budget)),
+            marks: Mutex::new(Marks::new(spill, budget)),
         }
     }
 

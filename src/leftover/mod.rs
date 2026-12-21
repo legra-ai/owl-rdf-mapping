@@ -8,11 +8,14 @@
 //! work, at the price of the completeness guarantee.
 mod budget;
 mod cursor;
+mod encoded;
 mod error;
 mod identity;
 mod late;
 mod marks;
 mod recorder;
+mod rows;
+mod spill;
 mod spilled;
 mod stats;
 mod tracked;
@@ -23,6 +26,10 @@ pub use budget::LeftoverBudget;
 pub use cursor::TrackedCursor;
 pub use error::TrackedReadError;
 pub use identity::TripleIdentity;
+pub use spill::LeftoverSpill;
 pub use stats::LeftoverStats;
 pub use tracked::TrackedGraph;
 pub use unchecked::{UncheckedCursor, WithoutLeftoverDetection};
+
+#[cfg(test)]
+mod tests;

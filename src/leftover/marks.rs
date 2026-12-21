@@ -1,20 +1,22 @@
 //! The consumed marks of one tracked read, kept in governed sorts.
 //!
-//! While the document is scanned, every scanned triple goes into one sort
-//! and every consumed mark into another, both keyed by
-//! [`TripleIdentity`]. When the scan has ended the two sorted streams are
-//! merged once: a scanned triple without a mark is left over. The left-over
-//! rows are sorted back into scan order and then read in passes, a bounded
-//! window at a time.
+//! While the document is scanned, every scanned triple is appended to the
+//! row log, and its identity goes into one sort and every consumed mark
+//! into another, both keyed by [`TripleIdentity`]. When the scan has ended
+//! the two sorted streams are merged once: a scanned triple without a mark
+//! is left over. The left-over rows are sorted back into scan order and
+//! then read from the log in passes, a bounded window at a time.
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sort_governor::{SortOutput, SortSession, SortSpec, SorterError, SorterHandle};
 
+use super::encoded::EncodedTriple;
 use super::late::LateMarks;
-use super::spilled::SpilledRow;
+use super::rows::RowLog;
+use super::spilled::{LeftoverRow, RowRef};
 use super::window::Window;
-use super::{LeftoverBudget, LeftoverStats, TrackedReadError, TripleIdentity};
+use super::{LeftoverBudget, LeftoverSpill, LeftoverStats, TrackedReadError, TripleIdentity};
 use crate::{CancellationToken, Row};
 
 /// How far the one document scan has come.
@@ -31,11 +33,9 @@ enum ScanProgress {
 struct Scanning {
     progress: ScanProgress,
     /// Every scanned triple, by identity; admitted at the first row.
-    scanned: Option<SortSession<TripleIdentity, SpilledRow>>,
+    scanned: Option<SortSession<TripleIdentity, RowRef>>,
     /// Every consumed mark, each identity once; admitted at the first mark.
     consumed: Option<SortSession<TripleIdentity, TripleIdentity>>,
-    /// The scan position of the next row.
-    position: u64,
 }
 
 /// The passes over the left-over rows.
@@ -43,11 +43,11 @@ struct Passing {
     /// Counts the passes opened; a cursor reads only its own pass.
     generation: u64,
     /// This pass's rows in scan order; `None` once read to the end.
-    source: Option<SortOutput<SpilledRow>>,
-    /// The one row read past the window that did not fit it.
-    ahead: Option<SpilledRow>,
+    source: Option<SortOutput<RowRef>>,
+    /// The one row pulled past the window that did not fit it.
+    ahead: Option<RowRef>,
     /// The rows this pass served, which the next pass reads.
-    survivors: Option<SortSession<u64, SpilledRow>>,
+    survivors: Option<SortSession<u64, RowRef>>,
     window: Window,
     late: LateMarks,
 }
@@ -61,15 +61,21 @@ enum Phase {
 pub(super) struct Marks {
     sorter: SorterHandle,
     budget: LeftoverBudget,
+    /// Every scanned triple, in scan order.
+    log: RowLog,
+    /// The row being encoded.
+    encoded: EncodedTriple,
     phase: Phase,
     stats: LeftoverStats,
 }
 
 impl Marks {
-    pub(super) fn new(sorter: SorterHandle, budget: LeftoverBudget) -> Self {
+    pub(super) fn new(spill: &LeftoverSpill, budget: LeftoverBudget) -> Self {
         Self {
-            sorter,
+            sorter: spill.sorter().clone(),
             budget,
+            log: RowLog::new(spill.directory().to_path_buf()),
+            encoded: EncodedTriple::default(),
             phase: Phase::Scanning(Box::default()),
             stats: LeftoverStats::default(),
         }
@@ -113,16 +119,21 @@ impl Marks {
         let Phase::Scanning(scanning) = &mut self.phase else {
             return Err(TrackedReadError::ScanRepeated);
         };
-        let spilled = SpilledRow::of(row, scanning.position)?;
-        let identity = spilled.identity();
+        self.encoded.encode(row)?;
+        let identity = TripleIdentity::of_encoded(&self.encoded);
+        let frame = self.encoded.as_bytes();
+        let len = u32::try_from(frame.len()).map_err(|_| {
+            crate::index::IndexCodecError::Encode("scanned triple too large".to_owned())
+        })?;
+        let offset = self.log.append(frame).await?;
         if scanning.scanned.is_none() {
             let session = Self::session(&self.sorter, "owl-rdf-mapping-scanned", false);
             scanning.scanned = Some(session.await?);
         }
         let session = scanning.scanned.as_mut().expect("admitted above");
-        let size = spilled.retained_bytes();
-        session.push_with_size(identity, spilled, size).await?;
-        scanning.position += 1;
+        session
+            .push(identity, RowRef::new(identity, offset, len))
+            .await?;
         self.stats.scanned += 1;
         Ok(identity)
     }
@@ -205,7 +216,7 @@ impl Marks {
         &mut self,
         mut scanning: Scanning,
         cancellation: &CancellationToken,
-    ) -> Result<SortOutput<SpilledRow>, TrackedReadError<E>> {
+    ) -> Result<SortOutput<RowRef>, TrackedReadError<E>> {
         let mut consumed = match scanning.consumed.as_mut() {
             Some(session) => Some(session.finish().await?),
             None => None,
@@ -214,7 +225,7 @@ impl Marks {
             Some(session) => Some(session.finish().await?),
             None => None,
         };
-        let mut leftovers: SortSession<u64, SpilledRow> =
+        let mut leftovers: SortSession<u64, RowRef> =
             Self::session(&self.sorter, "owl-rdf-mapping-leftovers", false).await?;
         let mut mark = Self::next_mark(&mut consumed).await?;
         while let Some(rows) = scanned.as_mut() {
@@ -231,8 +242,7 @@ impl Marks {
                 continue;
             }
             self.stats.leftovers += 1;
-            let size = row.retained_bytes();
-            leftovers.push_with_size(row.position(), row, size).await?;
+            leftovers.push(row.offset(), row).await?;
         }
         if let Some(mut consumed) = consumed {
             consumed.close().await?;
@@ -267,16 +277,15 @@ impl Marks {
                     passing.survivors = Some(session.await?);
                 }
                 let survivors = passing.survivors.as_mut().expect("admitted above");
-                let size = row.retained_bytes();
                 survivors
-                    .push_with_size(row.position(), row.clone(), size)
+                    .push(row.reference.offset(), row.reference)
                     .await?;
-                return Ok(Some(row.into_row()));
+                return Ok(Some(row.row));
             }
             if passing.source.is_none() && passing.ahead.is_none() {
                 return Ok(None);
             }
-            Self::load(passing, self.budget, &mut self.stats).await?;
+            Self::load(passing, &mut self.log, self.budget, &mut self.stats).await?;
         }
     }
 
@@ -284,19 +293,20 @@ impl Marks {
     /// ones marked since the scan ended.
     async fn load<E>(
         passing: &mut Passing,
+        log: &mut RowLog,
         budget: LeftoverBudget,
         stats: &mut LeftoverStats,
     ) -> Result<(), TrackedReadError<E>> {
         let budget = budget.window_bytes();
         loop {
-            let row = match passing.ahead.take() {
-                Some(row) => row,
+            let reference = match passing.ahead.take() {
+                Some(reference) => reference,
                 None => {
                     let Some(source) = passing.source.as_mut() else {
                         break;
                     };
                     match source.next().await.transpose()? {
-                        Some(row) => row,
+                        Some(reference) => reference,
                         None => {
                             passing.source = None;
                             break;
@@ -304,15 +314,19 @@ impl Marks {
                     }
                 }
             };
-            let needed = row.retained_bytes();
-            if !passing.window.fits(needed, budget) {
+            if !passing.window.fits(&reference, budget) {
                 if passing.window.is_empty() {
-                    return Err(TrackedReadError::WindowBudget { needed, budget });
+                    return Err(TrackedReadError::WindowBudget {
+                        needed: reference.retained_bytes(),
+                        budget,
+                    });
                 }
-                passing.ahead = Some(row);
+                passing.ahead = Some(reference);
                 break;
             }
-            passing.window.admit(row);
+            let frame = log.read(reference.offset(), reference.len()).await?;
+            let row = Row::shared(EncodedTriple::decode(&frame)?);
+            passing.window.admit(LeftoverRow { reference, row });
         }
         if passing.window.is_empty() {
             return Ok(());

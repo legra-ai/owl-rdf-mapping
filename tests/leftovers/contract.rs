@@ -9,7 +9,7 @@ use owl_rdf_mapping::{
 use rdf_structural_model::Triple;
 
 use crate::graphs;
-use crate::routes::sorter;
+use crate::routes::spill;
 use crate::support::Graph;
 
 fn tracked(scratch: &tempfile::TempDir) -> TrackedGraph<Graph<'static>> {
@@ -17,7 +17,7 @@ fn tracked(scratch: &tempfile::TempDir) -> TrackedGraph<Graph<'static>> {
     triples.extend(graphs::restriction_fragment("r"));
     TrackedGraph::new(
         Graph::new(triples),
-        sorter(scratch.path(), 64 << 20),
+        &spill(scratch.path(), 64 << 20),
         LeftoverBudget::DEFAULT,
     )
 }
@@ -88,7 +88,7 @@ async fn a_headerless_graph_reports_leftovers_then_the_missing_header() {
     let scratch = tempfile::tempdir().expect("tempdir");
     let graph = TrackedGraph::new(
         Graph::new(graphs::restriction_fragment("r")),
-        sorter(scratch.path(), 64 << 20),
+        &spill(scratch.path(), 64 << 20),
         LeftoverBudget::DEFAULT,
     );
     let (limits, cancellation) = (Limits::default(), CancellationToken::default());
@@ -149,7 +149,7 @@ async fn a_tracked_reader_runs_on_a_spawned_task() {
     triples.extend(graphs::restriction_fragment("r"));
     let graph = TrackedGraph::new(
         Rows(triples),
-        sorter(scratch.path(), 64 << 20),
+        &spill(scratch.path(), 64 << 20),
         LeftoverBudget::DEFAULT,
     );
     let task = tokio::spawn(async move {

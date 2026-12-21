@@ -5,8 +5,9 @@ use std::num::NonZeroUsize;
 ///
 /// The sorts are governed by the process-wide `sort_governor::SorterHandle`
 /// the tracked graph is given: its byte ceiling bounds them and they spill
-/// past it. This budget bounds the one other structure that holds triples:
-/// the window of left-over rows the final passes keep in memory at a time.
+/// past it. This budget bounds the one other structure that grows with the
+/// number of left-over triples: the window of left-over rows the final
+/// passes keep in memory at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LeftoverBudget {
     window_bytes: NonZeroUsize,
@@ -20,8 +21,9 @@ impl LeftoverBudget {
 
     /// At most `window_bytes` of left-over rows in memory at a time.
     ///
-    /// The unit is bytes of retained rows: the UTF-8 content of a row's
-    /// terms plus a fixed allowance for its bookkeeping. A single row
+    /// The unit is bytes of retained rows: the encoded size of a row's
+    /// terms plus a fixed allowance of 256 bytes for its bookkeeping. A
+    /// single row
     /// larger than the whole window is refused with
     /// [`super::TrackedReadError::WindowBudget`], never held regardless.
     #[must_use]
