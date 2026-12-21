@@ -5,7 +5,7 @@ use std::convert::Infallible;
 
 use owl_rdf_mapping::{
     CancellationToken, DocumentDeclarations, DocumentItem, DocumentReader, HeaderItem, Limits,
-    MappingError, ReadError, WithoutLeftoverDetection,
+    MappingError, OntologyNode, ReadError, WithoutLeftoverDetection,
 };
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression,
@@ -124,9 +124,13 @@ fn anonymous_ontology_header() {
     );
 }
 
-/// Mapping §3.1.2: a document has one ontology header.
+/// Mapping §3.1.2: "It MUST be possible to match exactly one such pattern
+/// [Table 4] to G in exactly one way." A graph with two ontology headers
+/// is not an ontology document. Neither header is preferred, since which
+/// comes first is the store's choice: both are read, then the reader ends
+/// with a typed refusal naming them in `OntologyNode` order.
 #[test]
-fn a_second_ontology_header_is_refused() {
+fn a_second_ontology_header_refuses_the_document() {
     let rows = vec![
         triple(ontology(), RDF, "type", Term::Iri(vocab(OWL, "Ontology"))),
         triple(
@@ -136,9 +140,31 @@ fn a_second_ontology_header_is_refused() {
             Term::Iri(vocab(OWL, "Ontology")),
         ),
     ];
-    let entries = read_all(rows).unwrap();
-    assert!(matches!(entries[0].1, Ok(DocumentItem::Ontology(_))));
-    assert!(matches!(entries[1].1, Err(MappingError::Malformed(_))));
+    let node = |subject: Subject| Box::new(OntologyNode::new(subject));
+    let (mut least, mut next) = (node(ontology()), node(Subject::Iri(iri("urn:other"))));
+    if next < least {
+        std::mem::swap(&mut least, &mut next);
+    }
+    let graph = WithoutLeftoverDetection::new(Graph::new(rows));
+    let limits = Limits::default();
+    let cancellation = CancellationToken::default();
+    let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
+    for _ in 0..2 {
+        let entry = run(reader.next()).unwrap().expect("a header");
+        assert!(matches!(entry.outcome(), Ok(DocumentItem::Ontology(_))));
+    }
+    match run(reader.next()) {
+        Err(ReadError::Mapping(refusal)) => assert_eq!(
+            refusal,
+            MappingError::MultipleOntologyHeaders {
+                first: least,
+                second: next,
+            }
+        ),
+        other => panic!("expected a refused document: {other:?}"),
+    }
+    assert!(matches!(run(reader.next()), Ok(None)));
+    assert!(reader.coverage().is_none());
 }
 
 /// Mapping §3: only axiom main triples start an axiom; structural,

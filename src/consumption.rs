@@ -45,6 +45,24 @@ mod sealed {
 
 pub(crate) use sealed::Attested;
 
+/// The recorded rows of the item being decoded, as the decoder sees them:
+/// it reads the rows of a candidate and gives them back when the candidate
+/// is not part of its item.
+pub(crate) trait Recording: Sync {
+    fn recorded(&self) -> usize;
+    fn forget_from(&self, recorded: usize);
+}
+
+impl<R: ConsumptionRead> Recording for R {
+    fn recorded(&self) -> usize {
+        ConsumptionRead::recorded(self)
+    }
+
+    fn forget_from(&self, recorded: usize) {
+        self.forget_recorded_from(recorded);
+    }
+}
+
 /// An [`RdfRead`] that also knows which of its triples a whole-document
 /// read consumed, so the read can report every triple left over.
 ///
@@ -76,6 +94,16 @@ pub trait ConsumptionRead: RdfRead {
         &self,
         consumed: bool,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// How many rows the current item has recorded so far; 0 when no item
+    /// records. A checkpoint for [`Self::forget_recorded_from`].
+    fn recorded(&self) -> usize;
+
+    /// Forget the rows the current item recorded after its first
+    /// `recorded` rows: they were read but turned out to belong to another
+    /// item (a reification descriptor of another triple of the same
+    /// subject), so this item must not mark them consumed.
+    fn forget_recorded_from(&self, recorded: usize);
 
     /// Hold the latest row of [`Self::scan`] as the current item's main
     /// row, so later scans do not displace it.

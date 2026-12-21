@@ -11,6 +11,8 @@ mod document;
 mod bounds;
 mod contract;
 mod dangling;
+mod descriptors;
 mod equivalence;
 mod graphs;
+mod headers;
 mod routes;

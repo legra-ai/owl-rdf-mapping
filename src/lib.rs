@@ -223,6 +223,6 @@ pub use declarations::{
 };
 
 mod document;
-pub use document::{DocumentEntry, DocumentItem, DocumentReader};
+pub use document::{DocumentEntry, DocumentItem, DocumentReader, OntologyNode};
 
 mod assertions;

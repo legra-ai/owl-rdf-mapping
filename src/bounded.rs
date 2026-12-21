@@ -4,6 +4,7 @@ use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, T
 use std::future::Future;
 
 use crate::Row;
+use crate::document::OntologyNode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Hard caps for one mapping call: mapping one axiom (or one header item)
@@ -198,6 +199,18 @@ pub enum MappingError {
     /// not an OWL 2 ontology document.
     #[error("graph has no ontology header (no x rdf:type owl:Ontology)")]
     MissingOntologyHeader,
+    /// The graph has more than one ontology header. Mapping §3.1.2: "It
+    /// MUST be possible to match exactly one such pattern [of Table 4] to
+    /// G in exactly one way", so the graph is not an OWL 2 ontology
+    /// document. `first` and `second` are the two least header nodes in
+    /// [`OntologyNode`] order, whatever order the graph served them in.
+    #[error("graph has more than one ontology header (Mapping §3.1.2): {first} and {second}")]
+    MultipleOntologyHeaders {
+        /// The least header node; boxed to keep the error small.
+        first: Box<OntologyNode>,
+        /// The next header node.
+        second: Box<OntologyNode>,
+    },
     /// A property is not declared as the kind its mapping pattern accepts,
     /// or is declared as more than one kind (Mapping §3.2.4, `OPE(x)`,
     /// `DPE(x)`, `AP(x)` for an IRI `x`).
@@ -212,6 +225,19 @@ pub enum MappingError {
     /// OWL 2 DL ontology (Mapping §3: no triples may be left over).
     #[error("triple left over: no OWL 2 DL structure consumes it")]
     Unconsumed,
+    /// This triple belongs to a reification descriptor (an `owl:Axiom` or
+    /// `owl:Annotation` node) whose `owl:annotatedSource`,
+    /// `owl:annotatedProperty` and `owl:annotatedTarget` name a triple
+    /// that is not in the graph. Every annotation pattern of Mapping
+    /// §3.2.2 Table 10 and §3.2.5 Table 17 contains the annotated triple
+    /// itself, so no pattern matches the descriptor; its triples stay in
+    /// the graph, which "MUST be empty" at the end of §3.2.5, so the
+    /// graph is not an OWL 2 DL ontology.
+    #[error(
+        "annotation of a triple that is not in the graph \
+         (Mapping §3.2.2 Table 10, §3.2.5 Table 17)"
+    )]
+    AnnotatedTripleAbsent,
     /// A class assertion names a class that is not declared as a class, or is
     /// also declared as a datatype (Mapping §3.2.4, `CE(x)` for an IRI `x`).
     #[error("class declaration required or conflicting: {0}")]

@@ -1,4 +1,6 @@
 //! Whole-document reverse mapping: one pass over the graph, one item at a time.
+mod descriptor;
+mod headers;
 mod leftovers;
 mod referenced;
 mod role;
@@ -9,6 +11,8 @@ use crate::encode::name;
 use crate::encode::{OWL, RDF, iri_ref, term_ref};
 use crate::implied::AddedDeclaration;
 use crate::redundant::RedundantType;
+use headers::Headers;
+pub use headers::OntologyNode;
 use leftovers::Leftovers;
 use referenced::OntologyReference;
 use role::{Evidence, Role, Selection};
@@ -102,12 +106,16 @@ pub struct DocumentReader<'a, R: ConsumptionRead + 'a, D> {
     limits: &'a Limits,
     cancellation: &'a CancellationToken,
     scan: Option<R::Cursor<'a>>,
-    ontology: Option<Subject>,
+    /// The header nodes met so far, two at the most.
+    headers: Headers,
     recent: Option<(Subject, Role)>,
+    /// Whether the latest left-over subject annotates an absent triple.
+    judged: Option<(Subject, bool)>,
     /// The declaration Table 6 adds beside the previous main triple.
     added: Option<DocumentEntry<'a>>,
-    /// Whether the missing header was reported at the end of the scan.
-    refused_headerless: bool,
+    /// Whether the document was refused at the end of the scan, for
+    /// having no ontology header or more than one.
+    refused: bool,
     /// The final pass over the triples no item consumed.
     leftovers: Leftovers<R::Cursor<'a>>,
     /// Whether the stream ended: `next` returned `None`.
@@ -128,10 +136,11 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
             limits,
             cancellation,
             scan: None,
-            ontology: None,
+            headers: Headers::default(),
             recent: None,
+            judged: None,
             added: None,
-            refused_headerless: false,
+            refused: false,
             leftovers: Leftovers::Pending,
             ended: false,
         }
@@ -241,19 +250,24 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
     }
 
     /// The end of the scan: Mapping §3.1.2 requires exactly one ontology
-    /// header, so a document without one ends with a typed refusal, once.
+    /// header ("It MUST be possible to match exactly one such pattern to G
+    /// in exactly one way"), so a document without one, or with more than
+    /// one, ends with a typed refusal, once.
     async fn ended(&mut self) -> Result<Option<DocumentEntry<'a>>, ReadError<R::Error>> {
         if let Some(leftover) = self.leftover().await? {
+            let refusal = self.leftover_refusal(&leftover).await?;
             return Ok(Some(DocumentEntry {
                 root: leftover,
-                outcome: Err(MappingError::Unconsumed),
+                outcome: Err(refusal),
             }));
         }
-        if self.ontology.is_none() && !self.refused_headerless {
-            self.refused_headerless = true;
-            return Err(MappingError::MissingOntologyHeader.into());
+        if !self.refused
+            && let Some(refusal) = self.headers.refusal()
+        {
+            self.refused = true;
+            return Err(refusal.into());
         }
-        self.ended = !self.refused_headerless;
+        self.ended = !self.refused;
         Ok(None)
     }
 
@@ -287,18 +301,16 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup<R::Error>> DocumentReader
             reader: self.graph,
             declarations: self.declarations,
             budget: Budget::new(self.limits, self.cancellation)?,
+            recording: Some(self.graph),
         })
     }
 
-    /// Mapping §3.1.2: a document has exactly one ontology header.
+    /// The ontology ID of one header. Mapping §3.1.2 allows a document
+    /// exactly one header, but which of several a scan meets first is the
+    /// store's choice, so every header is read alike and the document is
+    /// refused as a whole when the scan has ended ([`Self::ended`]).
     async fn ontology(&mut self, triple: &Row<'_>) -> Result<DocumentItem, ReadError<R::Error>> {
-        match &self.ontology {
-            Some(first) if first != triple.subject() => {
-                return Err(MappingError::Malformed("document has more than one ontology").into());
-            }
-            Some(_) => {}
-            None => self.ontology = Some(triple.subject().clone()),
-        }
+        self.headers.observe(triple.subject());
         self.decoder(triple)?
             .ontology_id()
             .await
