@@ -1,11 +1,12 @@
 //! Blank class expressions and data ranges that no axiom uses.
 //!
-//! A blank `owl:Class` or `rdfs:Datatype` node (the boolean and enumeration
-//! constructors of Mapping Tables 12 and 13) is translated, and its triples
-//! consumed, whether or not an axiom uses it: WebOnt I5.26-001 leaves such
-//! a class unused and is OWL 2 DL. A restriction (`owl:Restriction`) is
-//! consumed only by an axiom that uses it: WebOnt I5.26-010 leaves one
-//! unused and is not OWL 2 DL.
+//! A blank `owl:Class`, `owl:Restriction` or `rdfs:Datatype` node (Mapping
+//! Tables 12 and 13) is translated, and its triples consumed, whether or
+//! not an axiom uses it. Mapping §3.2.4: "Each time a pattern is matched,
+//! the matched triples are removed from G"; no pattern of Tables 12 and 13
+//! requires another triple to refer to its `_:x`. WebOnt I5.26-001 leaves a
+//! blank class unused and WebOnt I5.26-010 a blank restriction; both are
+//! OWL 2 DL, as the approved test cases label them.
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Decoder;
@@ -25,11 +26,13 @@ impl StandaloneStructure {
     /// Every structure, in the order they are tried.
     pub(crate) const ALL: [Self; 2] = [Self::ClassExpression, Self::DataRange];
 
-    /// The type a node must carry to be translated as this structure.
-    fn node_type(self) -> &'static Term {
+    /// The types of which a node must carry one to be translated as this
+    /// structure: every pattern of Table 13 types its node `owl:Class` or
+    /// `owl:Restriction`, every pattern of Table 12 `rdfs:Datatype`.
+    fn node_types(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::ClassExpression => term_ref(OWL, "Class"),
-            Self::DataRange => term_ref(RDFS, "Datatype"),
+            Self::ClassExpression => &[(OWL, "Class"), (OWL, "Restriction")],
+            Self::DataRange => &[(RDFS, "Datatype")],
         }
     }
 
@@ -50,13 +53,19 @@ impl<R: RdfRead, D: DeclarationLookup<R::Error>> Decoder<'_, R, D> {
         node: &Subject,
         structure: StandaloneStructure,
     ) -> Result<bool, ReadError<R::Error>> {
-        let typed = self
-            .contains(Pattern {
-                subject: Some(node),
-                predicate: Some(iri_ref(RDF, "type")),
-                object: Some(structure.node_type()),
-            })
-            .await?;
+        let mut typed = false;
+        for (namespace, local) in structure.node_types() {
+            typed = self
+                .contains(Pattern {
+                    subject: Some(node),
+                    predicate: Some(iri_ref(RDF, "type")),
+                    object: Some(term_ref(namespace, local)),
+                })
+                .await?;
+            if typed {
+                break;
+            }
+        }
         if !typed {
             return Ok(false);
         }
