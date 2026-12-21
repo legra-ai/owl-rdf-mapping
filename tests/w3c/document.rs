@@ -80,8 +80,16 @@ impl Fixture {
     /// Every entry of the document read through an in-memory index, which
     /// keeps consumed marks and so reports leftover triples.
     pub fn indexed_entries(&self) -> Vec<(Triple, Result<DocumentItem, MappingError>)> {
+        Self::index_and_read(self.triples())
+    }
+
+    /// Every entry of the document graph made of `triples`, read through an
+    /// in-memory index.
+    pub fn index_and_read(
+        triples: Vec<Triple>,
+    ) -> Vec<(Triple, Result<DocumentItem, MappingError>)> {
         let mut writer = MemoryQuadIndexWriter::new(GraphScope::Union);
-        for triple in self.triples() {
+        for triple in triples {
             writer.push(Quad::new(triple, GraphName::Default)).unwrap();
         }
         run(Self::read_indexed(&writer.finish().unwrap()))

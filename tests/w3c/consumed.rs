@@ -3,28 +3,55 @@
 //! each leftover triple.
 use std::sync::Arc;
 
-use owl_rdf_mapping::MappingError;
 use owl_rdf_mapping::index::{
     GovernedQuadIndexWriter, GraphScope, QuadIndexWriter, ResidencyLimit, RunDestination,
 };
-use rdf_structural_model::Subject;
-use rdf_structural_model::{GraphName, Quad};
+use owl_rdf_mapping::{DocumentItem, MappingError};
+use rdf_structural_model::{GraphName, Quad, Subject, Triple};
 use sort_governor::{MemoryPressure, SortSpec, SorterConfig, SorterHandle, StaticPressure};
 
 use crate::document::Fixture;
 
-/// WebOnt I5.26-010: the conclusion's restriction is used by no axiom, so
-/// its three triples are left over and the graph is not OWL 2 DL.
+/// The conclusion of WebOnt I5.26-010 without the restriction's
+/// `owl:onProperty` triple: no pattern of Mapping Table 13 matches the
+/// node, so its two remaining triples are left over.
+fn restriction_without_property() -> Vec<Triple> {
+    Fixture::new("I5.26-010-conclusion.rdf")
+        .triples()
+        .into_iter()
+        .filter(|triple| !triple.predicate().as_str().ends_with("#onProperty"))
+        .collect()
+}
+
+/// WebOnt I5.26-010, labelled OWL 2 DL: the conclusion's restriction is
+/// used by no axiom. Mapping §3.2.4 Table 13 matches `_:x rdf:type
+/// owl:Restriction . _:x owl:minCardinality NN_INT(n) . _:x owl:onProperty
+/// y . { OPE(y) ≠ ε }` whether or not another triple refers to `_:x`, and
+/// "each time a pattern is matched, the matched triples are removed from
+/// G". Nothing is left over, and the ontology is the declaration alone.
 #[test]
-fn unused_restriction_is_left_over() {
+fn unused_restriction_is_translated() {
     let fixture = Fixture::new("I5.26-010-conclusion.rdf");
-    let leftovers = fixture.leftovers();
+    assert_eq!(fixture.leftovers(), Vec::new());
+    let entries = fixture.indexed_entries();
+    assert!(entries.iter().all(|(_, outcome)| outcome.is_ok()));
+    let axioms = entries
+        .iter()
+        .filter(|(_, outcome)| matches!(outcome, Ok(DocumentItem::Axiom(_))))
+        .count();
+    assert_eq!(axioms, 1, "the declaration of the property");
+}
+
+/// A restriction no pattern matches is left over with every triple of it.
+#[test]
+fn unmatched_restriction_is_left_over() {
+    let leftovers = Fixture::unconsumed(Fixture::index_and_read(restriction_without_property()));
     let predicates: Vec<&str> = leftovers
         .iter()
         .map(|triple| triple.predicate().as_str())
         .collect();
-    assert_eq!(leftovers.len(), 3, "{leftovers:?}");
-    for local in ["#type", "#onProperty", "#minCardinality"] {
+    assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+    for local in ["#type", "#minCardinality"] {
         assert!(
             predicates
                 .iter()
@@ -42,7 +69,7 @@ fn unused_restriction_is_left_over() {
 /// The leftover entries come after every item, each refused as unconsumed.
 #[test]
 fn leftovers_follow_the_items() {
-    let entries = Fixture::new("I5.26-010-conclusion.rdf").indexed_entries();
+    let entries = Fixture::index_and_read(restriction_without_property());
     let first = entries
         .iter()
         .position(|(_, outcome)| matches!(outcome, Err(MappingError::Unconsumed)))
@@ -59,9 +86,6 @@ fn leftovers_follow_the_items() {
 fn mapped_documents_leave_nothing_over() {
     let mut checked = 0;
     for file in Fixture::all() {
-        if file == "I5.26-010-conclusion.rdf" {
-            continue;
-        }
         let fixture = Fixture::new(file);
         if fixture
             .entries()
@@ -80,8 +104,7 @@ fn mapped_documents_leave_nothing_over() {
 /// each leftover back by ordinal; it reports what the in-memory index does.
 #[tokio::test(flavor = "multi_thread")]
 async fn disk_resident_index_reports_the_same_leftovers() {
-    let fixture = Fixture::new("I5.26-010-conclusion.rdf");
-    let triples = fixture.triples();
+    let triples = restriction_without_property();
     let pressure: Arc<dyn MemoryPressure> = Arc::new(StaticPressure::new(1 << 30, 0));
     let directory = tempfile::tempdir().expect("tempdir");
     let sorter = SorterHandle::spawn(
@@ -98,7 +121,7 @@ async fn disk_resident_index_reports_the_same_leftovers() {
     )
     .await
     .expect("admitted");
-    for triple in triples {
+    for triple in triples.clone() {
         writer
             .insert(Quad::new(triple, GraphName::Default))
             .await
@@ -107,9 +130,9 @@ async fn disk_resident_index_reports_the_same_leftovers() {
     let index = writer.seal().await.expect("seal");
     assert!(index.disk_path().is_some());
     let mut disk = Fixture::unconsumed(Fixture::read_indexed(&index).await);
-    let mut memory = fixture.leftovers();
+    let mut memory = Fixture::unconsumed(Fixture::index_and_read(triples));
     disk.sort_by_key(|triple| format!("{triple:?}"));
     memory.sort_by_key(|triple| format!("{triple:?}"));
-    assert_eq!(disk.len(), 3);
+    assert_eq!(disk.len(), 2);
     assert_eq!(disk, memory);
 }
