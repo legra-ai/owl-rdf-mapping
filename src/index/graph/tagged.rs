@@ -4,7 +4,8 @@ use rdf_structural_model::GraphName;
 use super::{IndexedGraph, IndexedReadError};
 use crate::index::QuadIndex;
 use crate::{
-    CancellationToken, DeclarationLookup, DocumentEntry, DocumentReader, Limits, ReadError,
+    CancellationToken, Complete, DeclarationLookup, DocumentEntry, DocumentReader, Limits,
+    ReadError,
 };
 
 /// A document entry with the graph its main triple came from.
@@ -58,6 +59,14 @@ impl<'a, I: QuadIndex, D: DeclarationLookup<IndexedReadError<I::Error>>>
             graph: graph.graph(),
             reader: DocumentReader::new(graph, declarations, limits, cancellation),
         }
+    }
+
+    /// What this read proves once its stream has ended: an index keeps a
+    /// mark per entry, so every triple was mapped or reported. `None`
+    /// before the end, and after a stream that ended in an error.
+    #[must_use]
+    pub fn coverage(&self) -> Option<Complete> {
+        self.reader.coverage()
     }
 
     /// The next tagged entry, or `None` after the graph's last triple.

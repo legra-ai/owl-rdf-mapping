@@ -4,6 +4,7 @@ mod support;
 
 use owl_rdf_mapping::{
     CancellationToken, DeclarationLookup, DocumentDeclarations, DocumentReader, Limits, RdfRead,
+    WithoutLeftoverDetection,
 };
 use support::*;
 
@@ -17,6 +18,7 @@ where
     tokio::spawn(async move {
         let limits = Limits::default();
         let cancellation = CancellationToken::default();
+        let graph = WithoutLeftoverDetection::new(graph);
         let mut reader = DocumentReader::new(&graph, &declarations, &limits, &cancellation);
         let mut entries = 0;
         while let Ok(Some(_)) = reader.next().await {

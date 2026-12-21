@@ -18,7 +18,7 @@ use owl_rdf_mapping::index::{
 use owl_rdf_mapping::vocabulary::VocabularyTable;
 use owl_rdf_mapping::{
     CancellationToken, CoveringDeclarations, DocumentDeclarations, DocumentItem, DocumentReader,
-    Limits, emit_axiom,
+    Limits, WithoutLeftoverDetection, emit_axiom,
 };
 use owl_structural_model::{Axiom, Entity, EntityKind};
 use rdf_structural_model::{GraphName, Quad, Term, Triple};
@@ -155,6 +155,7 @@ fn normalize(outcomes: Vec<Result<DocumentItem, String>>) -> Normalized {
 async fn oracle(triples: Vec<Triple>) -> Normalized {
     let graph = Graph::new(triples);
     let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+    let graph = WithoutLeftoverDetection::new(graph);
     let mut reader = DocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
     let mut outcomes = Vec::new();
     while let Some(entry) = reader.next().await.expect("scan") {
@@ -253,6 +254,7 @@ async fn covering_vocabulary_table_maps_like_the_graph_declarations() {
     let covering = CoveringDeclarations::new(&table);
     let graph = Graph::new(triples);
     let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+    let graph = WithoutLeftoverDetection::new(graph);
     let mut reader = DocumentReader::new(&graph, &covering, &limits, &cancellation);
     let mut outcomes = Vec::new();
     while let Some(entry) = reader.next().await.expect("scan") {

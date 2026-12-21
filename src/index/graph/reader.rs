@@ -10,7 +10,7 @@ use super::unconsumed::UnconsumedScan;
 use super::{IndexedCursor, IndexedReadError};
 use crate::encode::OWL;
 use crate::index::{ConsumedMarks, EntryOrdinal, QuadIndex};
-use crate::{Pattern, RdfRead};
+use crate::{CancellationToken, Complete, ConsumptionRead, Pattern, RdfRead};
 
 /// One graph of an index, readable by the reverse mapping.
 ///
@@ -22,8 +22,8 @@ use crate::{Pattern, RdfRead};
 ///
 /// The graph keeps one consumed mark per index entry: each served row
 /// carries its entry's ordinal, the rows an item's decode was served are
-/// marked when it ends ([`RdfRead::end_consumption`]), and
-/// [`RdfRead::unconsumed`] walks the marks once to stream the triples left
+/// marked when it ends ([`ConsumptionRead::end_consumption`]), and
+/// [`ConsumptionRead::unconsumed`] walks the marks once to stream the triples left
 /// unmarked.
 #[derive(Debug)]
 pub struct IndexedGraph<'a, I> {
@@ -122,6 +122,19 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
         ))
     }
 
+    /// The full scan streams every ontology group first.
+    fn scans_ontologies_first(&self) -> bool {
+        true
+    }
+}
+
+impl<I: QuadIndex> ConsumptionRead for IndexedGraph<'_, I> {
+    type Coverage = Complete;
+
+    async fn scan(&self, max_term_bytes: usize) -> Result<Self::Cursor<'_>, Self::Error> {
+        self.query(Pattern::default(), max_term_bytes).await
+    }
+
     fn begin_consumption(&self) {
         self.consumption.begin();
     }
@@ -148,23 +161,19 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
     async fn unconsumed(
         &self,
         max_term_bytes: usize,
-    ) -> Result<Option<Self::Cursor<'_>>, Self::Error> {
+        _cancellation: &CancellationToken,
+    ) -> Result<Self::Cursor<'_>, Self::Error> {
         let ordinals = self
             .index
             .ordinals(&self.graph)
             .await
             .map_err(IndexedReadError::Index)?;
         let scan = Box::new(UnconsumedScan::new(self.index, ordinals, &self.marks));
-        Ok(Some(IndexedCursor::new(
+        Ok(IndexedCursor::new(
             EntrySource::Unconsumed(scan),
             EdgeFilter::Outgoing,
             max_term_bytes,
             &self.consumption,
-        )))
-    }
-
-    /// The full scan streams every ontology group first.
-    fn scans_ontologies_first(&self) -> bool {
-        true
+        ))
     }
 }

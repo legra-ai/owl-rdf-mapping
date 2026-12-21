@@ -110,6 +110,14 @@ pub trait TripleCursor<'a>: Send {
     fn next(&mut self) -> impl Future<Output = Result<Option<Row<'a>>, Self::Error>> + Send;
 }
 /// Async access to a caller-selected graph. Queries must be lazy and obey the pattern.
+///
+/// This is the whole contract a store with subject, predicate and object
+/// lookups implements. The mapper asks three shapes of pattern: a bound
+/// subject (with or without predicate and object), `(?, owl:annotatedSource,
+/// x)`, and the empty pattern, which is a scan of the whole graph. The
+/// whole-document reader additionally needs to know which triples were
+/// consumed; it gets that from a [`crate::ConsumptionRead`], which
+/// [`crate::TrackedGraph`] adds to any `RdfRead`.
 /// The mapper bounds polls and retained rows. The backend MUST enforce
 /// `max_term_bytes` (UTF-8 content including literal metadata/blank scope)
 /// before allocating an owned returned row, and bound its own I/O buffers.
@@ -132,40 +140,6 @@ pub trait RdfRead: Sync {
     /// from that prefix instead of a second scan of the whole graph.
     fn scans_ontologies_first(&self) -> bool {
         false
-    }
-
-    /// Start recording the rows served from now on as consumed by one
-    /// item. Mapping §3 makes a graph OWL 2 DL only when every triple is
-    /// consumed; a backend that keeps no marks ignores this, while
-    /// [`crate::index::IndexedGraph`] keeps one bit per index entry.
-    fn begin_consumption(&self) {}
-
-    /// Stop recording; mark the recorded rows consumed when `consumed`.
-    fn end_consumption(
-        &self,
-        consumed: bool,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let _ = consumed;
-        std::future::ready(Ok(()))
-    }
-
-    /// Hold the latest row of the full scan (the empty pattern) as the
-    /// current item's main row, so later scans do not displace it.
-    fn hold_scanned(&self) {}
-
-    /// Mark the held row of the full scan consumed.
-    fn consume_scanned(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        std::future::ready(Ok(()))
-    }
-
-    /// After the mapping, every triple never marked consumed, in scan
-    /// order; `None` from a backend that keeps no marks.
-    fn unconsumed(
-        &self,
-        max_term_bytes: usize,
-    ) -> impl Future<Output = Result<Option<Self::Cursor<'_>>, Self::Error>> + Send {
-        let _ = max_term_bytes;
-        std::future::ready(Ok(None))
     }
 }
 /// Awaited output provides backpressure, without buffering an ontology.
