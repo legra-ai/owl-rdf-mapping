@@ -79,7 +79,7 @@ impl<'a> DocumentEntry<'a> {
 /// item of that type.
 ///
 /// The reader itself keeps a bounded state whatever the document size:
-/// the scan cursor, the first ontology subject, and the role of the most
+/// the scan cursor, at most two ontology header nodes, and the role of the most
 /// recent subject. Each item is decoded under a fresh [`Limits`] budget.
 /// The mapping genuinely needs lookups over the document graph: typing
 /// declarations, a blank node's role (judged by streaming its outgoing
@@ -94,10 +94,16 @@ impl<'a> DocumentEntry<'a> {
 /// Every triple an item maps, the item's main triple and the rows its
 /// decode read, is marked consumed in the graph
 /// ([`ConsumptionRead::end_consumption`]); a refused item's triples are
-/// marked too, as its refusal reports them. After the scan, each triple
-/// left unmarked is reported as an entry refused with
-/// [`MappingError::Unconsumed`]: Mapping §3 admits a graph as OWL 2 DL only
-/// when no triple is left over. Nothing is dropped without a report,
+/// marked too, as its refusal reports them. The rows of a reification
+/// descriptor are marked only by the item of the triple it annotates.
+/// After the scan, each triple left unmarked is reported as an entry
+/// refused with [`MappingError::Unconsumed`], or with
+/// [`MappingError::AnnotatedTripleAbsent`] when it belongs to a descriptor
+/// of a triple the graph does not hold: Mapping §3 admits a graph as
+/// OWL 2 DL only when no triple is left over. A document with no ontology
+/// header, or with more than one, then ends in a typed refusal
+/// ([`MappingError::MissingOntologyHeader`],
+/// [`MappingError::MultipleOntologyHeaders`]). Nothing is dropped without a report,
 /// unless the caller gave that up by name with
 /// [`crate::WithoutLeftoverDetection`]; [`Self::coverage`] says which.
 pub struct DocumentReader<'a, R: ConsumptionRead + 'a, D> {
