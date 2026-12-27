@@ -52,6 +52,13 @@ axioms, not the n-ary one. Object properties can be named or inverse expressions
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
+All 37 axiom kinds of `AxiomKind` map in both directions, with and without
+annotations, and `tests/axiom_kinds` proves it for each of them. Two forms come
+back as other axioms with the same meaning, because the RDF is the same: an
+n-ary `EquivalentClasses`, `EquivalentObjectProperties`,
+`EquivalentDataProperties` or `SameIndividual` comes back as n-1 binary axioms,
+and an object property assertion over an inverse property comes back over the
+named property with its individuals swapped.
 Object-property characteristics with named or inverse operands and functional named data properties
 round-trip, including axiom annotations.
 Annotation-property subproperty, domain, and range axioms also round-trip.
