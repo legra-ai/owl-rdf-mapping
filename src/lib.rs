@@ -226,3 +226,11 @@ mod document;
 pub use document::{DocumentEntry, DocumentItem, DocumentReader, OntologyNode};
 
 mod assertions;
+
+#[cfg(feature = "format")]
+mod format;
+#[cfg(feature = "format")]
+pub use format::{
+    MappedItems, MappingRefusals, RdfDocument, RefusalKind, RefusalObserver, RefusalTally,
+    RefusedStatement,
+};

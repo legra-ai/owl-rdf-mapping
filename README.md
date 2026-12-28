@@ -52,6 +52,13 @@ axioms, not the n-ary one. Object properties can be named or inverse expressions
 mapping requires an unambiguous declaration of the named base property. Domains and object ranges require a class without datatype
 interpretation. Data ranges require a built-in or explicitly declared
 datatype without class typing.
+All 37 axiom kinds of `AxiomKind` map in both directions, with and without
+annotations, and `tests/axiom_kinds` proves it for each of them. Two forms come
+back as other axioms with the same meaning, because the RDF is the same: an
+n-ary `EquivalentClasses`, `EquivalentObjectProperties`,
+`EquivalentDataProperties` or `SameIndividual` comes back as n-1 binary axioms,
+and an object property assertion over an inverse property comes back over the
+named property with its individuals swapped.
 Object-property characteristics with named or inverse operands and functional named data properties
 round-trip, including axiom annotations.
 Annotation-property subproperty, domain, and range axioms also round-trip.
@@ -369,6 +376,32 @@ Wrap it in `CoveringDeclarations` to say so, and typing questions are then
 answered from the table alone, without probing the graph. Typing probes
 always ask the lookup first, so a declared entity costs one lookup.
 `IndexCache::vocabulary` caches each document's table beside its index.
+
+## Documents for an ontology loader
+
+A loader such as `owl-ontology-pool` reads documents through the trait
+`OntologyFormat` of `owl-structural-model`. With the feature `format`, this
+crate has the part that all RDF syntaxes share: `RdfDocument` takes the triples
+of one document from any codec, as a stream, and gives what the trait asks for.
+
+- `RdfDocument::read` keeps the triples of this one document in memory, in an
+  index, because the mapping needs all triples of a node together. `open` then
+  gives the header, and the ontology annotations and axioms as a stream with
+  back-pressure. `into_summary` gives the header and the declared entities, and
+  makes no axiom.
+- `RdfDocument::name` and `RdfDocument::declared_kinds` keep no triples.
+- `MappingRefusals` decides what happens to a statement without a meaning in
+  OWL 2: it is an error (the default), it is counted, or an observer gets it.
+- An axiom that needs more than the [limits](#resource-and-cancellation-contract)
+  allow may be valid, so it is never skipped, counted or observed: it always ends
+  the stream with a `FormatError` of the kind `Limit`.
+- An `owl:imports` whose object is no IRI is always an error of `read`, because
+  the ontology would otherwise have one import fewer.
+
+For a syntax with named graphs, give the triples of the default graph: only they
+are the ontology. [`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs)
+is a complete format for RDF/XML. For Turtle, N-Triples, JSON-LD, N3 or RDFa,
+only its function `triples` differs.
 
 ## Rooted reverse mapping
 

@@ -8,6 +8,13 @@ repository = "https://github.com/legra-ai/owl-rdf-mapping"
 license = "Apache-2.0"
 exclude = ["integration-tests/"]
 
+[features]
+# `RdfDocument`: the mapping for an `OntologyFormat` of an RDF syntax.
+format = ["owl-structural-model/format"]
+
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 async-fs-io = "0.2.21"
 blake3 = "1"
@@ -15,12 +22,12 @@ ciborium = "0.2"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hashbrown = "0.17.2"
-iri-rfc3987 = "0.3.22"
-owl-structural-model = "2.3.34"
-rdf-structural-model = "0.7.32"
+iri-rfc3987 = "0.3.32"
+owl-structural-model = "2.3.52"
+rdf-structural-model = "0.7.46"
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
-sort-governor = "0.4.16"
+sort-governor = "0.4.31"
 tokio = { version = "1", features = ["io-util", "rt", "sync"] }
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2"
@@ -30,13 +37,17 @@ xsd-datatypes = "0.1.0-alpha.5"
 libc = "0.2"
 horned-owl = "7.1.0"
 horned-pretty-rdf = "2.0.4"
-owl-functional-codec = "0.0.23"
-owl-manchester-codec = "0.0.21"
+owl-functional-codec = "0.0.25"
+owl-manchester-codec = "0.0.27"
 oxrdf = "0.3.0"
 oxrdfio = "0.2.0"
-rdf-xml-codec = "0.0.51"
+rdf-xml-codec = "0.0.54"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+
+[[test]]
+name = "rdf_document"
+required-features = ["format"]
 
 [[bench]]
 name = "comparison"
