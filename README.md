@@ -377,6 +377,29 @@ answered from the table alone, without probing the graph. Typing probes
 always ask the lookup first, so a declared entity costs one lookup.
 `IndexCache::vocabulary` caches each document's table beside its index.
 
+## Documents for an ontology loader
+
+A loader such as `owl-ontology-pool` reads documents through the trait
+`OntologyFormat` of `owl-structural-model`. With the feature `format`, this
+crate has the part that all RDF syntaxes share: `RdfDocument` takes the triples
+of one document from any codec, as a stream, and gives what the trait asks for.
+
+- `RdfDocument::read` keeps the triples of this one document in memory, in an
+  index, because the mapping needs all triples of a node together. `open` then
+  gives the header, and the ontology annotations and axioms as a stream with
+  back-pressure. `into_summary` gives the header and the declared entities, and
+  makes no axiom.
+- `RdfDocument::name` and `RdfDocument::declared_kinds` keep no triples.
+- `MappingRefusals` decides what happens to a statement without a meaning in
+  OWL 2: it is an error (the default), it is counted, or an observer gets it.
+- An axiom that needs more than the [limits](#resource-and-cancellation-contract)
+  allow is a `FormatError` of the kind `Limit`.
+
+For a syntax with named graphs, give the triples of the default graph: only they
+are the ontology. [`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs)
+is a complete format for RDF/XML. For Turtle, N-Triples, JSON-LD, N3 or RDFa,
+only its function `triples` differs.
+
 ## Rooted reverse mapping
 
 `read_axiom` accepts one explicit main triple, an asynchronous `RdfRead` and a
