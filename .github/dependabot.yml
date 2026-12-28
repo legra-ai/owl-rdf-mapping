@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directories: [/, /integration-tests/owl-xml]
+    # The integration tests are a member of this workspace, with its lock file.
+    # As a folder of their own Dependabot finds no Cargo.toml there.
+    directory: /
     schedule:
       interval: cron
       cronjob: "2 16 * * *"
