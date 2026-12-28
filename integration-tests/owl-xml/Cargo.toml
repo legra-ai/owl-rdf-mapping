@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 owl-rdf-mapping = { path = "../.." }
-owl-xml-codec = "0.0.13"
+owl-xml-codec = "0.0.31"
 iri-rfc3987 = "0.3.22"
 owl-structural-model = "2.3.34"
 rdf-structural-model = "0.7.32"

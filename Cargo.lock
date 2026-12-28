@@ -737,21 +737,22 @@ dependencies = [
 
 [[package]]
 name = "owl-xml-codec"
-version = "0.0.13"
+version = "0.0.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0fe9ff6e83558b8994f1a212b2cfe4dd2bf0ea6e5dd0b8c6ee6f6755172f271"
+checksum = "2b2708a3ed74c7595288cd728dc39eb6a5cc1a93816da38db5fd3e318e0a7455"
 dependencies = [
  "iri-namespace",
  "iri-rfc3987",
  "memchr",
  "memory-budget",
  "owl-structural-model",
- "quick-xml 0.42.0",
+ "quick-xml 0.43.0",
  "rdf-structural-model",
  "rustc-hash 2.1.5",
  "smallvec",
  "thiserror 2.0.24",
  "tokio",
+ "xml-input",
 ]
 
 [[package]]
@@ -876,7 +877,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
- "tokio",
 ]
 
 [[package]]
@@ -886,6 +886,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
+ "tokio",
 ]
 
 [[package]]
