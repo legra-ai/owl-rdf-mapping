@@ -7,6 +7,7 @@ use super::failure::Failure;
 use crate::{
     CancellationToken, DocumentDeclarations, DocumentItem, HeaderItem, Limits, MappingError,
     ReadError,
+    encode::{OWL, name},
     index::{GraphDocumentReader, IndexedGraph, MemoryQuadIndex},
 };
 
@@ -58,9 +59,19 @@ impl MappedHeader {
                 Ok(DocumentItem::Header(HeaderItem::Annotation(_))) => {}
                 Ok(DocumentItem::Axiom(_)) if id.is_none() => break,
                 Ok(DocumentItem::Axiom(_)) => {}
-                Err(error) if id.is_none() => {
+                // Without the type of its node there is no header; an import
+                // that is left out would make the closure incomplete; and an
+                // error that is no refusal may hide a valid statement.
+                Err(error)
+                    if id.is_none()
+                        || !error.is_refusal()
+                        || entry.entry().root().predicate() == name(OWL, "imports") =>
+                {
                     return Err(error.clone().into_format_error());
                 }
+                // Any other statement about the ontology is read again in the
+                // body, with the declarations of the imports, and is refused
+                // there if it still has no meaning.
                 Err(_) => {}
             }
         }

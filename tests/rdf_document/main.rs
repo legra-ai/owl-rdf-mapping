@@ -17,10 +17,11 @@ use owl_structural_model::{
     DocumentSyntax, Entity, EntityKind, FormatError, FormatErrorKind, FormatInput, ImportIri,
     NoDeclarations, OntologyFormat, OntologyId,
 };
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{Literal, Subject, Term, Triple};
 use rdf_xml::RdfXmlFormat;
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
 const OWL: &str = "http://www.w3.org/2002/07/owl#";
 const SHOP: &str = "https://example.com/shop";
 
@@ -234,8 +235,9 @@ async fn an_error_of_the_codec_keeps_its_position() {
     assert!(error.to_string().starts_with("line 7: "), "{error}");
 }
 
-#[tokio::test]
-async fn an_axiom_beyond_the_limits_is_an_error_of_that_kind() {
+/// Reads an axiom that is valid but too large, and expects the stream to end
+/// with an error that says so.
+async fn ends_at_the_limit(refusals: MappingRefusals) {
     // One union with more members than an axiom may have nodes.
     let member = |index: usize| format!("<owl:Class rdf:about=\"https://example.com/C{index}\"/>");
     let members: String = (0..2000).map(member).collect();
@@ -246,11 +248,63 @@ async fn an_axiom_beyond_the_limits_is_an_error_of_that_kind() {
     );
     let location = shop();
     let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
-    let format = RdfXmlFormat::default();
+    let format = RdfXmlFormat::with_refusals(refusals);
     let opened = format.open(input, NoDeclarations).await.unwrap();
     let items = opened.into_parts().1.collect::<Vec<_>>().await;
     let error = items.last().unwrap().as_ref().unwrap_err();
     assert_eq!(error.kind(), FormatErrorKind::Limit, "{error}");
+}
+
+#[tokio::test]
+async fn an_axiom_beyond_the_limits_is_never_skipped() {
+    /// An axiom that is too large is not a refusal, so nothing arrives here.
+    #[derive(Debug)]
+    struct Nothing;
+    impl RefusalObserver for Nothing {
+        fn refused(&self, refusal: RefusedStatement<'_>) {
+            panic!("observed as a refusal: {}", refusal.message());
+        }
+    }
+
+    ends_at_the_limit(MappingRefusals::Fail).await;
+    ends_at_the_limit(MappingRefusals::Observe(Arc::new(Nothing))).await;
+    let tally = RefusalTally::default();
+    ends_at_the_limit(MappingRefusals::Skip(tally.clone())).await;
+    assert_eq!(tally.total(), 0);
+}
+
+#[tokio::test]
+async fn a_header_beyond_the_limits_is_an_error_of_that_kind() {
+    // One label of the ontology with more annotations than the limits allow.
+    let comment = |index: usize| format!("<rdfs:comment>{index}</rdfs:comment>");
+    let comments: String = (0..5000).map(comment).collect();
+    let document = format!(
+        "<rdf:RDF xmlns:rdf=\"{RDF}\" xmlns:rdfs=\"{RDFS}\" xmlns:owl=\"{OWL}\">\
+         <owl:Ontology rdf:about=\"{SHOP}\"><rdfs:label>Shop</rdfs:label></owl:Ontology>\
+         <owl:Axiom><owl:annotatedSource rdf:resource=\"{SHOP}\"/>\
+         <owl:annotatedProperty rdf:resource=\"{RDFS}label\"/>\
+         <owl:annotatedTarget>Shop</owl:annotatedTarget>{comments}</owl:Axiom></rdf:RDF>"
+    );
+    let location = shop();
+    let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
+    // A summary makes no axiom, so nothing after the header could report it.
+    let summary = RdfXmlFormat::default().summarize(input).await;
+    let error = summary.map(|_| ()).unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Limit, "{error}");
+}
+
+#[tokio::test]
+async fn an_import_without_an_iri_is_an_error() {
+    let import = Triple::new(
+        Subject::Iri(iri(SHOP)),
+        iri(&format!("{OWL}imports")),
+        Term::Literal(Literal::string("https://example.com/sales")),
+    );
+    let error = read(vec![typed(SHOP, "Ontology"), import])
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Refused, "{error}");
+    assert!(error.to_string().contains("owl:imports"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

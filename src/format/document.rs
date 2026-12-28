@@ -47,7 +47,12 @@ impl RdfDocument {
     ///
     /// Gives the error of `triples`, or one of the kind
     /// [`Header`](owl_structural_model::FormatErrorKind::Header) unless
-    /// exactly one node is typed `owl:Ontology`.
+    /// exactly one node is typed `owl:Ontology`. An `owl:imports` whose object
+    /// is no IRI is an error of the kind
+    /// [`Refused`](owl_structural_model::FormatErrorKind::Refused), whatever
+    /// [`MappingRefusals`] say later: without it the ontology would have one
+    /// import fewer. A header beyond the [`Limits`](crate::Limits) is one of
+    /// the kind [`Limit`](owl_structural_model::FormatErrorKind::Limit).
     pub async fn read<E: Into<Cause>>(
         triples: impl Stream<Item = Result<Triple, E>> + Send,
         location: &DocumentLocation,
@@ -74,7 +79,8 @@ impl RdfDocument {
     }
 
     /// The header and the entities that the document declares. No axiom is
-    /// made for it.
+    /// made for it, so a statement without a meaning in OWL 2 is not noticed
+    /// here; [`open`](Self::open) reports it.
     #[must_use]
     pub fn into_summary(self) -> DocumentSummary<DeclarationFacts> {
         DocumentSummary::new(self.header, self.declarations)
@@ -84,7 +90,8 @@ impl RdfDocument {
     ///
     /// Terms are typed with the declarations of the document itself and those
     /// that `declarations` has from its imports. `refusals` decides what
-    /// happens to a statement that has no meaning in OWL 2.
+    /// happens to a statement that has no meaning in OWL 2. An axiom beyond the
+    /// [`Limits`](crate::Limits) always ends the stream with an error.
     #[must_use]
     pub fn open<D: DeclarationContext + 'static>(
         self,

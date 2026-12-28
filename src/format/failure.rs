@@ -15,10 +15,36 @@ pub(super) trait Failure {
     fn into_format_error(self) -> FormatError;
 }
 
+impl MappingError {
+    /// Whether this says that a statement has no meaning in OWL 2. Otherwise
+    /// the mapping stopped before it knew, so the statement must not be left
+    /// out as if it had none.
+    ///
+    /// No arm for the rest: a new variant has to be decided here.
+    pub(super) const fn is_refusal(&self) -> bool {
+        match self {
+            Self::Limit(_) | Self::Cancelled => false,
+            Self::Unsupported(_)
+            | Self::Malformed(_)
+            | Self::Cycle
+            | Self::MissingOntologyHeader
+            | Self::MultipleOntologyHeaders { .. }
+            | Self::PropertyTyping { .. }
+            | Self::Unconsumed
+            | Self::AnnotatedTripleAbsent
+            | Self::ClassTyping(_)
+            | Self::DatatypeTyping(_)
+            | Self::Ambiguous(_)
+            | Self::ListTerminator(_) => true,
+        }
+    }
+}
+
 impl Failure for MappingError {
     fn into_format_error(self) -> FormatError {
         match self {
             Self::Limit(_) => FormatError::limit(self),
+            Self::Cancelled => FormatError::decode(self),
             error => FormatError::refused(error),
         }
     }

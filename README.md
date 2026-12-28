@@ -393,7 +393,10 @@ of one document from any codec, as a stream, and gives what the trait asks for.
 - `MappingRefusals` decides what happens to a statement without a meaning in
   OWL 2: it is an error (the default), it is counted, or an observer gets it.
 - An axiom that needs more than the [limits](#resource-and-cancellation-contract)
-  allow is a `FormatError` of the kind `Limit`.
+  allow may be valid, so it is never skipped, counted or observed: it always ends
+  the stream with a `FormatError` of the kind `Limit`.
+- An `owl:imports` whose object is no IRI is always an error of `read`, because
+  the ontology would otherwise have one import fewer.
 
 For a syntax with named graphs, give the triples of the default graph: only they
 are the ontology. [`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs)

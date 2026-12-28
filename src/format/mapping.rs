@@ -93,6 +93,9 @@ impl<D: DeclarationContext + 'static> Producer<D> {
                     Ok(DocumentItem::ontology_annotation(annotation))
                 }
                 Ok(MappedItem::Axiom(axiom)) => Ok(DocumentItem::Axiom(*axiom)),
+                // Not a refusal: the axiom may be valid, so it is never left
+                // out, whatever happens to refusals.
+                Err(error) if !error.is_refusal() => Err(error.into_format_error()),
                 Err(error) => match &self.refusals {
                     MappingRefusals::Skip(tally) => {
                         tally.count(&Self::kind(&error));
