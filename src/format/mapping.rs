@@ -7,13 +7,17 @@ use std::{
 };
 
 use futures_core::Stream;
-use owl_structural_model::{DeclarationContext, DocumentItem, DocumentLocation, FormatError};
+use owl_structural_model::{
+    Axiom, DeclarationContext, DeclarationFacts, DocumentItem, DocumentLocation, EntityKind,
+    FormatError,
+};
 use rdf_structural_model::GraphName;
 
 use super::{
-    MappingRefusals, RefusedStatement,
+    MappingRefusals, RefusedStatement, UndeclaredProperties,
     failure::Failure,
     generator::{Generator, Yield},
+    guesses::Guesses,
     header_node::HeaderNode,
     lookup::ContextLookup,
 };
@@ -34,29 +38,18 @@ pub struct MappedItems {
 }
 
 /// Everything the producer owns.
-struct Producer<D> {
-    index: MemoryQuadIndex,
-    lookup: ContextLookup<D>,
-    refusals: MappingRefusals,
-    location: DocumentLocation,
-    limits: Limits,
+pub(super) struct Producer<D> {
+    pub(super) index: MemoryQuadIndex,
+    pub(super) declarations: DeclarationFacts,
+    pub(super) context: D,
+    pub(super) refusals: MappingRefusals,
+    pub(super) undeclared: UndeclaredProperties,
+    pub(super) location: DocumentLocation,
+    pub(super) limits: Limits,
 }
 
 impl MappedItems {
-    pub(super) fn new<D: DeclarationContext + 'static>(
-        index: MemoryQuadIndex,
-        context: D,
-        refusals: MappingRefusals,
-        location: DocumentLocation,
-        limits: Limits,
-    ) -> Self {
-        let producer = Producer {
-            index,
-            lookup: ContextLookup::new(context),
-            refusals,
-            location,
-            limits,
-        };
+    pub(super) fn new<D: DeclarationContext + 'static>(producer: Producer<D>) -> Self {
         Self {
             items: Generator::new(|out| producer.run(out)),
         }
@@ -67,8 +60,17 @@ impl<D: DeclarationContext + 'static> Producer<D> {
     async fn run(self, out: Yield<Item>) {
         let graph = IndexedGraph::new(&self.index, GraphName::Default);
         let cancellation = CancellationToken::default();
-        let mut reader =
-            GraphDocumentReader::new(&graph, &self.lookup, &self.limits, &cancellation);
+        let guesses = match &self.undeclared {
+            UndeclaredProperties::Refuse => None,
+            UndeclaredProperties::ReadAsAnnotation(observer) => Some(Guesses::new(
+                &self.index,
+                &self.declarations,
+                &self.location,
+                observer.as_ref(),
+            )),
+        };
+        let lookup = ContextLookup::new(&self.context, guesses.as_ref());
+        let mut reader = GraphDocumentReader::new(&graph, &lookup, &self.limits, &cancellation);
         let mut node = HeaderNode::default();
         loop {
             let entry = match reader.next().await {
@@ -96,7 +98,15 @@ impl<D: DeclarationContext + 'static> Producer<D> {
                 Ok(MappedItem::Header(HeaderItem::Annotation(annotation))) => {
                     Ok(DocumentItem::ontology_annotation(annotation))
                 }
-                Ok(MappedItem::Axiom(axiom)) => Ok(DocumentItem::Axiom(*axiom)),
+                Ok(MappedItem::Axiom(axiom)) => {
+                    if let Some(guesses) = &guesses
+                        && let Some(kind) = Self::asserted(&axiom)
+                    {
+                        let property = root.predicate();
+                        guesses.read_as_declared(subject, node.owns(subject), property, kind);
+                    }
+                    Ok(DocumentItem::Axiom(*axiom))
+                }
                 // Not a refusal: the axiom may be valid, so it is never left
                 // out, whatever happens to refusals.
                 Err(error) if !error.is_refusal() => Err(error.into_format_error()),
@@ -117,6 +127,15 @@ impl<D: DeclarationContext + 'static> Producer<D> {
             if !out.send(item).await || failed {
                 return;
             }
+        }
+    }
+
+    /// The kind of the property of an assertion about an individual.
+    const fn asserted(axiom: &Axiom) -> Option<EntityKind> {
+        match axiom {
+            Axiom::ObjectPropertyAssertion { .. } => Some(EntityKind::ObjectProperty),
+            Axiom::DataPropertyAssertion { .. } => Some(EntityKind::DataProperty),
+            _ => None,
         }
     }
 

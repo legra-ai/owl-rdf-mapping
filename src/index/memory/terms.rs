@@ -166,6 +166,41 @@ impl Terms {
         self.objects.find(object)
     }
 
+    /// Every predicate, in the order of its id.
+    #[cfg(feature = "format")]
+    pub(super) fn predicates(&self) -> &[Iri<String>] {
+        self.predicates.values()
+    }
+
+    /// The predicate of a stored id.
+    #[cfg(feature = "format")]
+    pub(super) fn predicate_of(&self, id: TermId) -> &Iri<String> {
+        self.predicates.get(id)
+    }
+
+    /// The subject of a stored id.
+    #[cfg(feature = "format")]
+    pub(super) fn subject_of(&self, id: TermId) -> &Subject {
+        self.subjects.get(id)
+    }
+
+    /// The object of a stored id.
+    #[cfg(feature = "format")]
+    pub(super) fn object_of(&self, id: TermId) -> &Term {
+        self.objects.get(id)
+    }
+
+    /// The subject that is the same node as the object `id`, if the node has
+    /// statements of its own.
+    #[cfg(feature = "format")]
+    pub(super) fn object_as_subject(&self, id: TermId) -> Option<TermId> {
+        self.subject(&match self.object_of(id) {
+            Term::Iri(iri) => Subject::Iri(iri.clone()),
+            Term::BlankNode(node) => Subject::BlankNode(node.clone()),
+            _ => return None,
+        })
+    }
+
     /// The entry `key` stands for, lending these terms.
     pub(super) fn served(&self, key: &CompactKey, ordinal: EntryOrdinal) -> ServedEntry<'_> {
         let subject = self.subjects.get(key.subject);

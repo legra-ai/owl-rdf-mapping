@@ -7,7 +7,7 @@ use owl_structural_model::{
     OpenedDocument, PassedOver, Pulled, TripleFormat, TripleReader,
 };
 
-use super::{MappedItems, MappingRefusals, RdfDocument};
+use super::{MappedItems, MappingRefusals, RdfDocument, UndeclaredProperties};
 use crate::Limits;
 
 /// Reads ontologies in the RDF syntaxes that the codec `T` reads.
@@ -20,17 +20,19 @@ use crate::Limits;
 pub struct RdfFormat<T> {
     codec: T,
     refusals: MappingRefusals,
+    undeclared: UndeclaredProperties,
     limits: Limits,
 }
 
 impl<T> RdfFormat<T> {
-    /// A statement without a meaning in OWL 2 is an error, and the limits are
-    /// the default ones.
+    /// A statement without a meaning in OWL 2 is an error, also one with a
+    /// property that nothing declares, and the limits are the default ones.
     #[must_use]
     pub fn new(codec: T) -> Self {
         Self {
             codec,
             refusals: MappingRefusals::default(),
+            undeclared: UndeclaredProperties::default(),
             limits: Limits::default(),
         }
     }
@@ -39,6 +41,14 @@ impl<T> RdfFormat<T> {
     #[must_use]
     pub fn with_refusals(self, refusals: MappingRefusals) -> Self {
         Self { refusals, ..self }
+    }
+
+    /// What happens to a property that neither the document nor its imports
+    /// declare. Give all documents of an imports closure the same choice, so
+    /// that each tells how it uses such a property.
+    #[must_use]
+    pub fn with_undeclared_properties(self, undeclared: UndeclaredProperties) -> Self {
+        Self { undeclared, ..self }
     }
 
     /// How deep and how large one axiom may be. A program that opens several
@@ -60,7 +70,10 @@ impl<T: TripleFormat> RdfFormat<T> {
         let document = RdfDocument::read_within(triples, input.location(), self.limits).await;
         let passed_over = reader.passed_over();
         match document {
-            Ok(document) => Ok((document, passed_over)),
+            Ok(document) => {
+                let document = document.with_undeclared_properties(self.undeclared.clone());
+                Ok((document, passed_over))
+            }
             // The ontology may be in what was left out.
             Err(error) if error.kind() == FormatErrorKind::Header => {
                 Err(error.passing_over(passed_over))

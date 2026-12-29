@@ -411,6 +411,45 @@ triples:
 [`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs) shows what a
 codec has to supply.
 
+### Properties that nothing declares
+
+OWL 2 needs a declaration of every property, in the document or an import, also of
+an annotation property ([Mapping to RDF Graphs](https://www.w3.org/TR/owl2-mapping-to-rdf/),
+§3.1.3 and Table 10). Many ontologies forget it for properties such as `dct:title`.
+Without it a statement has no meaning in OWL 2, so by default it is refused.
+
+A program can choose to read such properties as annotation properties. **That is a
+rule of this crate, not of the W3C:**
+
+```rust,ignore
+let format = RdfFormat::new(codec)
+    .with_undeclared_properties(UndeclaredProperties::ReadAsAnnotation(observer));
+```
+
+A property without a declaration is then an annotation property if both are true:
+
+- It describes an ontology, or a class, datatype or property that the same document
+  declares.
+- It is nowhere in the logic: not in a restriction, domain, range, property chain, key
+  or another axiom about properties.
+
+The document and all its imports count together, so give the whole imports closure the
+same choice. The observer is told of each property once per document, with the number
+of statements that have it.
+
+| Case | What happens |
+| --- | --- |
+| The document or an import declares the property | The declaration comes first. If it is an object or data property, and the document describes a class with it, the observer is told that too |
+| It only describes individuals | Refused: it may as well be an object or data property |
+| It is also used in the logic | Refused: it is probably a forgotten object or data property |
+| A class or datatype has no declaration | Refused |
+
+A document does not know what the documents that import *it* declare, so it can read a
+property as an annotation property that its importer declares otherwise.
+
+The OWL API (version 5.5.1) reads every property without a declaration as an
+annotation property, whatever its use, and does not say so.
+
 ## Rooted reverse mapping
 
 `read_axiom` accepts one explicit main triple, an asynchronous `RdfRead` and a

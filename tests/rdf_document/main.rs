@@ -87,7 +87,7 @@ async fn items<D: DeclarationContext + 'static>(
         .open(input, imports)
         .await
         .unwrap();
-    opened.into_parts().1.collect().await
+    opened.split().1.collect().await
 }
 
 fn kinds(items: &[Result<DocumentItem, FormatError>]) -> Vec<Option<AxiomKind>> {
@@ -277,7 +277,7 @@ async fn ends_at_the_limit(refusals: MappingRefusals) {
         .with_refusals(refusals)
         .with_limits(SMALL);
     let opened = format.open(input, NoDeclarations).await.unwrap();
-    let items = opened.into_parts().1.collect::<Vec<_>>().await;
+    let items = opened.split().1.collect::<Vec<_>>().await;
     let error = items.last().unwrap().as_ref().unwrap_err();
     assert_eq!(error.kind(), FormatErrorKind::Limit, "{error}");
 }

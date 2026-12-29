@@ -96,6 +96,18 @@ impl MemoryQuadIndex {
         self.keys.is_empty()
     }
 
+    /// Every key, in order.
+    #[cfg(feature = "format")]
+    pub(super) fn keys(&self) -> &[CompactKey] {
+        &self.keys
+    }
+
+    /// The keys of `subject` in `graph`, without the types of a named one.
+    #[cfg(feature = "format")]
+    pub(super) fn body_of(&self, graph: TermId, subject: TermId) -> &[CompactKey] {
+        &self.keys[self.seeks.groups.positions(graph, subject, PhaseRank::Body)]
+    }
+
     /// The key at `position` of the key order.
     pub(super) fn key(&self, position: usize) -> &CompactKey {
         &self.keys[position]

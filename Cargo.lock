@@ -618,9 +618,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "owl-functional-codec"
-version = "0.0.25"
+version = "0.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ccacdf9cfb61aad552d905b6a65332da02949790d8a1fc0db530ee78c8dc8ad"
+checksum = "e6520923ee8860d0a02da31fbccd3856dd833b31791076874729bade14ee2444"
 dependencies = [
  "iri-namespace",
  "iri-rfc3987",
@@ -634,9 +634,9 @@ dependencies = [
 
 [[package]]
 name = "owl-manchester-codec"
-version = "0.0.30"
+version = "0.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "593f5c01cc50629a6933c9edd729613e5b465a5315e200d25d0f978c3583222b"
+checksum = "da3ce43e88a55b5e3213f36952fa78d1cd5c8bbd55c8d772a0530c4f9e8d48ec"
 dependencies = [
  "iri-namespace",
  "iri-rfc3987",
@@ -695,9 +695,9 @@ dependencies = [
 
 [[package]]
 name = "owl-structural-model"
-version = "2.3.53"
+version = "2.3.57"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1f06de3b3a83d128abb3d33ba98b63ffe63627e88fa535f6cc0cfed18a05262"
+checksum = "df60d1be9264175d8be30ea933f0614eb6e6cf8ceb5a190adb3a052d1eb93663"
 dependencies = [
  "futures-core",
  "iri-rfc3987",
@@ -896,9 +896,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.39"
+version = "0.0.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a7f33bd721e2fe4caa1a2d1ba742e470573840c3463e835a9b2b6ea7f896e86"
+checksum = "988e53aa38f7ab97e668a6e16c355941058432c26a53abbfb4d16f4cc07966a6"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -939,9 +939,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.54"
+version = "0.0.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac4ffd322b02b6fd10954b075509a48eaaa1d3867e8e8dbe59ce3157bec6257b"
+checksum = "28a9bb3d1f7756722bc3c2667a54daa1dc6f00b3732355d864e76e9b50110378"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
