@@ -380,9 +380,19 @@ always ask the lookup first, so a declared entity costs one lookup.
 ## Documents for an ontology loader
 
 A loader such as `owl-ontology-pool` reads documents through the trait
-`OntologyFormat` of `owl-structural-model`. With the feature `format`, this
-crate has the part that all RDF syntaxes share: `RdfDocument` takes the triples
-of one document from any codec, as a stream, and gives what the trait asks for.
+`OntologyFormat` of `owl-structural-model`. With the feature `format`,
+`RdfFormat` makes such a format of any RDF codec that implements `TripleFormat`:
+
+```rust,ignore
+let format = RdfFormat::new(codec).with_refusals(refusals).with_limits(limits);
+```
+
+The ontology is in the default graph. What the codec leaves out, such as the
+statements of named graphs, is in the opened document and in its summary, and in
+the message when the document has no ontology.
+
+`RdfDocument` is the part behind it, for a program with its own source of
+triples:
 
 - `RdfDocument::read` keeps the triples of this one document in memory, in an
   index, because the mapping needs all triples of a node together. `open` then
@@ -398,10 +408,8 @@ of one document from any codec, as a stream, and gives what the trait asks for.
 - An `owl:imports` whose object is no IRI is always an error of `read`, because
   the ontology would otherwise have one import fewer.
 
-For a syntax with named graphs, give the triples of the default graph: only they
-are the ontology. [`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs)
-is a complete format for RDF/XML. For Turtle, N-Triples, JSON-LD, N3 or RDFa,
-only its function `triples` differs.
+[`tests/rdf_document/rdf_xml.rs`](tests/rdf_document/rdf_xml.rs) shows what a
+codec has to supply.
 
 ## Rooted reverse mapping
 

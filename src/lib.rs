@@ -234,6 +234,6 @@ mod assertions;
 mod format;
 #[cfg(feature = "format")]
 pub use format::{
-    MappedItems, MappingRefusals, RdfDocument, RefusalKind, RefusalObserver, RefusalTally,
-    RefusedStatement,
+    MappedItems, MappingRefusals, RdfDocument, RdfFormat, RefusalKind, RefusalObserver,
+    RefusalTally, RefusedStatement,
 };

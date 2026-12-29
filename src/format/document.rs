@@ -19,7 +19,8 @@ use crate::{Limits, index::MemoryQuadIndex};
 
 /// An ontology document in RDF: what an
 /// [`OntologyFormat`](owl_structural_model::OntologyFormat) for an RDF syntax
-/// needs beside its codec.
+/// needs beside its codec. [`RdfFormat`](super::RdfFormat) is that format for
+/// any codec with a [`TripleFormat`](owl_structural_model::TripleFormat).
 ///
 /// Every function takes the triples of one document as a stream, in any order.
 /// For a syntax with named graphs, give the triples of the default graph: only

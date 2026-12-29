@@ -1,107 +1,86 @@
-//! A complete format for RDF/XML. For another RDF syntax only `triples`
-//! differs.
+//! What an RDF codec has to supply, for RDF/XML.
 
-use futures_core::Stream;
-use iri_rfc3987::Iri;
-use owl_rdf_mapping::{Limits, MappedItems, MappingRefusals, RdfDocument};
+use std::num::NonZeroU64;
+
 use owl_structural_model::{
-    DeclarationContext, DeclarationFacts, DocumentBytes, DocumentSummary, DocumentSyntax,
-    EntityKinds, FormatError, FormatInput, OntologyFormat, OntologyId, OpenedDocument,
+    DocumentBytes, DocumentSyntax, FormatError, FormatInput, PassedOver, TripleFormat, TripleReader,
 };
 use rdf_structural_model::Triple;
 use rdf_xml_codec::{Config, RdfXmlReader};
-use tokio::io::BufReader;
+use tokio::io::{AsyncRead, BufReader};
 
 /// Reads RDF/XML.
-#[derive(Debug, Clone, Default)]
-pub struct RdfXmlFormat {
-    refusals: MappingRefusals,
-    limits: Limits,
-}
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RdfXmlTriples;
 
-impl RdfXmlFormat {
-    /// What happens to a statement without a meaning in OWL 2; it is an error
-    /// by default.
-    pub fn with_refusals(refusals: MappingRefusals) -> Self {
-        Self {
-            refusals,
-            ..Self::default()
-        }
-    }
+/// The triples of one RDF/XML document.
+pub struct Triples<R>(RdfXmlReader<BufReader<R>>);
 
-    /// How deep and how large one axiom may be. A program that opens several
-    /// documents at once gives each its share of the memory.
-    pub fn with_limits(self, limits: Limits) -> Self {
-        Self { limits, ..self }
-    }
-
-    async fn triples<S: DocumentBytes + 'static>(
-        input: &mut FormatInput<'_, S>,
-    ) -> Result<impl Stream<Item = Result<Triple, FormatError>> + Send + use<S>, FormatError> {
-        let iri = input.location().iri().clone();
-        let config = Config::new(iri.clone(), iri, input.held_bytes());
-        let bytes = BufReader::new(input.read().await?);
-        // Boxed, because `try_unfold` moves its state at every triple.
-        let reader = Box::new(RdfXmlReader::new(bytes, config));
-        Ok(futures_util::stream::try_unfold(
-            reader,
-            async |mut reader| match reader.next_triple().await {
-                Ok(triple) => Ok(triple.map(|triple| (triple, reader))),
-                Err(error) => Err(FormatError::decode(error).at(reader.error_position())),
-            },
-        ))
-    }
-}
-
-impl OntologyFormat for RdfXmlFormat {
-    type Items<S, D>
-        = MappedItems
+impl TripleFormat for RdfXmlTriples {
+    type Triples<S>
+        = Triples<S::Reader>
     where
-        S: DocumentBytes + 'static,
-        D: DeclarationContext + 'static;
+        S: DocumentBytes + 'static;
 
     fn reads(&self, syntax: DocumentSyntax) -> bool {
         syntax == DocumentSyntax::RdfXml
     }
 
-    async fn open<S, D>(
+    async fn triples<S: DocumentBytes + 'static>(
         &self,
-        mut input: FormatInput<'_, S>,
-        declarations: D,
-    ) -> Result<OpenedDocument<MappedItems>, FormatError>
+        input: &mut FormatInput<'_, S>,
+    ) -> Result<Self::Triples<S>, FormatError> {
+        let iri = input.location().iri().clone();
+        let config = Config::new(iri.clone(), iri, input.held_bytes());
+        let bytes = BufReader::new(input.read().await?);
+        Ok(Triples(RdfXmlReader::new(bytes, config)))
+    }
+}
+
+impl<R: AsyncRead + Send + Unpin> TripleReader for Triples<R> {
+    async fn next_triple(&mut self) -> Result<Option<Triple>, FormatError> {
+        match self.0.next_triple().await {
+            Ok(triple) => Ok(triple),
+            Err(error) => Err(FormatError::decode(error).at(self.0.error_position())),
+        }
+    }
+
+    /// RDF/XML has no named graphs.
+    fn passed_over(&self) -> PassedOver {
+        PassedOver::NOTHING
+    }
+}
+
+/// The same reader, as if a codec had left out statements of named graphs.
+#[derive(Debug, Clone, Copy)]
+pub struct WithNamedGraphs(pub NonZeroU64);
+
+pub struct PartOf<R>(Triples<R>, NonZeroU64);
+
+impl TripleFormat for WithNamedGraphs {
+    type Triples<S>
+        = PartOf<S::Reader>
     where
-        S: DocumentBytes + 'static,
-        D: DeclarationContext + 'static,
-    {
-        let triples = Self::triples(&mut input).await?;
-        let document = RdfDocument::read_within(triples, input.location(), self.limits).await?;
-        Ok(document.open(&self.refusals, declarations))
+        S: DocumentBytes + 'static;
+
+    fn reads(&self, syntax: DocumentSyntax) -> bool {
+        RdfXmlTriples.reads(syntax)
     }
 
-    // The rest is optional. It is faster than what the trait provides, which
-    // makes every axiom to answer the same questions.
-
-    async fn summarize<S: DocumentBytes + 'static>(
+    async fn triples<S: DocumentBytes + 'static>(
         &self,
-        mut input: FormatInput<'_, S>,
-    ) -> Result<DocumentSummary<DeclarationFacts>, FormatError> {
-        let triples = Self::triples(&mut input).await?;
-        let document = RdfDocument::read_within(triples, input.location(), self.limits).await?;
-        Ok(document.into_summary())
+        input: &mut FormatInput<'_, S>,
+    ) -> Result<Self::Triples<S>, FormatError> {
+        Ok(PartOf(RdfXmlTriples.triples(input).await?, self.0))
+    }
+}
+
+impl<R: AsyncRead + Send + Unpin> TripleReader for PartOf<R> {
+    fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, FormatError>> + Send {
+        self.0.next_triple()
     }
 
-    async fn name<S: DocumentBytes + 'static>(
-        &self,
-        mut input: FormatInput<'_, S>,
-    ) -> Result<Option<OntologyId>, FormatError> {
-        RdfDocument::name(Self::triples(&mut input).await?).await
-    }
-
-    async fn declared_kinds<S: DocumentBytes + 'static>(
-        &self,
-        mut input: FormatInput<'_, S>,
-        term: &Iri<String>,
-    ) -> Result<EntityKinds, FormatError> {
-        RdfDocument::declared_kinds(Self::triples(&mut input).await?, term).await
+    fn passed_over(&self) -> PassedOver {
+        PassedOver::NOTHING.with_named_graph_statements(self.1.get())
     }
 }
