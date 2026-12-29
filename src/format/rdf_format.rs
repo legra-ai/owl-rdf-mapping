@@ -79,6 +79,10 @@ impl<T: TripleFormat> RdfFormat<T> {
     }
 
     /// The whole document, and what the codec left out of it.
+    ///
+    /// Its future takes more than 10 KB, so callers box it. A program that
+    /// chooses among several formats would otherwise keep copies of it on its
+    /// stack for each of them.
     async fn read<S: DocumentBytes + 'static>(
         &self,
         input: &mut FormatInput<'_, S>,
@@ -121,7 +125,7 @@ impl<T: TripleFormat> OntologyFormat for RdfFormat<T> {
         S: DocumentBytes + 'static,
         D: DeclarationContext + 'static,
     {
-        let (document, passed_over) = self.read(&mut input).await?;
+        let (document, passed_over) = Box::pin(self.read(&mut input)).await?;
         let opened = document.open(&self.refusals, declarations);
         Ok(opened.with_passed_over(passed_over))
     }
@@ -130,7 +134,7 @@ impl<T: TripleFormat> OntologyFormat for RdfFormat<T> {
         &self,
         mut input: FormatInput<'_, S>,
     ) -> Result<DocumentSummary<DeclarationFacts>, FormatError> {
-        let (document, passed_over) = self.read(&mut input).await?;
+        let (document, passed_over) = Box::pin(self.read(&mut input)).await?;
         Ok(document.into_summary().with_passed_over(passed_over))
     }
 
