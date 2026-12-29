@@ -191,3 +191,21 @@ async fn the_future_of_the_codec_is_on_the_heap() {
         assert!(bytes < WIDE, "{bytes}");
     }
 }
+
+/// Formats that are combined, as in a tuple, each pass the future of the
+/// others on. Without optimisation that takes several copies on the stack.
+#[tokio::test]
+async fn a_whole_document_is_read_with_a_small_future() {
+    let location = shop();
+    let input = || FormatInput::new(held(""), &location, DocumentSyntax::Turtle);
+    let format = RdfFormat::new(Wide);
+    for bytes in [
+        size_of_val(&format.open(input(), NoDeclarations)),
+        size_of_val(&format.summarize(input())),
+    ] {
+        assert!(bytes < SMALL, "{bytes}");
+    }
+}
+
+/// Enough for what a document is read from and for what comes out of it.
+const SMALL: usize = 4 << 10;
