@@ -9,7 +9,7 @@ use super::encoder::Encoder;
 use super::relation::RelationOperands;
 use super::terms::{OWL, RDF, RDFS, iri};
 use super::vocabulary::{annotation_term, subject};
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink, map_named_axiom};
 
 /// Translate one supported axiom using a fresh caller-owned blank-node scope,

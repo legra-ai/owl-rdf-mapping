@@ -6,6 +6,7 @@ use futures_core::Stream;
 use rdf_structural_model::GraphName;
 
 use super::MemoryQuadIndex;
+use super::annotated::AnnotatedTarget;
 use super::interner::TermId;
 use super::terms::CompactKey;
 use crate::index::{EdgeClass, EntryOrdinal, IndexCodecError, ServedEntry};
@@ -20,6 +21,8 @@ pub(super) struct EdgeMatch {
     pub(super) object: Option<TermId>,
     /// Only outgoing edges, no backlinks.
     pub(super) outgoing: bool,
+    /// Only entries of this graph.
+    pub(super) graph: Option<TermId>,
 }
 
 impl EdgeMatch {
@@ -27,6 +30,7 @@ impl EdgeMatch {
         (!self.outgoing || key.class != EdgeClass::AnnotatedBy)
             && self.predicate.is_none_or(|id| key.first == id)
             && self.object.is_none_or(|id| key.second == id)
+            && self.graph.is_none_or(|id| key.graph == id)
     }
 }
 
@@ -37,6 +41,8 @@ pub struct MemoryEntries<'a> {
     parts: [&'a [CompactKey]; 3],
     part: usize,
     filter: EdgeMatch,
+    /// Single backlinks after the ranges, of the one graph `filter` names.
+    backlinks: [&'a [AnnotatedTarget]; 2],
 }
 
 impl<'a> MemoryEntries<'a> {
@@ -54,7 +60,42 @@ impl<'a> MemoryEntries<'a> {
             parts,
             part: 0,
             filter,
+            backlinks: [&[]; 2],
         }
+    }
+
+    /// The `backlinks` that lie in `graph`.
+    pub(super) fn annotated(
+        index: &'a MemoryQuadIndex,
+        graph: TermId,
+        backlinks: [&'a [AnnotatedTarget]; 2],
+    ) -> Self {
+        let filter = EdgeMatch {
+            graph: Some(graph),
+            ..EdgeMatch::default()
+        };
+        Self {
+            backlinks,
+            ..Self::filtered(index, [&[]; 3], filter)
+        }
+    }
+
+    fn served(&self, key: &'a CompactKey) -> ServedEntry<'a> {
+        let ordinal = EntryOrdinal::new(self.index.position_of(key) as u64);
+        self.index.terms().served(key, ordinal)
+    }
+
+    fn next_backlink(&mut self) -> Option<&'a CompactKey> {
+        for rows in &mut self.backlinks {
+            while let Some((row, rest)) = rows.split_first() {
+                *rows = rest;
+                let key = self.index.key(row.position());
+                if self.filter.admits(key) {
+                    return Some(key);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -66,14 +107,13 @@ impl<'a> Iterator for MemoryEntries<'a> {
             if let Some((key, rest)) = part.split_first() {
                 *part = rest;
                 if self.filter.admits(key) {
-                    let ordinal = EntryOrdinal::new(self.index.position_of(key) as u64);
-                    return Some(Ok(self.index.terms().served(key, ordinal)));
+                    return Some(Ok(self.served(key)));
                 }
                 continue;
             }
             self.part += 1;
         }
-        None
+        self.next_backlink().map(|key| Ok(self.served(key)))
     }
 }
 

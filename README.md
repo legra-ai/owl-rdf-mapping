@@ -333,7 +333,7 @@ sorts spilled). The wrapped graph is scanned once either way.
 
 | | `QuadIndex` (read through `IndexedGraph`) | `RdfRead` (read through `TrackedGraph`) |
 |---|---|---|
-| What the store must offer | Entries numbered densely per graph and served by number (`entry_count`, `ordinals`, `entry_at`); entries ordered by `PhaseRank` (header, typing, body) before subject; one subject's group on demand (`group`, `outgoing`); reification backlinks as entries (`backlinks`); a `spill_directory` when it is not in memory | One method, `query(pattern, max_term_bytes)`, for three pattern shapes: a bound subject (with or without predicate and object), `(?, owl:annotatedSource, x)`, and the empty pattern (a scan of the whole graph, in any order) |
+| What the store must offer | Entries numbered densely per graph and served by number (`entry_count`, `ordinals`, `entry_at`); entries ordered by `PhaseRank` (header, typing, body) before subject; one subject's group on demand (`group`, `outgoing`); reification backlinks as entries (`backlinks`); a `spill_directory` when it is not in memory | One method, `query(pattern, max_term_bytes)`, for three pattern shapes: a bound subject (with or without predicate and object), `(?, owl:annotatedSource, x)`, and the empty pattern (a scan of the whole graph, in any order). Optional: `annotations_of`, for a store that finds annotations by target too |
 | Typical implementer | An index built for the purpose: `MemoryQuadIndex`, or `SealedQuadIndex` written by `GovernedQuadIndexWriter` | A store that answers subject, predicate and object lookups, such as a graph database |
 | Item order | Ontology header first, then typing, then the rest | The store's scan order; set `scans_ontologies_first` if the store can serve ontology nodes first, otherwise classifying an ontology node scans the graph a second time |
 | Memory that grows with the graph | One bit per entry, in memory or spilled | None in memory; a log file and governed sorts on disk |
@@ -487,6 +487,13 @@ recovery is not promised. Graph-local blank identifiers can change on remapping.
 content, cumulative content bytes and graph queries. All caps must be nonzero.
 Forward borrowed inputs are checked before copying caller payloads. Reverse
 budgets include repeated reads/expansion, not just distinct output statements.
+The annotations of other axioms about the same term do not count: a call may have
+to pass over them to find its own, and keeps none of them. How long that takes
+depends on the store. The in-memory index finds the annotations of an axiom by its
+source and target. An index on disk, and a store that implements only `query`, read
+all annotations of the term for each of its axioms, so the time grows with the
+square of their number. A store can do better by implementing
+`RdfRead::annotations_of`.
 These are content/work caps, not allocator-capacity accounting. The bounded
 working set includes temporary rows and model values and is proportional to
 these caps; it never depends on total ontology size. Caller input models must

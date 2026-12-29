@@ -5,7 +5,7 @@ mod leftovers;
 mod referenced;
 mod role;
 
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::decode::Decoder;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, iri_ref, term_ref};

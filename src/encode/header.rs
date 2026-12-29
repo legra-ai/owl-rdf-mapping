@@ -7,7 +7,7 @@ use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use super::encoder::Encoder;
 use super::terms::{OWL, RDF, iri};
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::{CancellationToken, Limits, MappingError, ReadError, TripleSink};
 
 /// The supplied blank node does not match the ontology identity.

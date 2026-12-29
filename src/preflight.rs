@@ -1,5 +1,5 @@
 //! Borrowed validation before any caller-owned payload is copied.
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::{CancellationToken, Limits, MappingError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{

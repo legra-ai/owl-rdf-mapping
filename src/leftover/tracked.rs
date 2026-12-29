@@ -1,4 +1,5 @@
 //! Any [`RdfRead`] with bounded, spill-backed consumption tracking.
+use rdf_structural_model::Term;
 use tokio::sync::Mutex;
 
 use super::cursor::Source;
@@ -118,6 +119,20 @@ impl<R: RdfRead> RdfRead for TrackedGraph<R> {
             Source::Plain(inner)
         };
         Ok(TrackedCursor::new(self, source))
+    }
+
+    async fn annotations_of(
+        &self,
+        source: &Term,
+        target: &Term,
+        max_term_bytes: usize,
+    ) -> Result<Self::Cursor<'_>, Self::Error> {
+        let inner = self
+            .graph
+            .annotations_of(source, target, max_term_bytes)
+            .await
+            .map_err(TrackedReadError::Graph)?;
+        Ok(TrackedCursor::new(self, Source::Plain(inner)))
     }
 
     fn scans_ontologies_first(&self) -> bool {

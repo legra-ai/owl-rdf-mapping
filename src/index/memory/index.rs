@@ -4,12 +4,14 @@ use std::cmp::Ordering;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{GraphName, Subject, Term};
 
+use super::annotated::AnnotatedTargets;
 use super::entries::{EdgeMatch, MemoryEntries, MemoryGraphs};
 use super::groups::SubjectGroups;
 use super::interner::TermId;
 use super::persist::{ImageReader, ImageWriter, MemoryIndexImage};
 use super::terms::{CompactKey, Terms};
 use super::writer::MemoryQuadIndexWriter;
+use crate::encode::{OWL, iri_ref};
 use crate::index::{
     EdgeClass, EntryOrdinal, GraphScope, IndexCodecError, IndexKey, PhaseRank, QuadIndex,
     ServedEntry,
@@ -25,16 +27,26 @@ pub struct MemoryQuadIndex {
     terms: Terms,
     // bounded: built by `MemoryQuadIndexWriter` for datasets known to fit in memory.
     keys: Vec<CompactKey>,
-    groups: Box<SubjectGroups>,
+    seeks: Box<Seeks>,
+}
+
+/// What finds keys without a search over all of them.
+#[derive(Debug)]
+struct Seeks {
+    groups: SubjectGroups,
+    annotated: AnnotatedTargets,
 }
 
 impl MemoryQuadIndex {
     pub(super) fn new(terms: Terms, keys: Vec<CompactKey>) -> Result<Self, IndexCodecError> {
-        let groups = Box::new(SubjectGroups::of(&keys)?);
+        let groups = SubjectGroups::of(&keys)?;
+        let named = ["annotatedSource", "annotatedProperty", "annotatedTarget"]
+            .map(|name| terms.predicate(iri_ref(OWL, name)));
+        let annotated = AnnotatedTargets::of(&keys, &groups, named);
         Ok(Self {
             terms,
             keys,
-            groups,
+            seeks: Box::new(Seeks { groups, annotated }),
         })
     }
 
@@ -84,6 +96,11 @@ impl MemoryQuadIndex {
         self.keys.is_empty()
     }
 
+    /// The key at `position` of the key order.
+    pub(super) fn key(&self, position: usize) -> &CompactKey {
+        &self.keys[position]
+    }
+
     pub(super) fn terms(&self) -> &Terms {
         &self.terms
     }
@@ -121,7 +138,7 @@ impl MemoryQuadIndex {
         rank: PhaseRank,
         order: impl Fn(&CompactKey) -> Ordering,
     ) -> &[CompactKey] {
-        let group = &self.keys[self.groups.positions(graph, subject, rank)];
+        let group = &self.keys[self.seeks.groups.positions(graph, subject, rank)];
         let start = group.partition_point(|key| order(key).is_lt());
         let length = group[start..].partition_point(|key| order(key).is_eq());
         &group[start..start + length]
@@ -189,7 +206,7 @@ impl QuadIndex for MemoryQuadIndex {
         };
         for (range, rank) in ranges.iter_mut().zip(PhaseRank::ALL) {
             if rank.admits(subject) {
-                *range = &self.keys[self.groups.positions(graph, id, rank)];
+                *range = &self.keys[self.seeks.groups.positions(graph, id, rank)];
             }
         }
         Ok(MemoryEntries::new(self, ranges))
@@ -217,6 +234,7 @@ impl QuadIndex for MemoryQuadIndex {
                 found => found.flatten(),
             },
             outgoing: true,
+            graph: None,
         };
         let class = predicate.map(EdgeClass::of_predicate);
         for (range, rank) in ranges.iter_mut().zip(PhaseRank::ALL) {
@@ -225,7 +243,7 @@ impl QuadIndex for MemoryQuadIndex {
             }
             *range = match class {
                 Some(class) => self.group_slice(graph, id, rank, |key| key.class.cmp(&class)),
-                None => &self.keys[self.groups.positions(graph, id, rank)],
+                None => &self.keys[self.seeks.groups.positions(graph, id, rank)],
             };
         }
         Ok(MemoryEntries::filtered(self, ranges, filter))
@@ -243,5 +261,22 @@ impl QuadIndex for MemoryQuadIndex {
             key.class.cmp(&EdgeClass::AnnotatedBy)
         });
         Ok(MemoryEntries::new(self, [keys, &[], &[]]))
+    }
+
+    async fn annotations_of(
+        &self,
+        graph: &GraphName,
+        source: &Subject,
+        target: &Term,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        let (Some(graph), Some(source)) = (self.terms.graph(graph), self.terms.subject(source))
+        else {
+            return Ok(MemoryEntries::new(self, [&[]; 3]));
+        };
+        let found = self
+            .seeks
+            .annotated
+            .of_triple(source, self.terms.object(target));
+        Ok(MemoryEntries::annotated(self, graph, found))
     }
 }

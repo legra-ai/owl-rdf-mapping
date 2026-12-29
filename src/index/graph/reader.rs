@@ -52,6 +52,15 @@ impl<'a, I: QuadIndex> IndexedGraph<'a, I> {
         &self.graph
     }
 
+    /// The node that an `owl:annotatedSource` edge points at.
+    fn source(object: &Term) -> Result<Subject, IndexedReadError<I::Error>> {
+        match object {
+            Term::Iri(value) => Ok(Subject::Iri(value.clone())),
+            Term::BlankNode(value) => Ok(Subject::BlankNode(value.clone())),
+            _ => Err(IndexedReadError::UnindexedPattern),
+        }
+    }
+
     /// Mark the entries at `ordinals` consumed, opening the marks first.
     async fn mark(&self, ordinals: &[EntryOrdinal]) -> Result<(), IndexedReadError<I::Error>> {
         let mut marks = self.marks.lock().await;
@@ -101,11 +110,7 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
                 EdgeFilter::Outgoing,
             ),
             (None, Some(predicate), Some(object)) if predicate == name(OWL, "annotatedSource") => {
-                let source = match object {
-                    Term::Iri(value) => Subject::Iri(value.clone()),
-                    Term::BlankNode(value) => Subject::BlankNode(value.clone()),
-                    _ => return Err(IndexedReadError::UnindexedPattern),
-                };
+                let source = Self::source(object)?;
                 (
                     self.index.backlinks(&self.graph, &source).await,
                     EdgeFilter::Backlinks,
@@ -117,6 +122,26 @@ impl<I: QuadIndex> RdfRead for IndexedGraph<'_, I> {
         Ok(IndexedCursor::new(
             entries,
             filter,
+            max_term_bytes,
+            &self.consumption,
+        ))
+    }
+
+    async fn annotations_of(
+        &self,
+        source: &Term,
+        target: &Term,
+        max_term_bytes: usize,
+    ) -> Result<Self::Cursor<'_>, Self::Error> {
+        let source = Self::source(source)?;
+        let entries = self
+            .index
+            .annotations_of(&self.graph, &source, target)
+            .await
+            .map_err(IndexedReadError::Index)?;
+        Ok(IndexedCursor::new(
+            EntrySource::Stream(entries),
+            EdgeFilter::Backlinks,
             max_term_bytes,
             &self.consumption,
         ))
