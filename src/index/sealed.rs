@@ -227,6 +227,21 @@ impl QuadIndex for SealedQuadIndex {
             Self::Disk(run) => Self::disk_backlinks(run, graph, subject).await,
         }
     }
+
+    async fn annotations_of(
+        &self,
+        graph: &GraphName,
+        source: &Subject,
+        target: &Term,
+    ) -> Result<Self::Entries<'_>, Self::Error> {
+        match self {
+            Self::Memory(index) => {
+                let entries = index.annotations_of(graph, source, target).await?;
+                Ok(Box::pin(entries.map_err(Into::into)))
+            }
+            Self::Disk(run) => Self::disk_backlinks(run, graph, source).await,
+        }
+    }
 }
 
 impl SealedQuadIndex {

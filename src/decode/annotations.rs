@@ -4,8 +4,8 @@ use crate::DeclarationLookup;
 use crate::Row;
 use crate::consumption::Recording;
 use crate::encode::{Name, name};
-use crate::encode::{OWL, RDF, iri_ref, structural_predicate, term};
-use crate::{MappingError, Pattern, RdfRead, ReadError};
+use crate::encode::{OWL, RDF, structural_predicate, term};
+use crate::{MappingError, RdfRead, ReadError};
 use owl_structural_model::{Annotation, AxiomAnnotations};
 use rdf_structural_model::{Subject, Term};
 impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
@@ -21,15 +21,13 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
             // Descriptor candidates stream: only the matching descriptor's edges
             // are retained, never every descriptor sharing this source.
             let source = term(base.subject());
-            let mut candidates = self
-                .stream(Pattern {
-                    subject: None,
-                    predicate: Some(iri_ref(OWL, "annotatedSource")),
-                    object: Some(&source),
-                })
-                .await?;
+            let mut candidates = self.annotations_of(&source, base.object()).await?;
             let mut matched = None;
-            while let Some(candidate) = candidates.next(&mut self.budget).await? {
+            loop {
+                let spent = self.budget.spent();
+                let Some(candidate) = candidates.next(&mut self.budget).await? else {
+                    break;
+                };
                 self.budget.check(depth)?;
                 // RDF is a set: a repeated row names the descriptor already matched.
                 if matched
@@ -72,8 +70,12 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
                         .into());
                     }
                     matched = Some((candidate.subject().clone(), rows));
-                } else if let Some(recording) = self.recording {
-                    recording.forget_from(before);
+                } else {
+                    // Its rows are dropped, so they are no cost of this axiom.
+                    self.budget.give_back_to(spent);
+                    if let Some(recording) = self.recording {
+                        recording.forget_from(before);
+                    }
                 }
             }
             let Some((node, rows)) = matched else {

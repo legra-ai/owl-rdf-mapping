@@ -5,7 +5,7 @@ use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
 use super::terms::{OWL, RDF, iri};
 use super::vocabulary::{annotation_term, structural_predicate, term};
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::{MappingError, ReadError, Row, TripleSink};
 
 /// Forward mapping of one axiom. Nothing is retained: each triple is charged to

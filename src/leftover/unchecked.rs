@@ -1,4 +1,6 @@
 //! The explicit way to read a document without left-over detection.
+use rdf_structural_model::Term;
+
 use crate::{
     CancellationToken, ConsumptionRead, LeftoversUnchecked, Pattern, RdfRead, Row, TripleCursor,
 };
@@ -66,6 +68,16 @@ impl<R: RdfRead> RdfRead for WithoutLeftoverDetection<R> {
         Ok(UncheckedCursor(Some(
             self.0.query(pattern, max_term_bytes).await?,
         )))
+    }
+
+    async fn annotations_of(
+        &self,
+        source: &Term,
+        target: &Term,
+        max_term_bytes: usize,
+    ) -> Result<Self::Cursor<'_>, Self::Error> {
+        let found = self.0.annotations_of(source, target, max_term_bytes);
+        Ok(UncheckedCursor(Some(found.await?)))
     }
 
     fn scans_ontologies_first(&self) -> bool {

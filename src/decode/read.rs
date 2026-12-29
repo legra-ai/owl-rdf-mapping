@@ -1,7 +1,7 @@
 //! The public rooted reverse-mapping entry point.
 use super::relations::{IndividualRelation, PropertyRelation};
 use super::{ClassConstructor, Decoder, object_property_schema};
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS, term};
 use crate::{

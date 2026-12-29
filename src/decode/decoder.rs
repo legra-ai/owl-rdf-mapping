@@ -8,10 +8,11 @@
 use crate::{DeclarationLookup, DeclaredKinds};
 use iri_rfc3987::Iri;
 use owl_structural_model::EntityKind;
-use rdf_structural_model::Subject;
+use rdf_structural_model::{Subject, Term};
 
-use crate::bounded::Budget;
+use crate::budget::Budget;
 use crate::consumption::Recording;
+use crate::encode::{OWL, iri_ref};
 use crate::{MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor};
 
 pub(crate) struct Decoder<'a, R: RdfRead, D> {
@@ -62,6 +63,28 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
             .await
             .map_err(ReadError::Access)?;
         self.budget.check(0)?;
+        Ok(RowStream { cursor, pattern })
+    }
+
+    /// The descriptors that may annotate a triple of `source` with the
+    /// object `target`; the query is charged to the budget.
+    pub(super) async fn annotations_of<'p>(
+        &mut self,
+        source: &'p Term,
+        target: &Term,
+    ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error, D::Error>> {
+        self.budget.query()?;
+        let reader: &'a R = self.reader;
+        let cursor = reader
+            .annotations_of(source, target, self.budget.limits.max_term_bytes)
+            .await
+            .map_err(ReadError::Access)?;
+        self.budget.check(0)?;
+        let pattern = Pattern {
+            subject: None,
+            predicate: Some(iri_ref(OWL, "annotatedSource")),
+            object: Some(source),
+        };
         Ok(RowStream { cursor, pattern })
     }
 

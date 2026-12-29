@@ -83,6 +83,20 @@ pub trait QuadIndex: Sync {
         subject: &Subject,
     ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send;
 
+    /// Seek the backlinks under `source` whose descriptor may annotate a
+    /// triple with the object `target`. More may be given, never fewer; a
+    /// descriptor without exactly one `owl:annotatedTarget` always belongs to
+    /// them. The default is every backlink of `source`.
+    fn annotations_of(
+        &self,
+        graph: &GraphName,
+        source: &Subject,
+        target: &Term,
+    ) -> impl Future<Output = Result<Self::Entries<'_>, Self::Error>> + Send {
+        let _ = target;
+        self.backlinks(graph, source)
+    }
+
     /// The number of stored entries, backlinks included: every
     /// [`EntryOrdinal`] is below it.
     fn entry_count(&self) -> u64;

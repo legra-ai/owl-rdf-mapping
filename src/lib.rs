@@ -191,6 +191,7 @@ fn vocabulary(value: &'static str) -> Iri<String> {
 }
 
 mod bounded;
+mod budget;
 pub mod cache;
 mod consumption;
 pub use consumption::{Complete, ConsumptionRead, Coverage, LeftoversUnchecked};

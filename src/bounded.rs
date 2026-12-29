@@ -5,6 +5,7 @@ use std::{convert::Infallible, future::Future};
 
 use crate::Row;
 use crate::document::OntologyNode;
+use crate::encode::{OWL, iri_ref};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Hard caps for one mapping call: mapping one axiom (or one header item)
@@ -12,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 ///
 /// The counters start at zero for each call, so the caps bound what one
 /// axiom may cost, however large the graph is. They do not bound the graph.
+/// To find the annotations of an axiom a call may have to pass over those of
+/// other axioms about the same term. They are not kept, and do not count.
 /// Exceeding a cap fails that one call with [`MappingError::Limit`], which
 /// names the cap; a whole-document read reports it as the refusal of that
 /// one root and goes on with the next. A cap of zero is refused as
@@ -169,6 +172,31 @@ pub trait RdfRead: Sync {
         max_term_bytes: usize,
     ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
 
+    /// The triples `(?, owl:annotatedSource, source)` whose subject may
+    /// annotate a triple of `source` with the object `target`.
+    ///
+    /// It may give more than those, never fewer: the mapping compares the
+    /// annotated property and target itself. The default gives every
+    /// descriptor of `source`, so a term with many annotated axioms costs
+    /// their number squared. A graph that can find them by target too should
+    /// do so here.
+    fn annotations_of(
+        &self,
+        source: &Term,
+        target: &Term,
+        max_term_bytes: usize,
+    ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send {
+        let _ = target;
+        async move {
+            let pattern = Pattern {
+                subject: None,
+                predicate: Some(iri_ref(OWL, "annotatedSource")),
+                object: Some(source),
+            };
+            self.query(pattern, max_term_bytes).await
+        }
+    }
+
     /// Whether the empty pattern streams the complete group of every
     /// `rdf:type owl:Ontology` subject before any other triple. The reverse
     /// mapping then judges the ontology header (Mapping §3.1.2, Table 4)
@@ -306,104 +334,6 @@ pub enum ReadError<E, L = Infallible> {
     #[error("declaration lookup failed")]
     Declarations(L),
 }
-pub(crate) struct Budget<'a> {
-    pub limits: &'a Limits,
-    pub cancel: &'a CancellationToken,
-    triples: usize,
-    bytes: usize,
-    nodes: usize,
-    queries: usize,
-}
-impl<'a> Budget<'a> {
-    pub fn new(limits: &'a Limits, cancel: &'a CancellationToken) -> Result<Self, MappingError> {
-        if [
-            limits.max_triples,
-            limits.max_nodes,
-            limits.max_depth,
-            limits.max_term_bytes,
-            limits.max_total_bytes,
-            limits.max_queries,
-        ]
-        .contains(&0)
-        {
-            return Err(MappingError::Limit("zero configuration"));
-        }
-        let result = Self {
-            limits,
-            cancel,
-            triples: 0,
-            bytes: 0,
-            nodes: 0,
-            queries: 0,
-        };
-        result.check(0)?;
-        Ok(result)
-    }
-    pub fn check(&self, depth: usize) -> Result<(), MappingError> {
-        if self.cancel.is_cancelled() {
-            return Err(MappingError::Cancelled);
-        }
-        if depth > self.limits.max_depth {
-            return Err(MappingError::Limit("depth"));
-        }
-        Ok(())
-    }
-    pub fn node(&mut self, depth: usize) -> Result<(), MappingError> {
-        self.check(depth)?;
-        charge(&mut self.nodes, 1, self.limits.max_nodes, "nodes")
-    }
-    pub fn query(&mut self) -> Result<(), MappingError> {
-        self.check(0)?;
-        charge(&mut self.queries, 1, self.limits.max_queries, "queries")
-    }
-    pub fn triple(&mut self, triple: &Row<'_>) -> Result<(), MappingError> {
-        self.check(0)?;
-        let subject = match triple.subject() {
-            Subject::Iri(v) => v.as_str().len(),
-            Subject::BlankNode(v) => blank_bytes(v)?,
-            Subject::Extension(v) => match *v {},
-        };
-        let object = match triple.object() {
-            Term::Iri(v) => v.as_str().len(),
-            Term::BlankNode(v) => blank_bytes(v)?,
-            Term::Literal(v) => literal_bytes(v)?,
-            Term::Triple(_) => return Err(MappingError::Unsupported("RDF triple term")),
-            Term::Extension(v) => match *v {},
-        };
-        let predicate = triple.predicate().as_str().len();
-        if [subject, predicate, object]
-            .iter()
-            .any(|n| *n > self.limits.max_term_bytes)
-        {
-            return Err(MappingError::Limit("term bytes"));
-        }
-        let bytes = subject
-            .checked_add(predicate)
-            .and_then(|n| n.checked_add(object))
-            .ok_or(MappingError::Limit("bytes"))?;
-        charge(&mut self.triples, 1, self.limits.max_triples, "triples")?;
-        charge(
-            &mut self.bytes,
-            bytes,
-            self.limits.max_total_bytes,
-            "total bytes",
-        )
-    }
-}
-fn charge(
-    value: &mut usize,
-    amount: usize,
-    max: usize,
-    name: &'static str,
-) -> Result<(), MappingError> {
-    let next = value.checked_add(amount).ok_or(MappingError::Limit(name))?;
-    if next > max {
-        return Err(MappingError::Limit(name));
-    }
-    *value = next;
-    Ok(())
-}
-
 pub(crate) type ReadFuture<'a, T, E, L> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E, L>>> + Send + 'a>>;
 
