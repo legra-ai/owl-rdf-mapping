@@ -12,8 +12,8 @@ use owl_structural_model::{
 use rdf_structural_model::Triple;
 
 use super::{
-    Cause, MappedItems, MappingRefusals, declarations::DeclarationCollector, header::MappedHeader,
-    index::DocumentIndexWriter, name::NameSearch,
+    Cause, MappedItems, MappingRefusals, UndeclaredProperties, declarations::DeclarationCollector,
+    header::MappedHeader, index::DocumentIndexWriter, mapping::Producer, name::NameSearch,
 };
 use crate::{Limits, index::MemoryQuadIndex};
 
@@ -40,6 +40,7 @@ pub struct RdfDocument {
     declarations: DeclarationFacts,
     location: DocumentLocation,
     limits: Limits,
+    undeclared: UndeclaredProperties,
 }
 
 impl RdfDocument {
@@ -90,7 +91,18 @@ impl RdfDocument {
             declarations,
             location: location.clone(),
             limits,
+            undeclared: UndeclaredProperties::default(),
         })
+    }
+
+    /// What [`open`](Self::open) does with a property that nothing declares.
+    ///
+    /// Unless they are refused, [`into_summary`](Self::into_summary) also notes
+    /// how the document uses the properties that it does not declare, for the
+    /// documents that import it.
+    #[must_use]
+    pub fn with_undeclared_properties(self, undeclared: UndeclaredProperties) -> Self {
+        Self { undeclared, ..self }
     }
 
     /// The ontology header.
@@ -103,7 +115,12 @@ impl RdfDocument {
     /// made for it, so a statement without a meaning in OWL 2 is not noticed
     /// here; [`open`](Self::open) reports it.
     #[must_use]
-    pub fn into_summary(self) -> DocumentSummary<DeclarationFacts> {
+    pub fn into_summary(mut self) -> DocumentSummary<DeclarationFacts> {
+        if let UndeclaredProperties::ReadAsAnnotation(_) = self.undeclared {
+            for (property, found) in self.index.undeclared_uses(&self.declarations) {
+                self.declarations.note_use(property, found.usage);
+            }
+        }
         DocumentSummary::new(self.header, self.declarations)
     }
 
@@ -119,13 +136,20 @@ impl RdfDocument {
         refusals: &MappingRefusals,
         declarations: D,
     ) -> OpenedDocument<MappedItems> {
-        let items = MappedItems::new(
-            self.index,
-            declarations,
-            refusals.clone(),
-            self.location,
-            self.limits,
-        );
+        // Only guesses need them, and they are not small.
+        let declarations_here = match self.undeclared {
+            UndeclaredProperties::Refuse => DeclarationFacts::default(),
+            UndeclaredProperties::ReadAsAnnotation(_) => self.declarations,
+        };
+        let items = MappedItems::new(Producer {
+            index: self.index,
+            declarations: declarations_here,
+            context: declarations,
+            refusals: refusals.clone(),
+            undeclared: self.undeclared,
+            location: self.location,
+            limits: self.limits,
+        });
         OpenedDocument::new(self.header, items)
     }
 

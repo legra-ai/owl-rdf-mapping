@@ -28,6 +28,12 @@ impl TermId {
     fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// The place of its value in the table.
+    #[cfg(feature = "format")]
+    pub(super) fn position(self) -> usize {
+        self.index()
+    }
 }
 
 /// Interns distinct values of one key component.

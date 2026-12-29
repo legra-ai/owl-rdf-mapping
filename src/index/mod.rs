@@ -52,6 +52,8 @@ pub use governed_error::GovernedIndexError;
 pub use graph::{GraphDocumentReader, GraphEntry, IndexedCursor, IndexedGraph, IndexedReadError};
 pub use key::{GraphKey, IndexKey, SubjectKey};
 pub use marks::{ConsumedMarks, MarksError};
+#[cfg(feature = "format")]
+pub(crate) use memory::{KindsOfProperty, UndeclaredUse};
 pub use memory::{
     MemoryEntries, MemoryGraphs, MemoryIndexImage, MemoryQuadIndex, MemoryQuadIndexWriter,
 };
