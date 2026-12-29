@@ -1,11 +1,14 @@
 //! An ontology format of an RDF codec.
 
+use futures_core::Stream;
+use futures_util::stream;
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     DeclarationContext, DeclarationFacts, DocumentBytes, DocumentSummary, DocumentSyntax,
     EntityKinds, FormatError, FormatErrorKind, FormatInput, OntologyFormat, OntologyId,
-    OpenedDocument, PassedOver, Pulled, TripleFormat, TripleReader,
+    OpenedDocument, PassedOver, TripleFormat, TripleReader,
 };
+use rdf_structural_model::Triple;
 
 use super::{MappedItems, MappingRefusals, RdfDocument, UndeclaredProperties};
 use crate::Limits;
@@ -60,13 +63,25 @@ impl<T> RdfFormat<T> {
 }
 
 impl<T: TripleFormat> RdfFormat<T> {
+    /// The triples of `reader`, each read when it is asked for. The mapping
+    /// takes them one by one, so this needs no slot between the two, as
+    /// [`Pulled`](owl_structural_model::Pulled) has.
+    fn pulled<R: TripleReader>(
+        reader: &mut R,
+    ) -> impl Stream<Item = Result<Triple, FormatError>> + Send {
+        stream::try_unfold(reader, async |reader| {
+            let triple = reader.next_triple().await?;
+            Ok(triple.map(|triple| (triple, reader)))
+        })
+    }
+
     /// The whole document, and what the codec left out of it.
     async fn read<S: DocumentBytes + 'static>(
         &self,
         input: &mut FormatInput<'_, S>,
     ) -> Result<(RdfDocument, PassedOver), FormatError> {
         let mut reader = self.codec.triples(input).await?;
-        let triples = Pulled::triples(&mut reader);
+        let triples = Self::pulled(&mut reader);
         let document = RdfDocument::read_within(triples, input.location(), self.limits).await;
         let passed_over = reader.passed_over();
         match document {
@@ -121,7 +136,7 @@ impl<T: TripleFormat> OntologyFormat for RdfFormat<T> {
         mut input: FormatInput<'_, S>,
     ) -> Result<Option<OntologyId>, FormatError> {
         let mut reader = self.codec.triples(&mut input).await?;
-        RdfDocument::name(Pulled::triples(&mut reader)).await
+        RdfDocument::name(Self::pulled(&mut reader)).await
     }
 
     async fn declared_kinds<S: DocumentBytes + 'static>(
@@ -130,6 +145,6 @@ impl<T: TripleFormat> OntologyFormat for RdfFormat<T> {
         term: &Iri<String>,
     ) -> Result<EntityKinds, FormatError> {
         let mut reader = self.codec.triples(&mut input).await?;
-        RdfDocument::declared_kinds(Pulled::triples(&mut reader), term).await
+        RdfDocument::declared_kinds(Self::pulled(&mut reader), term).await
     }
 }

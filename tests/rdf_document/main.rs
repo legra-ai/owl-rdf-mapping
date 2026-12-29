@@ -1,5 +1,6 @@
 //! `RdfDocument` behind a format for RDF/XML, and on its own.
 
+mod pulling;
 mod rdf_xml;
 
 use std::num::{NonZeroU64, NonZeroUsize};
