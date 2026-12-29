@@ -207,6 +207,20 @@ async fn a_document_needs_exactly_one_ontology() {
     }
 }
 
+/// Data that uses a class of another file: its first statement would be
+/// refused, but what is wrong is that no ontology is there.
+#[tokio::test]
+async fn data_without_an_ontology_says_so() {
+    let data = vec![triple(
+        "https://example.com/order-1",
+        &format!("{RDF}type"),
+        "https://example.com/Order",
+    )];
+    let error = read(data).await.unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Header, "{error}");
+    assert!(error.to_string().contains("owl:Ontology"), "{error}");
+}
+
 #[tokio::test]
 async fn the_name_takes_no_more_triples_than_needed() {
     let triples = vec![

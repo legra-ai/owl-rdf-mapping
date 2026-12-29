@@ -53,9 +53,7 @@ impl<S: TripleSink> Encoder<'_, S> {
         depth: usize,
     ) -> Result<Term, ReadError<S::Error>> {
         match operands {
-            RelationOperands::Classes(values) => {
-                Box::pin(self.expression(&values[index], depth)).await
-            }
+            RelationOperands::Classes(values) => self.expression(&values[index], depth).await,
             RelationOperands::Individuals(values) => {
                 self.budget.node(depth)?;
                 Ok(crate::assertions::individual_term(&values[index]))

@@ -8,7 +8,7 @@ use crate::{
     CancellationToken, DocumentDeclarations, DocumentItem, HeaderItem, Limits, MappingError,
     ReadError,
     encode::{OWL, name},
-    index::{GraphDocumentReader, IndexedGraph, MemoryQuadIndex},
+    index::{GraphDocumentReader, IndexedGraph, MemoryQuadIndex, PhaseRank, QuadIndex},
 };
 
 /// Reads the header entries the mapper yields first: the ontology, its
@@ -59,6 +59,13 @@ impl MappedHeader {
                 Ok(DocumentItem::Header(HeaderItem::Annotation(_))) => {}
                 Ok(DocumentItem::Axiom(_)) if id.is_none() => break,
                 Ok(DocumentItem::Axiom(_)) => {}
+                // The mapper gives the ontology first, so it found none. That is
+                // what is wrong, not that this statement has no meaning.
+                Err(error)
+                    if id.is_none() && error.is_refusal() && !Self::is_stated(index).await? =>
+                {
+                    return Err(FormatError::header(Self::ABSENT));
+                }
                 // Without the type of its node there is no header; an import
                 // that is left out would make the closure incomplete; and an
                 // error that is no refusal may hide a valid statement.
@@ -77,5 +84,17 @@ impl MappedHeader {
         }
         let (id, _) = id.ok_or_else(|| FormatError::header(Self::ABSENT))?;
         Ok(OntologyHeader::new(id, imports))
+    }
+    /// Whether any node of the document is typed `owl:Ontology`. Those
+    /// statements come first in the index.
+    async fn is_stated(index: &MemoryQuadIndex) -> Result<bool, FormatError> {
+        let mut entries = index
+            .roots(&GraphName::Default)
+            .await
+            .map_err(Failure::into_format_error)?;
+        let first = Iterator::next(&mut entries)
+            .transpose()
+            .map_err(Failure::into_format_error)?;
+        Ok(first.is_some_and(|entry| entry.rank() == PhaseRank::Header))
     }
 }

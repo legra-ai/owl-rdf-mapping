@@ -1,14 +1,14 @@
 //! Named datatypes and recursive data ranges.
 use super::data_range_arity::DataRangeArity;
-use super::{Decoder, allowed, one, optional};
+use super::range_shape::RangeShape;
+use super::{Decoder, allowed, one};
 use crate::DeclarationLookup;
 use crate::encode::name;
-use crate::encode::{OWL, RDF, RDFS, subject, term};
+use crate::encode::{OWL, RDFS, subject, term};
 use crate::{MappingError, RdfRead, ReadError};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, DataRange, EntityKind, FacetRestriction, ObjectPropertyExpression,
-    VocabularyTerm,
+    Axiom, ClassExpression, DataRange, EntityKind, ObjectPropertyExpression, VocabularyTerm,
 };
 use rdf_structural_model::{Subject, Term};
 
@@ -96,114 +96,33 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
             // `budget.node(depth)` refuses depth beyond `max_depth`, and each node
             // is charged to `max_nodes`.
             path.push(node.clone());
-            let rows = self.outgoing(&node).await?;
-            allowed(
-                &rows,
-                &[
-                    (RDF, "type"),
-                    (OWL, "intersectionOf"),
-                    (OWL, "unionOf"),
-                    (OWL, "datatypeComplementOf"),
-                    (OWL, "oneOf"),
-                    (OWL, "onDatatype"),
-                    (OWL, "withRestrictions"),
-                ],
-            )?;
-            if one(&rows, RDF, "type")? == name(OWL, "DataRange") {
-                let range = self.owl1_data_range(&rows, depth).await?;
-                path.pop();
-                return Ok(range);
-            }
-            if one(&rows, RDF, "type")? != name(RDFS, "Datatype") {
-                return Err(
-                    MappingError::Malformed("compound range requires rdfs:Datatype").into(),
-                );
-            }
-            let intersection = optional(&rows, OWL, "intersectionOf")?;
-            let union = optional(&rows, OWL, "unionOf")?;
-            let complement = optional(&rows, OWL, "datatypeComplementOf")?;
-            let enumeration = optional(&rows, OWL, "oneOf")?;
-            let datatype = optional(&rows, OWL, "onDatatype")?;
-            let facets = optional(&rows, OWL, "withRestrictions")?;
-            let range = match (
-                intersection,
-                union,
-                complement,
-                enumeration,
-                datatype,
-                facets,
-            ) {
-                (Some(list), None, None, None, None, None)
-                | (None, Some(list), None, None, None, None) => {
-                    let mut tail = list.clone();
-                    // bounded: each list cell and its member are charged to the node budget.
-                    let mut visited = Vec::new();
-                    let mut members = Vec::new();
-                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                        members.push(self.data_range(&member, depth + 1, path).await?);
-                    }
-                    let build = if intersection.is_some() {
-                        DataRange::data_intersection_of
-                    } else {
-                        DataRange::data_union_of
-                    };
-                    build(members).map_err(|_| {
-                        MappingError::Malformed("data range requires at least two operands")
-                    })?
+            let range = match self.range_shape(&node, depth).await? {
+                RangeShape::Complete(range) => range,
+                RangeShape::Complement(operand) => {
+                    DataRange::data_complement_of(self.data_range(&operand, depth + 1, path).await?)
                 }
-                (None, None, Some(inner), None, None, None) => {
-                    DataRange::data_complement_of(self.data_range(inner, depth + 1, path).await?)
-                }
-                (None, None, None, Some(list), None, None) => {
-                    DataRange::data_one_of(self.literal_list(list, depth).await?).map_err(|_| {
-                        MappingError::Malformed("data enumeration requires at least one literal")
-                    })?
-                }
-                (None, None, None, None, Some(base), Some(list)) => {
-                    let datatype = self.named_datatype(base, depth + 1).await?;
-                    let mut tail = list.clone();
-                    // bounded: each list cell and its member are charged to the node budget.
-                    let mut visited = Vec::new();
-                    let mut restrictions = Vec::new();
-                    while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                        self.budget.node(depth + 1)?;
-                        let Term::BlankNode(facet) = member else {
-                            return Err(
-                                MappingError::Malformed("facet descriptor must be blank").into()
-                            );
-                        };
-                        let rows = self.outgoing(&Subject::BlankNode(facet)).await?;
-                        let [statement] = rows.as_slice() else {
-                            return Err(MappingError::Malformed(
-                                "facet descriptor requires one statement",
-                            )
-                            .into());
-                        };
-                        let Term::Literal(value) = statement.object() else {
-                            return Err(
-                                MappingError::Malformed("facet value must be literal").into()
-                            );
-                        };
-                        crate::preflight::check_literal(value)?;
-                        restrictions.push(FacetRestriction::new(
-                            statement.predicate().clone(),
-                            value.clone(),
-                        ));
-                    }
-                    DataRange::datatype_restriction(datatype, restrictions).map_err(|_| {
-                        MappingError::Malformed("datatype restriction requires at least one facet")
-                    })?
-                }
-                _ => {
-                    return Err(MappingError::Malformed(
-                        "exactly one data range operator required",
-                    )
-                    .into());
+                RangeShape::Joined { join, list } => {
+                    join.of(self.range_list(list, depth + 1, path).await?)?
                 }
             };
             path.pop();
             Ok(range)
         })
+    }
+
+    async fn range_list(
+        &mut self,
+        mut tail: Term,
+        depth: usize,
+        path: &mut Vec<Subject>,
+    ) -> Result<Vec<DataRange>, ReadError<R::Error, D::Error>> {
+        // bounded: each list cell and its member are charged to the node budget.
+        let mut visited = Vec::new();
+        let mut members = Vec::new();
+        while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+            members.push(self.data_range(&member, depth, path).await?);
+        }
+        Ok(members)
     }
 
     pub(super) async fn data_quantifier(
