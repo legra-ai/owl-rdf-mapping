@@ -14,4 +14,4 @@ owl-structural-model = "2.3.52"
 rdf-structural-model = "0.7.46"
 tokio = { version = "1", features = ["io-util", "io-std", "rt", "macros"] }
 owl-functional-codec = "0.0.29"
-rdf-line-codec = "0.0.41"
+rdf-line-codec = "0.0.42"
