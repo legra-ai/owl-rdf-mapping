@@ -119,7 +119,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
                         subject: Some(subject),
                         ..Pattern::default()
                     },
-                    limits.max_term_bytes,
+                    limits.axiom_bytes.get(),
                 )
                 .await
                 .map_err(ReadError::Access)?;
@@ -140,7 +140,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
                     predicate: Some(&property),
                     object: Some(&target),
                 },
-                limits.max_term_bytes,
+                limits.axiom_bytes.get(),
             )
             .await
             .map_err(ReadError::Access)?;

@@ -90,16 +90,15 @@ impl<'a, I: QuadIndex + 'a> IndexedCursor<'a, I> {
     /// Every term within `max_term_bytes`, measured as the mapper's budget
     /// measures it; a triple term is left for the mapper to refuse.
     fn within_bound(&self, row: &Row<'_>) -> bool {
-        let measure = |bytes: Result<usize, crate::MappingError>| bytes.unwrap_or(usize::MAX);
         let subject = match row.subject() {
             Subject::Iri(value) => value.as_str().len(),
-            Subject::BlankNode(value) => measure(blank_bytes(value)),
+            Subject::BlankNode(value) => blank_bytes(value),
             Subject::Extension(never) => match *never {},
         };
         let object = match row.object() {
             Term::Iri(value) => value.as_str().len(),
-            Term::BlankNode(value) => measure(blank_bytes(value)),
-            Term::Literal(literal) => measure(literal_bytes(literal)),
+            Term::BlankNode(value) => blank_bytes(value),
+            Term::Literal(literal) => literal_bytes(literal),
             Term::Triple(_) => 0,
             Term::Extension(never) => match *never {},
         };

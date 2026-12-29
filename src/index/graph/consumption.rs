@@ -9,7 +9,7 @@ use crate::index::EntryOrdinal;
 pub(super) struct Consumption {
     /// `Some` while an item records.
     // bounded: rows one item's decode pulls, each charged to its budget
-    // (`Limits::max_triples`).
+    // (`Limits::axiom_bytes`).
     recording: Mutex<Option<Vec<EntryOrdinal>>>,
     scanned: Mutex<Option<EntryOrdinal>>,
     held: Mutex<Option<EntryOrdinal>>,

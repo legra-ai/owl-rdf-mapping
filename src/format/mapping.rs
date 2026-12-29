@@ -39,6 +39,7 @@ struct Producer<D> {
     lookup: ContextLookup<D>,
     refusals: MappingRefusals,
     location: DocumentLocation,
+    limits: Limits,
 }
 
 impl MappedItems {
@@ -47,12 +48,14 @@ impl MappedItems {
         context: D,
         refusals: MappingRefusals,
         location: DocumentLocation,
+        limits: Limits,
     ) -> Self {
         let producer = Producer {
             index,
             lookup: ContextLookup::new(context),
             refusals,
             location,
+            limits,
         };
         Self {
             items: Generator::new(|out| producer.run(out)),
@@ -63,8 +66,9 @@ impl MappedItems {
 impl<D: DeclarationContext + 'static> Producer<D> {
     async fn run(self, out: Yield<Item>) {
         let graph = IndexedGraph::new(&self.index, GraphName::Default);
-        let (limits, cancellation) = (Limits::default(), CancellationToken::default());
-        let mut reader = GraphDocumentReader::new(&graph, &self.lookup, &limits, &cancellation);
+        let cancellation = CancellationToken::default();
+        let mut reader =
+            GraphDocumentReader::new(&graph, &self.lookup, &self.limits, &cancellation);
         let mut node = HeaderNode::default();
         loop {
             let entry = match reader.next().await {

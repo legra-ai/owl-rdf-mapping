@@ -15,7 +15,7 @@ use super::{
     Cause, MappedItems, MappingRefusals, declarations::DeclarationCollector, header::MappedHeader,
     index::DocumentIndexWriter, name::NameSearch,
 };
-use crate::index::MemoryQuadIndex;
+use crate::{Limits, index::MemoryQuadIndex};
 
 /// An ontology document in RDF: what an
 /// [`OntologyFormat`](owl_structural_model::OntologyFormat) for an RDF syntax
@@ -38,6 +38,7 @@ pub struct RdfDocument {
     header: OntologyHeader,
     declarations: DeclarationFacts,
     location: DocumentLocation,
+    limits: Limits,
 }
 
 impl RdfDocument {
@@ -51,11 +52,29 @@ impl RdfDocument {
     /// is no IRI is an error of the kind
     /// [`Refused`](owl_structural_model::FormatErrorKind::Refused), whatever
     /// [`MappingRefusals`] say later: without it the ontology would have one
-    /// import fewer. A header beyond the [`Limits`](crate::Limits) is one of
+    /// import fewer. A header beyond the [`Limits`] is one of
     /// the kind [`Limit`](owl_structural_model::FormatErrorKind::Limit).
     pub async fn read<E: Into<Cause>>(
         triples: impl Stream<Item = Result<Triple, E>> + Send,
         location: &DocumentLocation,
+    ) -> Result<Self, FormatError> {
+        Self::read_within(triples, location, Limits::default()).await
+    }
+
+    /// [`read`](Self::read) with other [`Limits`] than the default, for the
+    /// header now and for every annotation and axiom later.
+    ///
+    /// The limits are those of one axiom of this one document. A program that
+    /// reads several documents at once gives each its share of its memory.
+    /// The index of the document is not part of it.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`read`](Self::read).
+    pub async fn read_within<E: Into<Cause>>(
+        triples: impl Stream<Item = Result<Triple, E>> + Send,
+        location: &DocumentLocation,
+        limits: Limits,
     ) -> Result<Self, FormatError> {
         let mut triples = pin!(triples);
         let mut graph = DocumentIndexWriter::new();
@@ -63,12 +82,13 @@ impl RdfDocument {
             graph.insert(triple.map_err(FormatError::decode)?)?;
         }
         let (index, declarations) = graph.finish()?;
-        let header = MappedHeader::read(&index).await?;
+        let header = MappedHeader::read(&index, &limits).await?;
         Ok(Self {
             index,
             header,
             declarations,
             location: location.clone(),
+            limits,
         })
     }
 
@@ -91,14 +111,20 @@ impl RdfDocument {
     /// Terms are typed with the declarations of the document itself and those
     /// that `declarations` has from its imports. `refusals` decides what
     /// happens to a statement that has no meaning in OWL 2. An axiom beyond the
-    /// [`Limits`](crate::Limits) always ends the stream with an error.
+    /// [`Limits`] always ends the stream with an error.
     #[must_use]
     pub fn open<D: DeclarationContext + 'static>(
         self,
         refusals: &MappingRefusals,
         declarations: D,
     ) -> OpenedDocument<MappedItems> {
-        let items = MappedItems::new(self.index, declarations, refusals.clone(), self.location);
+        let items = MappedItems::new(
+            self.index,
+            declarations,
+            refusals.clone(),
+            self.location,
+            self.limits,
+        );
         OpenedDocument::new(self.header, items)
     }
 

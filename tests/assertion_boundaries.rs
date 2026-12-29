@@ -8,8 +8,12 @@ use owl_structural_model::{
     ObjectPropertyExpression,
 };
 use rdf_structural_model::{BaseDirection, LanguageTag, Literal, Term, Triple};
+use std::num::NonZeroUsize;
 use support::map_axiom;
 use support::*;
+/// Less than any axiom takes with a term of this many bytes.
+const AXIOM: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+
 fn data(value: Literal) -> Axiom {
     Axiom::data_property_assertion(iri("urn:d"), Individual::named(iri("urn:a")), value)
 }
@@ -97,14 +101,11 @@ fn unsupported_data_literal_encodings_are_refused_on_both_directions() {
         ));
     }
 }
+/// `n` as the depth, or as the bytes of one axiom.
 fn set(l: &mut Limits, which: usize, n: usize) {
     match which {
-        0 => l.max_triples = n,
-        1 => l.max_nodes = n,
-        2 => l.max_depth = n,
-        3 => l.max_term_bytes = n,
-        4 => l.max_total_bytes = n,
-        _ => l.max_queries = n,
+        0 => l.depth = n,
+        _ => l.axiom_bytes = n.try_into().unwrap(),
     }
 }
 #[test]
@@ -123,7 +124,7 @@ fn every_assertion_path_obeys_exact_forward_and_reverse_resource_thresholds() {
     ];
     for a in axioms {
         for reverse in [false, true] {
-            for which in 0..if reverse { 6 } else { 5 } {
+            for which in 0..2 {
                 let succeeds = |n| {
                     let mut limits = Limits::default();
                     set(&mut limits, which, n);
@@ -142,7 +143,7 @@ fn every_assertion_path_obeys_exact_forward_and_reverse_resource_thresholds() {
                 let mut upper = 1;
                 while succeeds(upper).is_err() {
                     upper *= 2;
-                    assert!(upper <= 65536);
+                    assert!(upper <= 1 << 20);
                 }
                 let mut low = 0;
                 while upper - low > 1 {
@@ -213,9 +214,9 @@ impl TripleSink for Count {
 }
 #[test]
 fn oversized_assertion_input_and_cancellation_produce_no_sink_writes() {
-    let huge = Literal::string("x".repeat(1024));
+    let huge = Literal::string("x".repeat(AXIOM.get()));
     let limits = Limits {
-        max_term_bytes: 128,
+        axiom_bytes: AXIOM,
         ..Limits::default()
     };
     let token = CancellationToken::default();

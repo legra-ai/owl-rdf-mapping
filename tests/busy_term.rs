@@ -7,7 +7,7 @@ use owl_rdf_mapping::{
     index::{GraphDocumentReader, GraphScope, IndexedGraph, MemoryQuadIndexWriter},
     read_axiom,
 };
-use owl_structural_model::{Annotation, Axiom};
+use owl_structural_model::{Annotation, Axiom, MemoryBudget};
 use rdf_structural_model::{BlankNodeId, GraphName, Literal, Quad, Subject, Term, Triple};
 use support::{Graph, OWL, RDF, RDFS, iri, run, triple, vocab};
 
@@ -142,7 +142,7 @@ fn the_annotations_of_the_axiom_itself_count() {
         &label(0),
         &Graph::new(rows),
         &DocumentDeclarations,
-        &Limits::default(),
+        &Limits::within(MemoryBudget::mebibytes(1)),
         &CancellationToken::default(),
     ));
     assert!(

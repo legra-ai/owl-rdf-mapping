@@ -1,6 +1,8 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
+use owl_rdf_mapping::{
+    CancellationToken, LimitReached, Limits, MappingError, ReadError, read_axiom,
+};
 use owl_structural_model::{Axiom, ClassExpression, Individual};
 use rdf_structural_model::{BlankNodeId, Subject, Term};
 use support::map_axiom;
@@ -80,12 +82,12 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
         Err(ReadError::Mapping(MappingError::Malformed(_)))
     ));
     let limited = Limits {
-        max_depth: 2,
+        depth: 2,
         ..Limits::default()
     };
     assert!(matches!(
         map_axiom(&expected, iri("urn:generated"), &limited, &cancellation),
-        Err(MappingError::Limit("depth"))
+        Err(MappingError::Limit(LimitReached::Depth(2)))
     ));
     assert!(matches!(
         run(read_axiom(
@@ -95,7 +97,9 @@ fn nested_class_constructors_preserve_their_rdf_shapes_and_scoped_individuals() 
             &limited,
             &cancellation
         )),
-        Err(ReadError::Mapping(MappingError::Limit("depth")))
+        Err(ReadError::Mapping(MappingError::Limit(
+            LimitReached::Depth(2)
+        )))
     ));
     rows.retain(|row| row.subject() != &node || row.predicate() != &vocab(OWL, "intersectionOf"));
     rows.push(triple(

@@ -19,7 +19,7 @@ pub enum IndexedReadError<E> {
         limit: usize,
     },
     /// A stored term exceeds the caller's `max_term_bytes`.
-    #[error("stored term exceeds {limit} bytes")]
+    #[error("a stored term is larger than the {limit} bytes that the axiom may still take")]
     TermTooLarge {
         /// The caller's bound.
         limit: usize,

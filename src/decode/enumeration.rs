@@ -4,6 +4,7 @@ use crate::DeclarationLookup;
 use crate::Row;
 use crate::encode::{OWL, RDF, RDFS, iri};
 use crate::{MappingError, RdfRead, ReadError};
+use hashbrown::HashSet;
 use owl_structural_model::DataRange;
 use rdf_structural_model::{Literal, Term};
 
@@ -15,8 +16,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
     ) -> Result<Vec<Literal>, ReadError<R::Error, D::Error>> {
         let mut tail = list.clone();
-        // bounded: each list cell and its member are charged to the node budget.
-        let mut visited = Vec::new();
+        // bounded: each list cell and its member are charged to the budget.
+        let mut visited = HashSet::new();
         let mut values = Vec::new();
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             self.budget.node(depth + 1)?;

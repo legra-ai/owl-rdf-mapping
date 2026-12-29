@@ -28,9 +28,10 @@ fn crowded_graph(extra: usize) -> (Triple, Graph<'static>) {
 
 #[test]
 fn unrelated_types_are_probed_not_collected() {
-    let (root, graph) = crowded_graph(64);
+    let (root, graph) = crowded_graph(1000);
     let limits = Limits {
-        max_triples: 8,
+        // Room for a few rows, not for one with each type.
+        axiom_bytes: (32 << 10).try_into().unwrap(),
         ..Limits::default()
     };
     let axiom = run(read_axiom(

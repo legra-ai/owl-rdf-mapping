@@ -3,6 +3,7 @@
 //! `owl:sameAs`, `owl:differentFrom`, and the `owl:AllDisjointProperties` and
 //! `owl:AllDifferent` descriptors.
 use crate::encode::name;
+use hashbrown::HashSet;
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, AxiomAnnotations, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term};
@@ -103,7 +104,7 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         relation: PropertyRelation,
         operands: Vec<Term>,
     ) -> Result<Axiom, ReadError<R::Error, D::Error>> {
-        // bounded: operands come from one axiom and each is charged to the node budget.
+        // bounded: operands come from one axiom and each is charged to the budget.
         let (mut object, mut data) = (Vec::new(), Vec::new());
         for operand in operands {
             self.budget.node(1)?;
@@ -177,8 +178,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
                 );
             }
         };
-        // bounded: list cells and members are charged to the node budget.
-        let (mut tail, mut visited, mut operands) = (members, Vec::new(), Vec::new());
+        // bounded: list cells and members are charged to the budget.
+        let (mut tail, mut visited, mut operands) = (members, HashSet::new(), Vec::new());
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             operands.push(member);
         }

@@ -314,7 +314,7 @@ it differs per route:
   time. In memory at once: the sorts' governed buffers (the governor needs
   room for about four small sorts, 1 MiB each at the least), a 64 KiB
   write buffer, the identities one item's decode was served (at most
-  `Limits::max_triples` of 32 bytes), and one window of left-over rows of at
+  `Limits::axiom_bytes` of 32 bytes), and one window of left-over rows of at
   most `LeftoverBudget::window_bytes` (4 MiB by default). A budget too
   small for a single row, or a governor too small to admit the sorts, is a
   typed error (`TrackedReadError::WindowBudget`,
@@ -483,12 +483,28 @@ recovery is not promised. Graph-local blank identifiers can change on remapping.
 
 ## Resource and cancellation contract
 
-`Limits` bounds triples, generated/expanded nodes, depth, individual term UTF-8
-content, cumulative content bytes and graph queries. All caps must be nonzero.
-An axiom of the default depth, 64 levels, needs at most 1 MiB of stack in a build with
-optimisation and 2 MiB in one without; a test holds both.
-Forward borrowed inputs are checked before copying caller payloads. Reverse
-budgets include repeated reads/expansion, not just distinct output statements.
+`Limits` says how deep and how large **one axiom** may be. It never bounds the size of the
+document.
+
+| Limit | Reason | Default |
+|---|---|---|
+| `depth` | the stack | 64 levels: at most 1 MiB in a build with optimisation, 2 MiB in one without |
+| `axiom_bytes` | the memory for the axiom while it is read or written: its text, and a fixed size for each triple and node | 64 MiB, room for a list of about 40,000 classes |
+
+`Limits::within(budget)` gives one axiom all of a `MemoryBudget`. One document works on one
+axiom at a time, so a program that has several documents open gives each its share. Tests with a
+counting allocator hold the memory to `axiom_bytes`, and the stack to the sizes above.
+
+An axiom may contain the same blank node more than once, but not more than 1,024 times in all
+(`Limits::REPEATED_NODES`): a few hundred triples could otherwise stand for a billion
+expressions.
+
+There is no limit on the number of triples, nodes or queries. They cost memory, which is counted,
+and an axiom asks a fixed number of queries for each of its triples.
+
+An axiom beyond the limits fails with `MappingError::Limit`, which says which one and how large
+it is. It may be valid, so it is never left out.
+
 The annotations of other axioms about the same term do not count: a call may have
 to pass over them to find its own, and keeps none of them. How long that takes
 depends on the store. The in-memory index finds the annotations of an axiom by its
@@ -496,10 +512,8 @@ source and target. An index on disk, and a store that implements only `query`, r
 all annotations of the term for each of its axioms, so the time grows with the
 square of their number. A store can do better by implementing
 `RdfRead::annotations_of`.
-These are content/work caps, not allocator-capacity accounting. The bounded
-working set includes temporary rows and model values and is proportional to
-these caps; it never depends on total ontology size. Caller input models must
-also be constructed under suitable input-size/nesting limits.
+What the caller holds, such as the axiom that is written or an index in memory, is not part
+of `axiom_bytes`. A store may load one term of up to 64 KiB before the mapping refuses it.
 
 `CancellationToken` is caller-owned and checked in CPU loops and before/after
 backend/sink awaits. It does not wake a stalled backend operation: drop the

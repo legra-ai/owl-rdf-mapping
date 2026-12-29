@@ -290,7 +290,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
         if self.scan.is_none() {
             let graph = self.graph;
             let cursor = graph
-                .scan(self.limits.max_term_bytes)
+                .scan(self.limits.axiom_bytes.get())
                 .await
                 .map_err(ReadError::Access)?;
             self.scan = Some(cursor);
@@ -357,7 +357,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
                         predicate: Some(iri_ref(RDF, "type")),
                         object: Some(term_ref(OWL, "Ontology")),
                     },
-                    limits.max_term_bytes,
+                    limits.axiom_bytes.get(),
                 )
                 .await
                 .map_err(ReadError::Access)?;
@@ -374,7 +374,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
                     subject: Some(subject),
                     ..Pattern::default()
                 },
-                limits.max_term_bytes,
+                limits.axiom_bytes.get(),
             )
             .await
             .map_err(ReadError::Access)?;

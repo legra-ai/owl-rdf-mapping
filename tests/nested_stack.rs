@@ -1,7 +1,9 @@
 //! An axiom as deep as the default limit allows fits the stack of a normal
 //! thread, also without optimisation.
 mod support;
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
+use owl_rdf_mapping::{
+    CancellationToken, LimitReached, Limits, MappingError, ReadError, read_axiom,
+};
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, DataRange,
     ObjectPropertyExpression,
@@ -116,7 +118,7 @@ impl Nesting {
         let axiom = self.axiom(levels);
         let mapped = match map_axiom(&axiom, iri("urn:s"), &limits, &token) {
             Ok(mapped) => mapped,
-            Err(MappingError::Limit("depth")) => return false,
+            Err(MappingError::Limit(LimitReached::Depth(64))) => return false,
             Err(error) => panic!("{self:?} of {levels} levels: {error}"),
         };
         let mut rows = mapped.triples;
@@ -136,7 +138,7 @@ impl Nesting {
                 assert!(read == axiom, "{self:?} of {levels} levels differs");
                 true
             }
-            Err(ReadError::Mapping(MappingError::Limit("depth"))) => false,
+            Err(ReadError::Mapping(MappingError::Limit(LimitReached::Depth(64)))) => false,
             Err(error) => panic!("{self:?} of {levels} levels: {error}"),
         }
     }

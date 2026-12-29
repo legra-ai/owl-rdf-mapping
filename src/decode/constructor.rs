@@ -6,6 +6,7 @@ use crate::Row;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, iri, term};
 use crate::{MappingError, RdfRead, ReadError};
+use hashbrown::HashSet;
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, ClassExpression, EntityKind};
 use rdf_structural_model::{Subject, Term};
@@ -107,8 +108,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
     ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
         let mut tail = list.clone();
-        // bounded: each list cell and its member are charged to the node budget.
-        let mut visited = Vec::new();
+        // bounded: each list cell and its member are charged to the budget.
+        let mut visited = HashSet::new();
         let mut members = Vec::new();
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             self.budget.node(depth + 1)?;

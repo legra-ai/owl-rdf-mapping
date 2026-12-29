@@ -10,6 +10,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::EntityKind;
 use rdf_structural_model::{Subject, Term};
 
+use super::rows::DistinctRows;
 use crate::budget::Budget;
 use crate::consumption::Recording;
 use crate::encode::{OWL, iri_ref};
@@ -51,15 +52,15 @@ impl<'a, R: RdfRead> RowStream<'a, '_, R> {
 }
 
 impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
-    /// Open a lazy cursor; the query is charged to the budget.
+    /// Open a lazy cursor.
     pub(super) async fn stream<'p>(
         &mut self,
         pattern: Pattern<'p>,
     ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error, D::Error>> {
-        self.budget.query()?;
+        self.budget.check(0)?;
         let reader: &'a R = self.reader;
         let cursor = reader
-            .query(pattern, self.budget.limits.max_term_bytes)
+            .query(pattern, self.budget.largest_term())
             .await
             .map_err(ReadError::Access)?;
         self.budget.check(0)?;
@@ -67,16 +68,16 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
     }
 
     /// The descriptors that may annotate a triple of `source` with the
-    /// object `target`; the query is charged to the budget.
+    /// object `target`.
     pub(super) async fn annotations_of<'p>(
         &mut self,
         source: &'p Term,
         target: &Term,
     ) -> Result<RowStream<'a, 'p, R>, ReadError<R::Error, D::Error>> {
-        self.budget.query()?;
+        self.budget.check(0)?;
         let reader: &'a R = self.reader;
         let cursor = reader
-            .annotations_of(source, target, self.budget.limits.max_term_bytes)
+            .annotations_of(source, target, self.budget.largest_term())
             .await
             .map_err(ReadError::Access)?;
         self.budget.check(0)?;
@@ -93,15 +94,11 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
         pattern: Pattern<'_>,
     ) -> Result<Vec<Row<'a>>, ReadError<R::Error, D::Error>> {
         let mut stream = self.stream(pattern).await?;
-        // bounded: every retained row is charged to the per-call triple/byte budget.
-        let mut rows = Vec::new();
+        let mut rows = DistinctRows::default();
         while let Some(row) = stream.next(&mut self.budget).await? {
-            // RDF is a set: identical repeated triples are not distinct-value ambiguity.
-            if !rows.contains(&row) {
-                rows.push(row);
-            }
+            rows.insert(row);
         }
-        Ok(rows)
+        Ok(rows.into_vec())
     }
 
     /// Pull rows only until the first match; the cursor is dropped unread after it.
@@ -109,8 +106,11 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
         &mut self,
         pattern: Pattern<'_>,
     ) -> Result<bool, ReadError<R::Error, D::Error>> {
+        let before = self.budget.spent();
         let mut stream = self.stream(pattern).await?;
-        Ok(stream.next(&mut self.budget).await?.is_some())
+        let found = stream.next(&mut self.budget).await?.is_some();
+        self.budget.give_back_rows_to(before);
+        Ok(found)
     }
 
     /// Whether `entity` is declared as `kind`; see [`Self::declared_as`].
@@ -143,7 +143,7 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
         if found == wanted {
             return Ok(found);
         }
-        self.budget.query()?;
+        self.budget.check(0)?;
         let external = self
             .declarations
             .declared_kinds(entity)
@@ -173,6 +173,16 @@ impl<'a, R: RdfRead, D: DeclarationLookup> Decoder<'a, R, D> {
             }
         }
         Ok(found)
+    }
+
+    /// [`Self::outgoing`] of a node that the axiom contains, first noted as
+    /// such.
+    pub(super) async fn structure(
+        &mut self,
+        node: &Subject,
+    ) -> Result<Vec<Row<'a>>, ReadError<R::Error, D::Error>> {
+        self.budget.expand(node)?;
+        self.outgoing(node).await
     }
 
     /// The complete outgoing edge set of one structural node, minus the root

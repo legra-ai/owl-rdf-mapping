@@ -33,9 +33,6 @@ pub async fn emit_axiom<S: TripleSink>(
     sink: &mut S,
 ) -> Result<Triple, ReadError<S::Error>> {
     crate::preflight::validate(axiom, &scope, limits, cancellation)?;
-    if scope.as_str().len() > limits.max_term_bytes {
-        return Err(MappingError::Limit("term bytes").into());
-    }
     let mut encoder = Encoder {
         budget: Budget::new(limits, cancellation)?,
         scope,

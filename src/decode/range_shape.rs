@@ -5,6 +5,7 @@ use crate::bounded::ReadFuture;
 use crate::encode::name;
 use crate::encode::{OWL, RDF, RDFS};
 use crate::{MappingError, RdfRead, ReadError, Row};
+use hashbrown::HashSet;
 use owl_structural_model::{DataRange, FacetRestriction};
 use rdf_structural_model::{Subject, Term};
 
@@ -103,8 +104,9 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
     ) -> ReadFuture<'a, RangeShape, R::Error, D::Error> {
         Box::pin(async move {
-            let rows = self.outgoing(node).await?;
-            Ok(match Description::of(&rows)? {
+            let before = self.budget.spent();
+            let rows = self.structure(node).await?;
+            let shape = match Description::of(&rows)? {
                 Description::Owl1 => {
                     RangeShape::Complete(self.owl1_data_range(&rows, depth).await?)
                 }
@@ -123,7 +125,9 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
                 Description::Facets { base, list } => {
                     RangeShape::Complete(self.datatype_restriction(base, list, depth).await?)
                 }
-            })
+            };
+            self.budget.give_back_rows_to(before);
+            Ok(shape)
         })
     }
 
@@ -146,15 +150,15 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
     ) -> Result<DataRange, ReadError<R::Error, D::Error>> {
         let datatype = self.named_datatype(base, depth + 1).await?;
         let mut tail = list.clone();
-        // bounded: each list cell and its member are charged to the node budget.
-        let mut visited = Vec::new();
+        // bounded: each list cell and its member are charged to the budget.
+        let mut visited = HashSet::new();
         let mut restrictions = Vec::new();
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             self.budget.node(depth + 1)?;
             let Term::BlankNode(facet) = member else {
                 return Err(MappingError::Malformed("facet descriptor must be blank").into());
             };
-            let rows = self.outgoing(&Subject::BlankNode(facet)).await?;
+            let rows = self.structure(&Subject::BlankNode(facet)).await?;
             let [statement] = rows.as_slice() else {
                 return Err(
                     MappingError::Malformed("facet descriptor requires one statement").into(),

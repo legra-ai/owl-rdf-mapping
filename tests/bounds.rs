@@ -1,13 +1,14 @@
 //! Exact resource thresholds, backend failures, cancellation and pending cleanup.
 mod support;
 use owl_rdf_mapping::{
-    CancellationToken, Limits, MappingError, Pattern, RdfRead, ReadError, Row, TripleCursor,
-    TripleSink, emit_axiom, read_axiom,
+    CancellationToken, LimitReached, Limits, MappingError, Pattern, RdfRead, ReadError, Row,
+    TripleCursor, TripleSink, emit_axiom, read_axiom,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyExpression,
 };
 use rdf_structural_model::{Literal, Subject, Term, Triple};
+use std::num::NonZeroUsize;
 use std::{
     convert::Infallible,
     future::{Future, pending},
@@ -16,6 +17,9 @@ use std::{
 };
 use support::map_axiom;
 use support::*;
+/// Less than any axiom takes with a term of this many bytes.
+const AXIOM: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+
 fn axiom() -> Axiom {
     Axiom::sub_class_of(
         ClassExpression::named(iri("urn:A")),
@@ -37,14 +41,11 @@ fn graph() -> (Triple, Graph<'static>) {
     rows.push(declaration("urn:p", "ObjectProperty"));
     (result.root, Graph::new(rows))
 }
+/// `n` as the depth, or as the bytes of one axiom.
 fn set(limits: &mut Limits, which: usize, n: usize) {
     match which {
-        0 => limits.max_triples = n,
-        1 => limits.max_nodes = n,
-        2 => limits.max_depth = n,
-        3 => limits.max_term_bytes = n,
-        4 => limits.max_total_bytes = n,
-        _ => limits.max_queries = n,
+        0 => limits.depth = n,
+        _ => limits.axiom_bytes = n.try_into().unwrap(),
     }
 }
 fn limit<E>(result: Result<impl Sized, ReadError<E>>) -> bool {
@@ -54,7 +55,7 @@ fn limit<E>(result: Result<impl Sized, ReadError<E>>) -> bool {
 fn each_reverse_budget_accepts_exact_threshold_and_rejects_one_less() {
     let (root, g) = graph();
     let token = CancellationToken::default();
-    for which in 0..6 {
+    for which in 0..2 {
         let succeeds = |n| {
             let mut limits = Limits::default();
             set(&mut limits, which, n);
@@ -69,7 +70,7 @@ fn each_reverse_budget_accepts_exact_threshold_and_rejects_one_less() {
         let mut upper = 1;
         while succeeds(upper).is_err() {
             upper *= 2;
-            assert!(upper <= 65536, "unexpected failure budget{which}");
+            assert!(upper <= 1 << 20, "unexpected failure budget{which}");
         }
         let mut low = 0;
         while upper - low > 1 {
@@ -88,7 +89,7 @@ fn each_reverse_budget_accepts_exact_threshold_and_rejects_one_less() {
 fn forward_budget_boundaries_are_exact_and_fail_without_partial_output() {
     let a = axiom();
     let token = CancellationToken::default();
-    for which in 0..5 {
+    for which in 0..2 {
         let succeeds = |n| {
             let mut limits = Limits::default();
             set(&mut limits, which, n);
@@ -97,7 +98,7 @@ fn forward_budget_boundaries_are_exact_and_fail_without_partial_output() {
         let mut upper = 1;
         while succeeds(upper).is_err() {
             upper *= 2;
-            assert!(upper <= 65536);
+            assert!(upper <= 1 << 20);
         }
         let mut low = 0;
         while upper - low > 1 {
@@ -116,24 +117,24 @@ fn forward_budget_boundaries_are_exact_and_fail_without_partial_output() {
 fn oversized_borrowed_annotation_and_named_terms_refuse_before_mapping() {
     let token = CancellationToken::default();
     let limits = Limits {
-        max_term_bytes: 128,
+        axiom_bytes: AXIOM,
         ..Limits::default()
     };
     let a: Axiom = Axiom::sub_class_of(
-        ClassExpression::named(iri(&format!("urn:{}", "x".repeat(1024)))),
+        ClassExpression::named(iri(&format!("urn:{}", "x".repeat(AXIOM.get())))),
         ClassExpression::thing(),
     );
     assert_eq!(
         map_axiom(&a, iri("urn:s"), &limits, &token).unwrap_err(),
-        MappingError::Limit("term bytes")
+        MappingError::Limit(LimitReached::AxiomBytes(AXIOM))
     );
     let a = axiom().with_annotations(AxiomAnnotations::new(vec![Annotation::new(
         iri("urn:a"),
-        AnnotationValue::Literal(Literal::string("x".repeat(1024))),
+        AnnotationValue::Literal(Literal::string("x".repeat(AXIOM.get()))),
     )]));
     assert_eq!(
         map_axiom(&a, iri("urn:s"), &limits, &token).unwrap_err(),
-        MappingError::Limit("term bytes")
+        MappingError::Limit(LimitReached::AxiomBytes(AXIOM))
     );
 }
 struct CancellingSink<'a> {

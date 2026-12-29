@@ -3,7 +3,7 @@
 
 use futures_core::Stream;
 use iri_rfc3987::Iri;
-use owl_rdf_mapping::{MappedItems, MappingRefusals, RdfDocument};
+use owl_rdf_mapping::{Limits, MappedItems, MappingRefusals, RdfDocument};
 use owl_structural_model::{
     DeclarationContext, DeclarationFacts, DocumentBytes, DocumentSummary, DocumentSyntax,
     EntityKinds, FormatError, FormatInput, OntologyFormat, OntologyId, OpenedDocument,
@@ -16,13 +16,23 @@ use tokio::io::BufReader;
 #[derive(Debug, Clone, Default)]
 pub struct RdfXmlFormat {
     refusals: MappingRefusals,
+    limits: Limits,
 }
 
 impl RdfXmlFormat {
     /// What happens to a statement without a meaning in OWL 2; it is an error
     /// by default.
     pub fn with_refusals(refusals: MappingRefusals) -> Self {
-        Self { refusals }
+        Self {
+            refusals,
+            ..Self::default()
+        }
+    }
+
+    /// How deep and how large one axiom may be. A program that opens several
+    /// documents at once gives each its share of the memory.
+    pub fn with_limits(self, limits: Limits) -> Self {
+        Self { limits, ..self }
     }
 
     async fn triples<S: DocumentBytes + 'static>(
@@ -64,7 +74,7 @@ impl OntologyFormat for RdfXmlFormat {
         D: DeclarationContext + 'static,
     {
         let triples = Self::triples(&mut input).await?;
-        let document = RdfDocument::read(triples, input.location()).await?;
+        let document = RdfDocument::read_within(triples, input.location(), self.limits).await?;
         Ok(document.open(&self.refusals, declarations))
     }
 
@@ -76,7 +86,7 @@ impl OntologyFormat for RdfXmlFormat {
         mut input: FormatInput<'_, S>,
     ) -> Result<DocumentSummary<DeclarationFacts>, FormatError> {
         let triples = Self::triples(&mut input).await?;
-        let document = RdfDocument::read(triples, input.location()).await?;
+        let document = RdfDocument::read_within(triples, input.location(), self.limits).await?;
         Ok(document.into_summary())
     }
 
