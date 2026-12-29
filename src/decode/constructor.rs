@@ -1,4 +1,5 @@
 //! Boolean class constructors and enumerations (Mapping Tables 13, 15, 18).
+use super::class_shape::{Around, ClassShape, Join};
 use super::{Decoder, allowed, optional};
 use crate::DeclarationLookup;
 use crate::Row;
@@ -42,84 +43,82 @@ impl ClassConstructor {
             .into_iter()
             .find(|constructor| predicate == name(OWL, constructor.local()))
     }
-}
 
-impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
-    /// Table 13 (with Table 15): the class expression of a blank
-    /// `owl:Class` node, from its retained outgoing edges.
-    pub(super) async fn class_constructor(
-        &mut self,
-        rows: &[Row<'_>],
-        depth: usize,
-        path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
+    /// The one constructor that `rows` state, with its operand.
+    fn stated<'r>(rows: &'r [Row<'_>]) -> Result<(Self, &'r Term), MappingError> {
+        const ONE: MappingError = MappingError::Malformed("exactly one class constructor required");
         let mut permitted = vec![(RDF, "type")];
-        permitted.extend(ClassConstructor::ALL.map(|constructor| (OWL, constructor.local())));
+        permitted.extend(Self::ALL.map(|constructor| (OWL, constructor.local())));
         allowed(rows, &permitted)?;
         let mut found = None;
-        for constructor in ClassConstructor::ALL {
+        for constructor in Self::ALL {
             if let Some(operand) = optional(rows, OWL, constructor.local())?
                 && found.replace((constructor, operand)).is_some()
             {
-                return Err(
-                    MappingError::Malformed("exactly one class constructor required").into(),
-                );
+                return Err(ONE);
             }
         }
-        let Some((constructor, operand)) = found else {
-            return Err(MappingError::Malformed("exactly one class constructor required").into());
-        };
-        self.constructed(constructor, operand, depth, path).await
+        found.ok_or(ONE)
+    }
+}
+
+impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
+    /// Table 13 (with Table 15): what the blank `owl:Class` node of `rows`
+    /// states.
+    pub(super) async fn constructor_shape(
+        &mut self,
+        rows: &[Row<'_>],
+        depth: usize,
+    ) -> Result<ClassShape, ReadError<R::Error, D::Error>> {
+        let (constructor, operand) = ClassConstructor::stated(rows)?;
+        self.constructed(constructor, operand, depth).await
     }
 
-    /// The class expression `constructor` builds from `operand`. Per
-    /// Tables 15 and 18 (OWL 1 DL compatibility), an empty intersection is
-    /// `owl:Thing`, an empty union or enumeration `owl:Nothing`, and a
-    /// one-element intersection or union is its operand.
-    pub(super) async fn constructed(
+    /// What `constructor` builds from `operand`.
+    async fn constructed(
         &mut self,
         constructor: ClassConstructor,
         operand: &Term,
         depth: usize,
-        path: &mut Vec<Subject>,
-    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
-        match constructor {
-            ClassConstructor::Intersection | ClassConstructor::Union => {
-                let mut members = self.class_list(operand, depth + 1, path).await?;
-                let intersection = constructor == ClassConstructor::Intersection;
-                match members.len() {
-                    0 if intersection => Ok(ClassExpression::named(iri(OWL, "Thing"))),
-                    0 => Ok(ClassExpression::named(iri(OWL, "Nothing"))),
-                    1 => Ok(members.remove(0)),
-                    _ if intersection => {
-                        ClassExpression::object_intersection_of(members).map_err(|_| {
-                            MappingError::Malformed("duplicate intersection operands").into()
-                        })
-                    }
-                    _ => ClassExpression::object_union_of(members)
-                        .map_err(|_| MappingError::Malformed("duplicate union operands").into()),
-                }
-            }
-            ClassConstructor::Complement => Ok(ClassExpression::object_complement_of(
-                self.expression(operand.clone(), depth + 1, path).await?,
-            )),
+    ) -> Result<ClassShape, ReadError<R::Error, D::Error>> {
+        Ok(match constructor {
+            ClassConstructor::Intersection => ClassShape::Joined {
+                join: Join::Intersection,
+                list: operand.clone(),
+            },
+            ClassConstructor::Union => ClassShape::Joined {
+                join: Join::Union,
+                list: operand.clone(),
+            },
+            ClassConstructor::Complement => ClassShape::Around {
+                around: Around::Complement,
+                operand: operand.clone(),
+            },
             ClassConstructor::Enumeration => {
-                let mut tail = operand.clone();
-                // bounded: each list cell and its member are charged to the node budget.
-                let mut visited = Vec::new();
-                let mut members = Vec::new();
-                while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
-                    self.budget.node(depth + 1)?;
-                    members.push(crate::assertions::individual(&member)?);
-                }
-                if members.is_empty() {
-                    return Ok(ClassExpression::named(iri(OWL, "Nothing")));
-                }
-                ClassExpression::object_one_of(members).map_err(|_| {
-                    MappingError::Malformed("duplicate enumeration individuals").into()
-                })
+                ClassShape::Complete(self.class_enumeration(operand, depth).await?)
             }
+        })
+    }
+
+    /// The individuals of `owl:oneOf`. Per Table 18, none are `owl:Nothing`.
+    async fn class_enumeration(
+        &mut self,
+        list: &Term,
+        depth: usize,
+    ) -> Result<ClassExpression, ReadError<R::Error, D::Error>> {
+        let mut tail = list.clone();
+        // bounded: each list cell and its member are charged to the node budget.
+        let mut visited = Vec::new();
+        let mut members = Vec::new();
+        while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
+            self.budget.node(depth + 1)?;
+            members.push(crate::assertions::individual(&member)?);
         }
+        if members.is_empty() {
+            return Ok(ClassExpression::named(iri(OWL, "Nothing")));
+        }
+        ClassExpression::object_one_of(members)
+            .map_err(|_| MappingError::Malformed("duplicate enumeration individuals").into())
     }
 
     /// Table 18 (OWL 1 DL compatibility): a class constructor on a declared
@@ -141,9 +140,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         let named = self
             .expression(term(root.subject()), 1, &mut Vec::new())
             .await?;
-        let constructed = self
-            .constructed(constructor, root.object(), 1, &mut Vec::new())
-            .await?;
+        let shape = self.constructed(constructor, root.object(), 1).await?;
+        let constructed = self.class_of(shape, 1, &mut Vec::new()).await?;
         Axiom::equivalent_classes(vec![named, constructed]).map_err(|_| {
             MappingError::Malformed("class constructor equates a class with itself").into()
         })

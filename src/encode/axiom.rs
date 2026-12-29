@@ -53,14 +53,14 @@ impl<S: TripleSink> Encoder<'_, S> {
                 super_class,
                 ..
             } => {
-                let sub = Box::pin(self.expression(sub_class, 1)).await?;
-                let sup = Box::pin(self.expression(super_class, 1)).await?;
+                let sub = self.expression(sub_class, 1).await?;
+                let sup = self.expression(super_class, 1).await?;
                 Triple::new(subject(&sub)?, iri(RDFS, "subClassOf"), sup)
             }
             Axiom::DisjointClasses { classes, .. } => match classes.as_slice() {
                 [left, right] => {
-                    let left = Box::pin(self.expression(left, 1)).await?;
-                    let right = Box::pin(self.expression(right, 1)).await?;
+                    let left = self.expression(left, 1).await?;
+                    let right = self.expression(right, 1).await?;
                     Triple::new(subject(&left)?, iri(OWL, "disjointWith"), right)
                 }
                 operands => {
@@ -95,7 +95,7 @@ impl<S: TripleSink> Encoder<'_, S> {
                     "range"
                 };
                 let property = self.property(property, 1).await?;
-                let class = Box::pin(self.expression(class, 1)).await?;
+                let class = self.expression(class, 1).await?;
                 Triple::new(subject(&property)?, iri(RDFS, local), class)
             }
             Axiom::DataPropertyDomain {
@@ -103,21 +103,21 @@ impl<S: TripleSink> Encoder<'_, S> {
             } => Triple::new(
                 Subject::Iri(property.clone()),
                 iri(RDFS, "domain"),
-                Box::pin(self.expression(domain, 1)).await?,
+                self.expression(domain, 1).await?,
             ),
             Axiom::DatatypeDefinition {
                 datatype, range, ..
             } => Triple::new(
                 Subject::Iri(datatype.clone()),
                 iri(OWL, "equivalentClass"),
-                Box::pin(self.data_range(range, 1)).await?,
+                self.data_range(range, 1).await?,
             ),
             Axiom::DataPropertyRange {
                 property, range, ..
             } => Triple::new(
                 Subject::Iri(property.clone()),
                 iri(RDFS, "range"),
-                Box::pin(self.data_range(range, 1)).await?,
+                self.data_range(range, 1).await?,
             ),
             Axiom::AnnotationPropertyDomain {
                 property,
@@ -143,14 +143,14 @@ impl<S: TripleSink> Encoder<'_, S> {
             Axiom::HasKey {
                 class, properties, ..
             } => {
-                let class = Box::pin(self.expression(class, 1)).await?;
+                let class = self.expression(class, 1).await?;
                 let properties = self.key(properties).await?;
                 Triple::new(subject(&class)?, iri(OWL, "hasKey"), properties)
             }
             Axiom::ClassAssertion {
                 class, individual, ..
             } => {
-                let class = Box::pin(self.expression(class, 1)).await?;
+                let class = self.expression(class, 1).await?;
                 Triple::new(
                     crate::assertions::individual_subject(individual),
                     iri(RDF, "type"),

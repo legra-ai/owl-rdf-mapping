@@ -485,6 +485,8 @@ recovery is not promised. Graph-local blank identifiers can change on remapping.
 
 `Limits` bounds triples, generated/expanded nodes, depth, individual term UTF-8
 content, cumulative content bytes and graph queries. All caps must be nonzero.
+An axiom of the default depth, 64 levels, needs at most 1 MiB of stack in a build with
+optimisation and 2 MiB in one without; a test holds both.
 Forward borrowed inputs are checked before copying caller payloads. Reverse
 budgets include repeated reads/expansion, not just distinct output statements.
 The annotations of other axioms about the same term do not count: a call may have
