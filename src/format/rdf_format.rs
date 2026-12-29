@@ -66,13 +66,16 @@ impl<T: TripleFormat> RdfFormat<T> {
     /// The triples of `reader`, each read when it is asked for. The mapping
     /// takes them one by one, so this needs no slot between the two, as
     /// [`Pulled`](owl_structural_model::Pulled) has.
+    ///
+    /// Boxed once for each document: the future of a codec can be large, and
+    /// would otherwise be part of the caller's, on its stack.
     fn pulled<R: TripleReader>(
         reader: &mut R,
     ) -> impl Stream<Item = Result<Triple, FormatError>> + Send {
-        stream::try_unfold(reader, async |reader| {
+        Box::pin(stream::try_unfold(reader, async |reader| {
             let triple = reader.next_triple().await?;
             Ok(triple.map(|triple| (triple, reader)))
-        })
+        }))
     }
 
     /// The whole document, and what the codec left out of it.

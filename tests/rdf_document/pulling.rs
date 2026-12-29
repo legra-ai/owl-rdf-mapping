@@ -136,3 +136,58 @@ async fn an_error_ends_the_reading_and_keeps_its_position() {
     assert_eq!(error.position(), Some(DocumentPosition::START));
     assert_eq!(codec.asked(), 6);
 }
+
+/// A codec whose future is large.
+struct Wide;
+
+impl TripleFormat for Wide {
+    type Triples<S>
+        = Wide
+    where
+        S: DocumentBytes + 'static;
+
+    fn reads(&self, _: DocumentSyntax) -> bool {
+        true
+    }
+
+    async fn triples<S: DocumentBytes + 'static>(
+        &self,
+        _: &mut FormatInput<'_, S>,
+    ) -> Result<Self, FormatError> {
+        Ok(Self)
+    }
+}
+
+impl TripleReader for Wide {
+    async fn next_triple(&mut self) -> Result<Option<Triple>, FormatError> {
+        let kept = [0_u8; WIDE];
+        tokio::task::yield_now().await;
+        std::hint::black_box(&kept);
+        Ok(None)
+    }
+
+    fn passed_over(&self) -> PassedOver {
+        PassedOver::NOTHING
+    }
+}
+
+/// Far more than the futures of the mapping itself take.
+const WIDE: usize = 64 << 10;
+
+/// The future of a codec is not part of the caller's. The main thread of a
+/// Windows process has a stack of 1 MiB, and pages of HTML once took it all.
+#[tokio::test]
+async fn the_future_of_the_codec_is_on_the_heap() {
+    let location = shop();
+    let input = || FormatInput::new(held(""), &location, DocumentSyntax::Turtle);
+    let format = RdfFormat::new(Wide);
+    let term = iri(SHOP);
+    for bytes in [
+        size_of_val(&format.open(input(), NoDeclarations)),
+        size_of_val(&format.summarize(input())),
+        size_of_val(&format.name(input())),
+        size_of_val(&format.declared_kinds(input(), &term)),
+    ] {
+        assert!(bytes < WIDE, "{bytes}");
+    }
+}
