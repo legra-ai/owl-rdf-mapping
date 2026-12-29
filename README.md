@@ -443,6 +443,7 @@ of statements that have it.
 | It only describes individuals | Refused: it may as well be an object or data property |
 | It is also used in the logic | Refused: it is probably a forgotten object or data property |
 | A class or datatype has no declaration | Refused |
+| It is only on annotations of axioms (nodes of type `owl:Axiom` or `owl:Annotation`) | Refused. None of the 528 files of FIBO and the LCC ontologies has such a node |
 
 A document does not know what the documents that import *it* declare, so it can read a
 property as an annotation property that its importer declares otherwise.
