@@ -206,7 +206,9 @@ async fn chunked_xml_preserves_partial_progress_on_a_late_error() {
     let (_, result) = tokio::join!(writer, ingestion);
     assert!(matches!(
         result,
-        Err(Ingestion::Codec(owl_xml_codec::Error::Unsupported(_)))
+        Err(Ingestion::Codec(
+            owl_xml_codec::Error::UnsupportedElement { .. }
+        ))
     ));
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].subject(), &Subject::Iri(iri("urn:first")));
