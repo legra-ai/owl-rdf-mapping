@@ -87,6 +87,10 @@ pub trait QuadIndex: Sync {
     /// triple with the object `target`. More may be given, never fewer; a
     /// descriptor without exactly one `owl:annotatedTarget` always belongs to
     /// them. The default is every backlink of `source`.
+    ///
+    /// An index with the default, as [`SealedQuadIndex`](super::SealedQuadIndex)
+    /// on disk is now, reads all of them for each annotation that is itself
+    /// annotated. A term with many such annotations is slow there.
     fn annotations_of(
         &self,
         graph: &GraphName,

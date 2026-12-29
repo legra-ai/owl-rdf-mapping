@@ -2,7 +2,7 @@
 
 mod rdf_xml;
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -11,7 +11,7 @@ use std::sync::{
 use futures_util::{Stream, StreamExt, stream};
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    Limits, MappingRefusals, RdfDocument, RefusalKind, RefusalObserver, RefusalTally,
+    Limits, MappingRefusals, RdfDocument, RdfFormat, RefusalKind, RefusalObserver, RefusalTally,
     RefusedStatement,
 };
 use owl_structural_model::{
@@ -20,7 +20,7 @@ use owl_structural_model::{
     NoDeclarations, OntologyFormat, OntologyId,
 };
 use rdf_structural_model::{Literal, Subject, Term, Triple};
-use rdf_xml::RdfXmlFormat;
+use rdf_xml::{RdfXmlTriples, WithNamedGraphs};
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
@@ -82,7 +82,8 @@ async fn items<D: DeclarationContext + 'static>(
 ) -> Vec<Result<DocumentItem, FormatError>> {
     let location = shop();
     let input = FormatInput::new(held(DOCUMENT), &location, DocumentSyntax::RdfXml);
-    let opened = RdfXmlFormat::with_refusals(refusals)
+    let opened = RdfFormat::new(RdfXmlTriples)
+        .with_refusals(refusals)
         .open(input, imports)
         .await
         .unwrap();
@@ -143,7 +144,7 @@ async fn an_import_declares_the_property_of_a_restriction() {
 
 #[tokio::test]
 async fn the_header_the_summary_and_the_name_agree() {
-    let (location, format) = (shop(), RdfXmlFormat::default());
+    let (location, format) = (shop(), RdfFormat::new(RdfXmlTriples));
     let input = || FormatInput::new(held(DOCUMENT), &location, DocumentSyntax::RdfXml);
     let id = OntologyId::versioned(iri(SHOP), iri("https://example.com/shop/1"));
 
@@ -248,7 +249,9 @@ async fn an_error_of_the_codec_keeps_its_position() {
     let location = shop();
     let broken = DOCUMENT.replace("</owl:Ontology>", "</owl:Class>");
     let input = FormatInput::new(held(&broken), &location, DocumentSyntax::RdfXml);
-    let opened = RdfXmlFormat::default().open(input, NoDeclarations).await;
+    let opened = RdfFormat::new(RdfXmlTriples)
+        .open(input, NoDeclarations)
+        .await;
     let Err(error) = opened else {
         panic!("a tag that does not match was read");
     };
@@ -270,7 +273,9 @@ async fn ends_at_the_limit(refusals: MappingRefusals) {
     );
     let location = shop();
     let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
-    let format = RdfXmlFormat::with_refusals(refusals).with_limits(SMALL);
+    let format = RdfFormat::new(RdfXmlTriples)
+        .with_refusals(refusals)
+        .with_limits(SMALL);
     let opened = format.open(input, NoDeclarations).await.unwrap();
     let items = opened.into_parts().1.collect::<Vec<_>>().await;
     let error = items.last().unwrap().as_ref().unwrap_err();
@@ -310,7 +315,7 @@ async fn a_header_beyond_the_limits_is_an_error_of_that_kind() {
     let location = shop();
     let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
     // A summary makes no axiom, so nothing after the header could report it.
-    let summary = RdfXmlFormat::default()
+    let summary = RdfFormat::new(RdfXmlTriples)
         .with_limits(SMALL)
         .summarize(input)
         .await;
@@ -336,4 +341,27 @@ async fn an_import_without_an_iri_is_an_error() {
 async fn a_document_is_read_on_another_task() {
     let read = tokio::spawn(items(MappingRefusals::Fail, sales()));
     assert_eq!(read.await.unwrap().len(), 4);
+}
+
+/// What the codec left out is in the opened document and in its summary, and in
+/// the message when the document has no ontology.
+#[tokio::test]
+async fn statements_of_named_graphs_are_never_left_out_silently() {
+    let format = RdfFormat::new(WithNamedGraphs(NonZeroU64::new(3).unwrap()));
+    let location = shop();
+    let input = |text: &str| FormatInput::new(held(text), &location, DocumentSyntax::RdfXml);
+
+    let opened = format.open(input(DOCUMENT), sales()).await.unwrap();
+    assert_eq!(opened.passed_over().named_graph_statements, 3);
+    let summary = format.summarize(input(DOCUMENT)).await.unwrap();
+    assert_eq!(summary.passed_over().named_graph_statements, 3);
+
+    let empty = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>"#;
+    let error = format.summarize(input(empty)).await.unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Header);
+    assert_eq!(
+        error.to_string(),
+        "the document must type one node owl:Ontology; \
+         3 statements in named graphs were not read"
+    );
 }

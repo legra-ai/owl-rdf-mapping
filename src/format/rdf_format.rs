@@ -1,0 +1,122 @@
+//! An ontology format of an RDF codec.
+
+use iri_rfc3987::Iri;
+use owl_structural_model::{
+    DeclarationContext, DeclarationFacts, DocumentBytes, DocumentSummary, DocumentSyntax,
+    EntityKinds, FormatError, FormatErrorKind, FormatInput, OntologyFormat, OntologyId,
+    OpenedDocument, PassedOver, Pulled, TripleFormat, TripleReader,
+};
+
+use super::{MappedItems, MappingRefusals, RdfDocument};
+use crate::Limits;
+
+/// Reads ontologies in the RDF syntaxes that the codec `T` reads.
+///
+/// `T` gives the triples of the default graph; the mapping makes axioms of
+/// them, as [`RdfDocument`] says. What `T` leaves out, such as the statements
+/// of named graphs, is in the opened document and in its summary, and in the
+/// message when the document has no usable ontology header.
+#[derive(Debug, Clone, Default)]
+pub struct RdfFormat<T> {
+    codec: T,
+    refusals: MappingRefusals,
+    limits: Limits,
+}
+
+impl<T> RdfFormat<T> {
+    /// A statement without a meaning in OWL 2 is an error, and the limits are
+    /// the default ones.
+    #[must_use]
+    pub fn new(codec: T) -> Self {
+        Self {
+            codec,
+            refusals: MappingRefusals::default(),
+            limits: Limits::default(),
+        }
+    }
+
+    /// What happens to a statement without a meaning in OWL 2.
+    #[must_use]
+    pub fn with_refusals(self, refusals: MappingRefusals) -> Self {
+        Self { refusals, ..self }
+    }
+
+    /// How deep and how large one axiom may be. A program that opens several
+    /// documents at once gives each its share of the memory.
+    #[must_use]
+    pub fn with_limits(self, limits: Limits) -> Self {
+        Self { limits, ..self }
+    }
+}
+
+impl<T: TripleFormat> RdfFormat<T> {
+    /// The whole document, and what the codec left out of it.
+    async fn read<S: DocumentBytes + 'static>(
+        &self,
+        input: &mut FormatInput<'_, S>,
+    ) -> Result<(RdfDocument, PassedOver), FormatError> {
+        let mut reader = self.codec.triples(input).await?;
+        let triples = Pulled::triples(&mut reader);
+        let document = RdfDocument::read_within(triples, input.location(), self.limits).await;
+        let passed_over = reader.passed_over();
+        match document {
+            Ok(document) => Ok((document, passed_over)),
+            // The ontology may be in what was left out.
+            Err(error) if error.kind() == FormatErrorKind::Header => {
+                Err(error.passing_over(passed_over))
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<T: TripleFormat> OntologyFormat for RdfFormat<T> {
+    type Items<S, D>
+        = MappedItems
+    where
+        S: DocumentBytes + 'static,
+        D: DeclarationContext + 'static;
+
+    fn reads(&self, syntax: DocumentSyntax) -> bool {
+        self.codec.reads(syntax)
+    }
+
+    async fn open<S, D>(
+        &self,
+        mut input: FormatInput<'_, S>,
+        declarations: D,
+    ) -> Result<OpenedDocument<MappedItems>, FormatError>
+    where
+        S: DocumentBytes + 'static,
+        D: DeclarationContext + 'static,
+    {
+        let (document, passed_over) = self.read(&mut input).await?;
+        let opened = document.open(&self.refusals, declarations);
+        Ok(opened.with_passed_over(passed_over))
+    }
+
+    async fn summarize<S: DocumentBytes + 'static>(
+        &self,
+        mut input: FormatInput<'_, S>,
+    ) -> Result<DocumentSummary<DeclarationFacts>, FormatError> {
+        let (document, passed_over) = self.read(&mut input).await?;
+        Ok(document.into_summary().with_passed_over(passed_over))
+    }
+
+    async fn name<S: DocumentBytes + 'static>(
+        &self,
+        mut input: FormatInput<'_, S>,
+    ) -> Result<Option<OntologyId>, FormatError> {
+        let mut reader = self.codec.triples(&mut input).await?;
+        RdfDocument::name(Pulled::triples(&mut reader)).await
+    }
+
+    async fn declared_kinds<S: DocumentBytes + 'static>(
+        &self,
+        mut input: FormatInput<'_, S>,
+        term: &Iri<String>,
+    ) -> Result<EntityKinds, FormatError> {
+        let mut reader = self.codec.triples(&mut input).await?;
+        RdfDocument::declared_kinds(Pulled::triples(&mut reader), term).await
+    }
+}
