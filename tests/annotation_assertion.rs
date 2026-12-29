@@ -1,12 +1,18 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
+use owl_rdf_mapping::{
+    CancellationToken, LimitReached, Limits, MappingError, ReadError, read_axiom,
+};
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations,
 };
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use std::num::NonZeroUsize;
 use support::map_axiom;
 use support::*;
+
+/// Less than any axiom takes with a term of this many bytes.
+const AXIOM: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 #[test]
 fn maps_standalone_annotations_with_connected_nested_annotations() {
@@ -70,11 +76,13 @@ fn maps_standalone_annotations_with_connected_nested_annotations() {
             read(
                 rows.clone(),
                 &Limits {
-                    max_nodes: 2,
-                    ..limits.clone()
+                    axiom_bytes: AXIOM,
+                    ..limits
                 }
             ),
-            Err(ReadError::Mapping(MappingError::Limit("nodes")))
+            Err(ReadError::Mapping(MappingError::Limit(
+                LimitReached::AxiomBytes(AXIOM)
+            )))
         ));
         rows.push(declaration("urn:annotation", "DatatypeProperty"));
         assert!(matches!(
@@ -89,7 +97,7 @@ fn refuses_structural_predicates_and_oversized_scoped_blanks() {
     let limits = Limits::default();
     let cancel = CancellationToken::default();
     let subject = AnnotationSubject::AnonymousIndividual(
-        BlankNodeId::try_new(iri("urn:document"), "x".repeat(80)).unwrap(),
+        BlankNodeId::try_new(iri("urn:document"), "x".repeat(AXIOM.get())).unwrap(),
     );
     for predicate in [
         "http://www.w3.org/2000/01/rdf-schema#domain",
@@ -117,11 +125,11 @@ fn refuses_structural_predicates_and_oversized_scoped_blanks() {
             &axiom,
             iri("urn:fresh"),
             &Limits {
-                max_term_bytes: 85,
+                axiom_bytes: AXIOM,
                 ..limits
             },
             &cancel
         ),
-        Err(MappingError::Limit("term bytes"))
+        Err(MappingError::Limit(LimitReached::AxiomBytes(AXIOM)))
     ));
 }

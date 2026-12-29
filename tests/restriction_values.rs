@@ -3,14 +3,18 @@
 mod support;
 
 use owl_rdf_mapping::{
-    CancellationToken, ExpectedProperty, Limits, MappingError, ReadError, read_axiom,
+    CancellationToken, ExpectedProperty, LimitReached, Limits, MappingError, ReadError, read_axiom,
 };
 use owl_structural_model::{Axiom, ClassExpression, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use std::num::NonZeroUsize;
 use support::map_axiom;
 use support::*;
 
 const BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+
+/// Less than any axiom takes with a term of this many bytes.
+const AXIOM: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 fn sub_class(super_class: ClassExpression) -> Axiom {
     Axiom::sub_class_of(ClassExpression::named(iri("urn:SubjectClass")), super_class)
@@ -146,10 +150,10 @@ fn refuses_malformed_self_values_multiple_operators_and_data_property_typing() {
 fn bounds_individual_terms_and_rejects_literal_object_has_value() {
     let axiom = sub_class(ClassExpression::object_has_value(
         named_property(),
-        Individual::named(iri(&format!("urn:{}", "a".repeat(512)))),
+        Individual::named(iri(&format!("urn:{}", "a".repeat(AXIOM.get())))),
     ));
     let limits = Limits {
-        max_term_bytes: 128,
+        axiom_bytes: AXIOM,
         ..Limits::default()
     };
     assert!(matches!(
@@ -159,7 +163,7 @@ fn bounds_individual_terms_and_rejects_literal_object_has_value() {
             &limits,
             &CancellationToken::default()
         ),
-        Err(MappingError::Limit("term bytes"))
+        Err(MappingError::Limit(LimitReached::AxiomBytes(AXIOM)))
     ));
 
     let (root, graph) = fixture(

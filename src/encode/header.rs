@@ -120,9 +120,7 @@ impl OntologyHeader {
         cancellation: &CancellationToken,
         sink: &mut S,
     ) -> Result<(), HeaderError<H::Error, S::Error>> {
-        if scope.as_str().len() > limits.max_term_bytes {
-            return Err(MappingError::Limit("term bytes").into());
-        }
+        Budget::new(limits, cancellation)?.text(scope.as_str().len())?;
         let mut emission = HeaderEmission {
             header: self,
             scope,

@@ -70,7 +70,7 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
             return Ok(false);
         }
         let value = term(node);
-        // bounded: the nodes of one structure, charged to the node budget.
+        // bounded: the nodes of one structure, charged to the budget.
         let mut path = Vec::new();
         match structure {
             StandaloneStructure::ClassExpression => {

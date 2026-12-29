@@ -2,6 +2,7 @@
 
 mod rdf_xml;
 
+use std::num::NonZeroUsize;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -10,7 +11,8 @@ use std::sync::{
 use futures_util::{Stream, StreamExt, stream};
 use iri_rfc3987::Iri;
 use owl_rdf_mapping::{
-    MappingRefusals, RdfDocument, RefusalKind, RefusalObserver, RefusalTally, RefusedStatement,
+    Limits, MappingRefusals, RdfDocument, RefusalKind, RefusalObserver, RefusalTally,
+    RefusedStatement,
 };
 use owl_structural_model::{
     AxiomKind, DeclarationContext, DeclarationFacts, DocumentItem, DocumentLocation,
@@ -45,6 +47,12 @@ const DOCUMENT: &str = r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-
   </owl:Class>
 </rdf:RDF>
 "##;
+
+/// Room for a small axiom.
+const SMALL: Limits = Limits {
+    depth: 8,
+    axiom_bytes: NonZeroUsize::new(256 << 10).unwrap(),
+};
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
@@ -252,7 +260,7 @@ async fn an_error_of_the_codec_keeps_its_position() {
 /// Reads an axiom that is valid but too large, and expects the stream to end
 /// with an error that says so.
 async fn ends_at_the_limit(refusals: MappingRefusals) {
-    // One union with more members than an axiom may have nodes.
+    // One union with more members than there is memory for.
     let member = |index: usize| format!("<owl:Class rdf:about=\"https://example.com/C{index}\"/>");
     let members: String = (0..2000).map(member).collect();
     let document = format!(
@@ -262,7 +270,7 @@ async fn ends_at_the_limit(refusals: MappingRefusals) {
     );
     let location = shop();
     let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
-    let format = RdfXmlFormat::with_refusals(refusals);
+    let format = RdfXmlFormat::with_refusals(refusals).with_limits(SMALL);
     let opened = format.open(input, NoDeclarations).await.unwrap();
     let items = opened.into_parts().1.collect::<Vec<_>>().await;
     let error = items.last().unwrap().as_ref().unwrap_err();
@@ -302,7 +310,10 @@ async fn a_header_beyond_the_limits_is_an_error_of_that_kind() {
     let location = shop();
     let input = FormatInput::new(held(&document), &location, DocumentSyntax::RdfXml);
     // A summary makes no axiom, so nothing after the header could report it.
-    let summary = RdfXmlFormat::default().summarize(input).await;
+    let summary = RdfXmlFormat::default()
+        .with_limits(SMALL)
+        .summarize(input)
+        .await;
     let error = summary.map(|_| ()).unwrap_err();
     assert_eq!(error.kind(), FormatErrorKind::Limit, "{error}");
 }

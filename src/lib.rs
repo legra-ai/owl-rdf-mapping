@@ -192,6 +192,8 @@ fn vocabulary(value: &'static str) -> Iri<String> {
 
 mod bounded;
 mod budget;
+mod limits;
+pub use limits::{LimitReached, Limits};
 pub mod cache;
 mod consumption;
 pub use consumption::{Complete, ConsumptionRead, Coverage, LeftoversUnchecked};
@@ -202,8 +204,8 @@ mod encode;
 pub mod index;
 pub mod vocabulary;
 pub use bounded::{
-    CancellationToken, ExpectedProperty, Limits, MappingError, OwnedPattern, Pattern, RdfRead,
-    ReadError, TripleCursor, TripleSink,
+    CancellationToken, ExpectedProperty, MappingError, OwnedPattern, Pattern, RdfRead, ReadError,
+    TripleCursor, TripleSink,
 };
 pub use decode::read_axiom;
 pub use encode::{

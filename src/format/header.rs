@@ -24,11 +24,14 @@ impl MappedHeader {
     /// The header of the document indexed in `index`, stopping at the
     /// first entry that is not a triple of the ontology node. An axiom of
     /// that node itself does not end the header: imports may follow it.
-    pub(super) async fn read(index: &MemoryQuadIndex) -> Result<OntologyHeader, FormatError> {
+    pub(super) async fn read(
+        index: &MemoryQuadIndex,
+        limits: &Limits,
+    ) -> Result<OntologyHeader, FormatError> {
         let graph = IndexedGraph::new(index, GraphName::Default);
-        let (limits, cancellation) = (Limits::default(), CancellationToken::default());
+        let cancellation = CancellationToken::default();
         let mut reader =
-            GraphDocumentReader::new(&graph, &DocumentDeclarations, &limits, &cancellation);
+            GraphDocumentReader::new(&graph, &DocumentDeclarations, limits, &cancellation);
         let mut id: Option<(OntologyId, Subject)> = None;
         // bounded: the direct imports of one document.
         let mut imports = Vec::new();

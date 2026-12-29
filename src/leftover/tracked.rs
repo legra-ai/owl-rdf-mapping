@@ -25,7 +25,7 @@ use crate::{CancellationToken, Complete, ConsumptionRead, Pattern, RdfRead, Row}
 /// `sort_governor::SorterHandle` of the [`LeftoverSpill`], held within its
 /// byte ceiling and spilled to its scratch directory past it. Beside them
 /// the graph holds the identities one item's decode was served (at most
-/// [`crate::Limits::max_triples`] of 32 bytes each), a 64 KiB write buffer
+/// [`crate::Limits::axiom_bytes`] of 32 bytes each), a 64 KiB write buffer
 /// of the log, and one window of left-over rows of at most
 /// [`LeftoverBudget::window_bytes`].
 ///

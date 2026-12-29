@@ -297,13 +297,13 @@ fn source_failure_is_typed() {
 fn per_item_budget_lets_an_endless_header_run_until_cancelled() {
     let header = OntologyHeader::try_new(&OntologyId::named(iri("urn:ontology")), None).unwrap();
     let limits = Limits {
-        max_triples: 1,
+        axiom_bytes: (16 << 10).try_into().unwrap(),
         ..Limits::default()
     };
     let cancel = CancellationToken::default();
     let mut sink = Cancelling {
         token: &cancel,
-        left: 50,
+        left: 500,
     };
     let error = run(header.emit(
         &mut Endless(0),

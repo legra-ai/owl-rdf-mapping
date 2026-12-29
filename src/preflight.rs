@@ -1,6 +1,7 @@
 //! Borrowed validation before any caller-owned payload is copied.
 use crate::budget::Budget;
 use crate::{CancellationToken, Limits, MappingError};
+use hashbrown::HashMap;
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, DataRange, Individual,
@@ -11,22 +12,10 @@ mod relations;
 
 struct Input<'a> {
     budget: Budget<'a>,
-    bytes: usize,
 }
 impl Input<'_> {
     fn text(&mut self, value: &str) -> Result<(), MappingError> {
-        self.budget.check(0)?;
-        if value.len() > self.budget.limits.max_term_bytes {
-            return Err(MappingError::Limit("term bytes"));
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(value.len())
-            .ok_or(MappingError::Limit("input bytes"))?;
-        if self.bytes > self.budget.limits.max_total_bytes {
-            return Err(MappingError::Limit("input bytes"));
-        }
-        Ok(())
+        self.budget.text(value.len())
     }
     fn iri(&mut self, value: &Iri<String>) -> Result<(), MappingError> {
         self.text(value.as_str())
@@ -175,9 +164,6 @@ impl Input<'_> {
     }
     fn literal(&mut self, value: &Literal) -> Result<(), MappingError> {
         check_literal(value)?;
-        if crate::bounded::literal_bytes(value)? > self.budget.limits.max_term_bytes {
-            return Err(MappingError::Limit("term bytes"));
-        }
         self.text(value.lexical())?;
         self.iri(value.metadata().datatype())?;
         match value.metadata().facets() {
@@ -194,9 +180,6 @@ impl Input<'_> {
         self.annotation_list(a.annotations().as_slice(), depth + 1)
     }
     fn blank(&mut self, value: &BlankNodeId) -> Result<(), MappingError> {
-        if crate::bounded::blank_bytes(value)? > self.budget.limits.max_term_bytes {
-            return Err(MappingError::Limit("term bytes"));
-        }
         self.iri(value.scope())?;
         self.text(value.label())
     }
@@ -215,19 +198,18 @@ impl Input<'_> {
         for annotation in annotations {
             self.annotation(annotation, depth)?;
         }
-        // bounded: inputs were validated above; at most max_nodes siblings,
-        // each containing at most the same per-call node/byte budget.
-        for (index, a) in annotations.iter().enumerate() {
-            for b in &annotations[..index] {
-                self.budget.check(depth)?;
-                if a.property() == b.property()
-                    && a.value() == b.value()
-                    && a.annotations() != b.annotations()
-                {
-                    return Err(MappingError::Unsupported(
-                        "sibling annotation identity collision in RDF projection",
-                    ));
-                }
+        if annotations.len() < 2 {
+            return Ok(());
+        }
+        // bounded: one entry for each sibling, charged with it above.
+        let mut nested = HashMap::with_capacity(annotations.len());
+        for annotation in annotations {
+            let told = (annotation.property(), annotation.value());
+            let first = nested.entry(told).or_insert(annotation.annotations());
+            if *first != annotation.annotations() {
+                return Err(MappingError::Unsupported(
+                    "sibling annotation identity collision in RDF projection",
+                ));
             }
         }
         Ok(())
@@ -241,7 +223,6 @@ pub(crate) fn validate(
 ) -> Result<(), MappingError> {
     let mut input = Input {
         budget: Budget::new(limits, cancel)?,
-        bytes: 0,
     };
     input.iri(scope)?;
     match axiom {
@@ -481,7 +462,6 @@ pub(crate) fn validate_annotation(
 ) -> Result<(), MappingError> {
     let mut input = Input {
         budget: Budget::new(limits, cancel)?,
-        bytes: 0,
     };
     input.iri(scope)?;
     input.annotation(annotation, 1)
@@ -502,7 +482,8 @@ pub(crate) fn check_literal(value: &Literal) -> Result<(), MappingError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owl_structural_model::{AnnotationValue, AxiomAnnotations};
+    use crate::LimitReached;
+    use owl_structural_model::{AnnotationValue, AxiomAnnotations, MemoryBudget};
     use rdf_structural_model::BlankNodeId;
     fn iri(s: &str) -> Iri<String> {
         Iri::parse_owned(s.to_owned()).unwrap()
@@ -517,62 +498,26 @@ mod tests {
             value,
         )]))
     }
+    /// The text of a term counts before any of it is copied: a value that is
+    /// as large as the whole axiom may be is refused, whatever its parts are.
     #[test]
-    fn composite_blank_size_is_checked_in_borrowed_preflight() {
-        let scope = format!("urn:{}", "s".repeat(46));
-        let label = "l".repeat(20);
-        let a = axiom(AnnotationValue::AnonymousIndividual(
-            BlankNodeId::try_new(iri(&scope), label).unwrap(),
-        ));
-        let limits = Limits {
-            max_term_bytes: 64,
-            ..Limits::default()
-        };
-        assert_eq!(
-            validate(&a, &iri("urn:s"), &limits, &CancellationToken::default()),
-            Err(MappingError::Limit("term bytes"))
-        );
-    }
-    #[test]
-    fn composite_literal_size_is_checked_in_borrowed_preflight() {
-        let a = axiom(AnnotationValue::Literal(Literal::string("x".repeat(36))));
-        let limits = Limits {
-            max_term_bytes: 64,
-            ..Limits::default()
-        };
-        assert_eq!(
-            validate(&a, &iri("urn:s"), &limits, &CancellationToken::default()),
-            Err(MappingError::Limit("term bytes"))
-        );
-    }
-    #[test]
-    fn composite_preflight_exact_size_boundary_accepts_both_literal_and_blank() {
-        let literal = Literal::string("x".repeat(36));
-        let literal_size = crate::bounded::literal_bytes(&literal).unwrap();
-        let blank = BlankNodeId::try_new(
-            iri("urn:abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"),
-            "label".to_owned(),
-        )
-        .unwrap();
-        let blank_size = crate::bounded::blank_bytes(&blank).unwrap();
-        for (value, size) in [
-            (AnnotationValue::Literal(literal), literal_size),
-            (AnnotationValue::AnonymousIndividual(blank), blank_size),
+    fn the_whole_text_of_a_term_is_checked_before_it_is_copied() {
+        let scope = format!("urn:{}", "s".repeat(4000));
+        let blank = BlankNodeId::try_new(iri(&scope), "l".repeat(4000)).unwrap();
+        for value in [
+            AnnotationValue::AnonymousIndividual(blank),
+            AnnotationValue::Literal(Literal::string("x".repeat(8000))),
         ] {
             let a = axiom(value);
-            let limits = Limits {
-                max_term_bytes: size,
-                ..Limits::default()
+            let fits = |bytes| {
+                let limits = Limits::within(MemoryBudget::bytes(bytes));
+                validate(&a, &iri("urn:s"), &limits, &CancellationToken::default())
             };
-            assert!(validate(&a, &iri("urn:s"), &limits, &CancellationToken::default()).is_ok());
-            let limits = Limits {
-                max_term_bytes: size - 1,
-                ..Limits::default()
-            };
-            assert_eq!(
-                validate(&a, &iri("urn:s"), &limits, &CancellationToken::default()),
-                Err(MappingError::Limit("term bytes"))
-            );
+            assert_eq!(fits(64 << 10), Ok(()));
+            assert!(matches!(
+                fits(14 << 10),
+                Err(MappingError::Limit(LimitReached::AxiomBytes(_)))
+            ));
         }
     }
 }

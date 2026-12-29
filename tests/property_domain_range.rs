@@ -1,10 +1,14 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError};
+use owl_rdf_mapping::{CancellationToken, LimitReached, Limits, MappingError};
 use owl_structural_model::{Axiom, AxiomAnnotations, ClassExpression, ObjectPropertyExpression};
 use rdf_structural_model::{Subject, Term};
+use std::num::NonZeroUsize;
 use support::map_axiom;
 use support::{RDFS, iri, triple};
+
+/// Less than any axiom takes with a term of this many bytes.
+const AXIOM: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 fn axiom(domain: bool, property: ObjectPropertyExpression, class: ClassExpression) -> Axiom {
     let annotations = AxiomAnnotations::empty();
@@ -53,11 +57,11 @@ fn maps_named_property_domains_and_ranges_to_the_rdfs_schema_predicates() {
 fn observes_the_input_byte_budget_for_named_domain_and_range_operands() {
     let axiom = axiom(
         true,
-        ObjectPropertyExpression::named(iri(&format!("urn:{}", "p".repeat(128)))),
+        ObjectPropertyExpression::named(iri(&format!("urn:{}", "p".repeat(AXIOM.get())))),
         ClassExpression::named(iri("urn:class")),
     );
     let limits = Limits {
-        max_term_bytes: 64,
+        axiom_bytes: AXIOM,
         ..Default::default()
     };
     assert!(matches!(
@@ -67,7 +71,7 @@ fn observes_the_input_byte_budget_for_named_domain_and_range_operands() {
             &limits,
             &CancellationToken::default(),
         ),
-        Err(MappingError::Limit("term bytes"))
+        Err(MappingError::Limit(LimitReached::AxiomBytes(AXIOM)))
     ));
 }
 

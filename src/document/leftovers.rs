@@ -79,7 +79,7 @@ impl<'a, R: ConsumptionRead + 'a, D: DeclarationLookup> DocumentReader<'a, R, D>
     async fn unconsumed(&mut self) -> Result<R::Cursor<'a>, ReadError<R::Error, D::Error>> {
         let graph: &'a R = self.graph;
         let opened = graph
-            .unconsumed(self.limits.max_term_bytes, self.cancellation)
+            .unconsumed(self.limits.axiom_bytes.get(), self.cancellation)
             .await;
         Self::accessed(self.cancellation, opened)
     }

@@ -1,4 +1,5 @@
 //! Streaming encoder state: every triple goes to the sink as soon as it is formed.
+use hashbrown::HashSet;
 use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, ClassExpression, Individual, ObjectPropertyExpression};
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
@@ -16,30 +17,42 @@ pub(super) struct Encoder<'a, S> {
     pub(super) next: usize,
     pub(super) sink: &'a mut S,
 }
+
+/// The annotations of one node that are written already: RDF is a set.
+#[derive(Default)]
+struct Siblings<'e> {
+    /// Nothing for a single annotation.
+    // bounded: one entry for each annotation, charged before.
+    seen: Option<HashSet<&'e Annotation>>,
+}
+
+impl<'e> Siblings<'e> {
+    fn of(annotations: &[Annotation]) -> Self {
+        Self {
+            seen: (annotations.len() > 1).then(HashSet::new),
+        }
+    }
+
+    fn is_first(&mut self, annotation: &'e Annotation) -> bool {
+        self.seen
+            .as_mut()
+            .is_none_or(|seen| seen.insert(annotation))
+    }
+}
+
 impl<S: TripleSink> Encoder<'_, S> {
     pub(super) fn blank(&mut self, depth: usize) -> Result<Subject, ReadError<S::Error>> {
-        self.budget.node(depth)?;
+        self.budget.blank(depth)?;
         let label = format!("m{}", self.next);
-        if self
-            .scope
-            .as_str()
-            .len()
-            .checked_add(label.len())
-            .ok_or(MappingError::Limit("term bytes"))?
-            > self.budget.limits.max_term_bytes
-        {
-            return Err(MappingError::Limit("term bytes").into());
-        }
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or(MappingError::Limit("nodes"))?;
+        self.next += 1;
         Ok(Subject::BlankNode(
             BlankNodeId::try_new(self.scope.clone(), label).expect("generated blank label"),
         ))
     }
     pub(super) async fn push(&mut self, triple: Triple) -> Result<(), ReadError<S::Error>> {
+        let before = self.budget.spent();
         self.budget.triple(&Row::of(&triple))?;
+        self.budget.give_back_rows_to(before);
         self.sink.emit(triple).await.map_err(ReadError::Access)?;
         self.budget.check(0)?;
         Ok(())
@@ -219,17 +232,10 @@ impl<S: TripleSink> Encoder<'_, S> {
         annotations: &[Annotation],
         depth: usize,
     ) -> Result<(), ReadError<S::Error>> {
-        for (index, a) in annotations.iter().enumerate() {
-            let mut duplicate = false;
-            for prior in &annotations[..index] {
-                self.budget.check(depth)?;
-                if a == prior {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if !duplicate {
-                Box::pin(self.annotation(node, a, depth)).await?;
+        let mut siblings = Siblings::of(annotations);
+        for annotation in annotations {
+            if siblings.is_first(annotation) {
+                Box::pin(self.annotation(node, annotation, depth)).await?;
             }
         }
         Ok(())

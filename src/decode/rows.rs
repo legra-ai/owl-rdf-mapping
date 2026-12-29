@@ -1,10 +1,60 @@
-//! Pure readers over one node's retained edge set.
+//! One node's retained edge set, and pure readers over it.
+use std::hash::BuildHasher;
+
 use crate::MappingError;
 use crate::Row;
 use crate::encode::iri;
 use crate::encode::name;
+use hashbrown::{DefaultHashBuilder, HashTable};
 use owl_structural_model::Cardinality;
 use rdf_structural_model::Term;
+
+/// Rows without repetitions, in the order they came: RDF is a set, so a
+/// triple that a store serves twice is not a second value.
+#[derive(Default)]
+pub(super) struct DistinctRows<'a> {
+    // bounded: every row is charged to the budget of the axiom.
+    rows: Vec<Row<'a>>,
+    /// The places of `rows`, by hash; empty while there are few.
+    places: HashTable<usize>,
+    hasher: DefaultHashBuilder,
+}
+
+impl<'a> DistinctRows<'a> {
+    /// Up to so many rows, comparing them all is faster than hashing.
+    const FEW: usize = 16;
+
+    pub(super) fn insert(&mut self, row: Row<'a>) {
+        if self.rows.len() < Self::FEW {
+            if !self.rows.contains(&row) {
+                self.rows.push(row);
+            }
+            return;
+        }
+        let Self {
+            rows,
+            places,
+            hasher,
+        } = self;
+        let hash = |row: &Row<'_>| hasher.hash_one((row.subject(), row.predicate(), row.object()));
+        if places.is_empty() {
+            for (place, row) in rows.iter().enumerate() {
+                places.insert_unique(hash(row), place, |place| hash(&rows[*place]));
+            }
+        }
+        if places
+            .find(hash(&row), |place| rows[*place] == row)
+            .is_none()
+        {
+            places.insert_unique(hash(&row), rows.len(), |place| hash(&rows[*place]));
+            rows.push(row);
+        }
+    }
+
+    pub(super) fn into_vec(self) -> Vec<Row<'a>> {
+        self.rows
+    }
+}
 
 pub(super) fn nonnegative_integer(term: &Term) -> Result<Cardinality, MappingError> {
     use xsd_datatypes::XsdNumericDatatype;

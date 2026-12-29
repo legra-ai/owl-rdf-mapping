@@ -3,69 +3,11 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
 use std::{convert::Infallible, future::Future};
 
-use crate::Row;
 use crate::document::OntologyNode;
 use crate::encode::{OWL, iri_ref};
+use crate::{LimitReached, Row};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Hard caps for one mapping call: mapping one axiom (or one header item)
-/// to triples, or reading one back from the graph.
-///
-/// The counters start at zero for each call, so the caps bound what one
-/// axiom may cost, however large the graph is. They do not bound the graph.
-/// To find the annotations of an axiom a call may have to pass over those of
-/// other axioms about the same term. They are not kept, and do not count.
-/// Exceeding a cap fails that one call with [`MappingError::Limit`], which
-/// names the cap; a whole-document read reports it as the refusal of that
-/// one root and goes on with the next. A cap of zero is refused as
-/// `Limit("zero configuration")`.
-#[derive(Debug, Clone)]
-pub struct Limits {
-    /// The most triples one call may read from the graph or write to the
-    /// sink. Unit: triples. Default 4,096. Exceeding it fails the call
-    /// with `Limit("triples")`. On the tracked `RdfRead` route it also
-    /// bounds the consumed marks one item holds in memory before they are
-    /// spilled (32 bytes each).
-    pub max_triples: usize,
-    /// The most structural nodes one call may visit: every class
-    /// expression, data range, property expression, list cell and
-    /// annotation counts as one. Unit: nodes. Default 1,024. Exceeding it
-    /// fails the call with `Limit("nodes")`.
-    pub max_nodes: usize,
-    /// How deeply expressions may nest inside one axiom; this bounds the
-    /// recursion, and with it the stack. Unit: nesting levels. Default 64.
-    /// Exceeding it fails the call with `Limit("depth")`.
-    pub max_depth: usize,
-    /// The largest single term (subject, predicate or object) accepted.
-    /// Unit: bytes of UTF-8 content; a literal counts its lexical form,
-    /// datatype IRI and language tag, a blank node its label and scope.
-    /// Default 65,536. The mapper refuses a larger term with
-    /// `Limit("term bytes")`; a backend is handed this value with every
-    /// query and must refuse a larger term with its own error before it
-    /// allocates the row.
-    pub max_term_bytes: usize,
-    /// The most term content one call may read or write in total, summed
-    /// over the subject, predicate and object of every triple it touches.
-    /// Unit: bytes of UTF-8 content. Default 1,048,576 (1 MiB). Exceeding
-    /// it fails the call with `Limit("total bytes")`.
-    pub max_total_bytes: usize,
-    /// The most queries one call may ask of the graph. Unit: calls to
-    /// [`RdfRead::query`]. Default 4,096. Exceeding it fails the call with
-    /// `Limit("queries")`.
-    pub max_queries: usize,
-}
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_triples: 4096,
-            max_nodes: 1024,
-            max_depth: 64,
-            max_term_bytes: 65536,
-            max_total_bytes: 1048576,
-            max_queries: 4096,
-        }
-    }
-}
 /// Caller-owned cooperative cancellation; checked around each await and mapping step.
 #[derive(Debug, Default)]
 pub struct CancellationToken(AtomicBool);
@@ -156,9 +98,14 @@ pub trait TripleCursor<'a>: Send {
 /// whole-document reader additionally needs to know which triples were
 /// consumed; it gets that from a [`crate::ConsumptionRead`], which
 /// [`crate::TrackedGraph`] adds to any `RdfRead`.
-/// The mapper bounds polls and retained rows. The backend MUST enforce
-/// `max_term_bytes` (UTF-8 content including literal metadata/blank scope)
-/// before allocating an owned returned row, and bound its own I/O buffers.
+///
+/// `max_term_bytes` is what the axiom may still take of
+/// [`Limits::axiom_bytes`](crate::Limits::axiom_bytes), and at least 64 KiB:
+/// the mapping refuses an axiom of ordinary terms itself. The backend MUST refuse a larger one with its own error before it
+/// loads or allocates it: a backend knows the size of a stored term without
+/// reading it. The size is the UTF-8 content: a literal with its datatype and
+/// language tag, a blank node with its scope. The backend bounds its own I/O
+/// buffers.
 /// Cancellation is cooperative around awaits; drop a pending read future to
 /// interrupt pending I/O promptly. Counts and bytes measure content, not String capacity.
 pub trait RdfRead: Sync {
@@ -213,8 +160,9 @@ pub trait TripleSink: Send {
 /// Structural mapping failure, distinct from backend failures.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MappingError {
-    #[error("mapping limit exceeded: {0}")]
-    Limit(&'static str),
+    /// The axiom is beyond the [`Limits`](crate::Limits). It may be valid.
+    #[error("{0}")]
+    Limit(LimitReached),
     #[error("mapping cancelled")]
     Cancelled,
     #[error("unsupported OWL/RDF structure: {0}")]
@@ -337,28 +285,22 @@ pub enum ReadError<E, L = Infallible> {
 pub(crate) type ReadFuture<'a, T, E, L> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, ReadError<E, L>>> + Send + 'a>>;
 
-pub(crate) fn blank_bytes(value: &BlankNodeId) -> Result<usize, MappingError> {
+pub(crate) fn blank_bytes(value: &BlankNodeId) -> usize {
     value
         .scope()
         .as_str()
         .len()
-        .checked_add(value.label().len())
-        .ok_or(MappingError::Limit("term bytes"))
+        .saturating_add(value.label().len())
 }
-pub(crate) fn literal_bytes(value: &Literal) -> Result<usize, MappingError> {
+pub(crate) fn literal_bytes(value: &Literal) -> usize {
     let facets = match value.metadata().facets() {
         LiteralFacets::None => 0,
         LiteralFacets::Language(tag) => tag.as_str().len(),
-        LiteralFacets::Directional { language, .. } => language
-            .as_str()
-            .len()
-            .checked_add(3)
-            .ok_or(MappingError::Limit("term bytes"))?,
+        LiteralFacets::Directional { language, .. } => language.as_str().len().saturating_add(3),
     };
     value
         .lexical()
         .len()
-        .checked_add(value.metadata().datatype().as_str().len())
-        .and_then(|n| n.checked_add(facets))
-        .ok_or(MappingError::Limit("term bytes"))
+        .saturating_add(value.metadata().datatype().as_str().len())
+        .saturating_add(facets)
 }

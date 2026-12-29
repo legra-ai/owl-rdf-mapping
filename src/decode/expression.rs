@@ -55,8 +55,7 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
                 return Err(MappingError::Cycle.into());
             }
             // bounded: the class expression recursion path holds one node per nesting level;
-            // `budget.node(depth)` refuses depth beyond `max_depth`, and each node
-            // is charged to `max_nodes`.
+            // `budget.node(depth)` refuses depth beyond the limit.
             path.push(node.clone());
             let shape = self.class_shape(&node, depth).await?;
             let expression = self.class_of(shape, depth, path).await?;
@@ -74,11 +73,14 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
     ) -> ReadFuture<'a, ClassShape, R::Error, D::Error> {
         Box::pin(async move {
-            let rows = self.outgoing(node).await?;
-            match Described::of(&rows)? {
-                Described::Class => self.constructor_shape(&rows, depth).await,
-                Described::Restriction => self.restriction_shape(&rows, depth).await,
-            }
+            let before = self.budget.spent();
+            let rows = self.structure(node).await?;
+            let shape = match Described::of(&rows)? {
+                Described::Class => self.constructor_shape(&rows, depth).await?,
+                Described::Restriction => self.restriction_shape(&rows, depth).await?,
+            };
+            self.budget.give_back_rows_to(before);
+            Ok(shape)
         })
     }
 

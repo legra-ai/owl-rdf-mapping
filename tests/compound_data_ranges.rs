@@ -1,6 +1,8 @@
 mod support;
 
-use owl_rdf_mapping::{CancellationToken, Limits, MappingError, ReadError, read_axiom};
+use owl_rdf_mapping::{
+    CancellationToken, LimitReached, Limits, MappingError, ReadError, read_axiom,
+};
 use owl_structural_model::{
     Axiom, ClassExpression, DataRange, FacetRestriction, OwlLiteral, UnaryDataRange,
 };
@@ -143,13 +145,13 @@ fn nested_data_ranges_share_the_existing_depth_budget() {
         annotations: Default::default(),
     };
     let limits = Limits {
-        max_depth: 2,
+        depth: 2,
         ..Limits::default()
     };
     let cancel = CancellationToken::default();
     assert!(matches!(
         map_axiom(&axiom, iri("urn:generated"), &limits, &cancel),
-        Err(MappingError::Limit("depth"))
+        Err(MappingError::Limit(LimitReached::Depth(2)))
     ));
     let mapped = map_axiom(&axiom, iri("urn:generated"), &Limits::default(), &cancel).unwrap();
     let mut rows = mapped.triples;
@@ -162,7 +164,9 @@ fn nested_data_ranges_share_the_existing_depth_budget() {
             &limits,
             &cancel
         )),
-        Err(ReadError::Mapping(MappingError::Limit("depth")))
+        Err(ReadError::Mapping(MappingError::Limit(
+            LimitReached::Depth(2)
+        )))
     ));
 }
 

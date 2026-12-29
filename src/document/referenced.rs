@@ -56,7 +56,7 @@ impl<'a, R: RdfRead> OntologyReference<'a, R> {
         let prefix_only = self.graph.scans_ontologies_first();
         let mut scan = self
             .graph
-            .query(Pattern::default(), self.limits.max_term_bytes)
+            .query(Pattern::default(), self.limits.axiom_bytes.get())
             .await
             .map_err(ReadError::Access)?;
         // bounded: the subject last judged and whether it is an ontology.
@@ -120,7 +120,7 @@ impl<'a, R: RdfRead> OntologyReference<'a, R> {
                     predicate: Some(iri_ref(RDF, "type")),
                     object: Some(class),
                 },
-                self.limits.max_term_bytes,
+                self.limits.axiom_bytes.get(),
             )
             .await
             .map_err(ReadError::Access)?;

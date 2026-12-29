@@ -9,7 +9,7 @@ use super::TripleIdentity;
 pub(super) struct Recorder {
     /// `Some` while an item records.
     // bounded: rows one item's decode pulls, each charged to its budget
-    // (`Limits::max_triples`).
+    // (`Limits::axiom_bytes`).
     recording: Mutex<Option<Vec<TripleIdentity>>>,
     scanned: Mutex<Option<TripleIdentity>>,
     held: Mutex<Option<TripleIdentity>>,

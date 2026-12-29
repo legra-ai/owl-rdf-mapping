@@ -6,6 +6,7 @@ use crate::DeclarationLookup;
 use crate::encode::name;
 use crate::encode::{OWL, RDFS, subject, term};
 use crate::{MappingError, RdfRead, ReadError};
+use hashbrown::HashSet;
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     Axiom, ClassExpression, DataRange, EntityKind, ObjectPropertyExpression, VocabularyTerm,
@@ -93,8 +94,7 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
                 return Err(MappingError::Cycle.into());
             }
             // bounded: the data range recursion path holds one node per nesting level;
-            // `budget.node(depth)` refuses depth beyond `max_depth`, and each node
-            // is charged to `max_nodes`.
+            // `budget.node(depth)` refuses depth beyond the limit.
             path.push(node.clone());
             let range = match self.range_shape(&node, depth).await? {
                 RangeShape::Complete(range) => range,
@@ -116,8 +116,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
         path: &mut Vec<Subject>,
     ) -> Result<Vec<DataRange>, ReadError<R::Error, D::Error>> {
-        // bounded: each list cell and its member are charged to the node budget.
-        let mut visited = Vec::new();
+        // bounded: each list cell and its member are charged to the budget.
+        let mut visited = HashSet::new();
         let mut members = Vec::new();
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             members.push(self.data_range(&member, depth, path).await?);
@@ -152,8 +152,8 @@ impl<R: RdfRead, D: DeclarationLookup> Decoder<'_, R, D> {
         depth: usize,
     ) -> Result<Vec<Iri<String>>, ReadError<R::Error, D::Error>> {
         let mut tail = head.clone();
-        // bounded: each list cell and its member are charged to the node budget.
-        let mut visited = Vec::new();
+        // bounded: each list cell and its member are charged to the budget.
+        let mut visited = HashSet::new();
         let mut properties = Vec::new();
         while let Some(member) = self.next_list_member(&mut tail, &mut visited).await? {
             self.budget.node(depth)?;

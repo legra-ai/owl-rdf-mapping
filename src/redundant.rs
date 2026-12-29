@@ -125,7 +125,7 @@ impl RedundantType {
                 object: Some(&companion),
             };
             let mut cursor = graph
-                .query(pattern, limits.max_term_bytes)
+                .query(pattern, limits.axiom_bytes.get())
                 .await
                 .map_err(ReadError::Access)?;
             if cursor.next().await.map_err(ReadError::Access)?.is_some() {
