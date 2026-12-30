@@ -52,6 +52,39 @@ struct Passing {
     late: LateMarks,
 }
 
+impl Scanning {
+    /// Remove the files of both sorts; the first error, when both were
+    /// tried.
+    async fn close(&mut self) -> Result<(), SorterError> {
+        let scanned = match &mut self.scanned {
+            Some(scanned) => scanned.abort().await,
+            None => Ok(()),
+        };
+        let consumed = match &mut self.consumed {
+            Some(consumed) => consumed.abort().await,
+            None => Ok(()),
+        };
+        scanned.and(consumed)
+    }
+}
+
+impl Passing {
+    /// Remove the files of the passes; the first error, when all were
+    /// tried.
+    async fn close(&mut self) -> Result<(), SorterError> {
+        let source = match &mut self.source {
+            Some(source) => source.close().await,
+            None => Ok(()),
+        };
+        let survivors = match &mut self.survivors {
+            Some(survivors) => survivors.abort().await,
+            None => Ok(()),
+        };
+        let late = self.late.close().await;
+        source.and(survivors).and(late)
+    }
+}
+
 enum Phase {
     Scanning(Box<Scanning>),
     Passing(Box<Passing>),
@@ -125,7 +158,7 @@ impl Marks {
         let len = u32::try_from(frame.len()).map_err(|_| {
             crate::index::IndexCodecError::Encode("scanned triple too large".to_owned())
         })?;
-        let offset = self.log.append(frame).await?;
+        let offset = (self.log.append(frame).await).map_err(TrackedReadError::row_log)?;
         if scanning.scanned.is_none() {
             let session = Self::session(&self.sorter, "owl-rdf-mapping-scanned", false);
             scanning.scanned = Some(session.await?);
@@ -247,7 +280,24 @@ impl Marks {
         if let Some(mut consumed) = consumed {
             consumed.close().await?;
         }
+        if self.stats.leftovers == 0 {
+            // No row will be read back.
+            self.log.close().await.map_err(TrackedReadError::row_log)?;
+        }
         Ok(leftovers.finish().await?)
+    }
+
+    /// Remove every file of this read now; the read cannot go on. A file
+    /// that stays does not keep the others: the first error is returned
+    /// when all were tried.
+    pub(super) async fn close<E>(&mut self) -> Result<(), TrackedReadError<E>> {
+        let sorts = match &mut self.phase {
+            Phase::Scanning(scanning) => scanning.close().await,
+            Phase::Passing(passing) => passing.close().await,
+        };
+        let log = self.log.close().await;
+        sorts?;
+        log.map_err(TrackedReadError::row_log)
     }
 
     async fn next_mark(
@@ -324,7 +374,8 @@ impl Marks {
                 passing.ahead = Some(reference);
                 break;
             }
-            let frame = log.read(reference.offset(), reference.len()).await?;
+            let frame = (log.read(reference.offset(), reference.len()).await)
+                .map_err(TrackedReadError::row_log)?;
             let row = Row::shared(EncodedTriple::decode(&frame)?);
             passing.window.admit(LeftoverRow { reference, row });
         }

@@ -16,3 +16,4 @@ mod equivalence;
 mod graphs;
 mod headers;
 mod routes;
+mod scratch;

@@ -15,25 +15,26 @@ use crate::{CancellationToken, Complete, ConsumptionRead, Pattern, RdfRead, Row}
 /// triple, as it does over an index.
 ///
 /// The wrapped graph needs nothing beyond [`RdfRead`]. While the document
-/// reader scans, the tracked graph appends every scanned triple to a log on
-/// disk and hands its [`TripleIdentity`] to one sort and the identity of
-/// every consumed triple to another. When the scan has ended it merges the
-/// two sorted streams once: a scanned triple without a mark is left over.
+/// reader scans, the tracked graph appends every scanned triple to an
+/// encrypted log on disk and hands its [`TripleIdentity`] to one sort and
+/// the identity of every consumed triple to another. When the scan has
+/// ended it merges the two sorted streams once: a scanned triple without a
+/// mark is left over.
 /// Left-over rows are then read back from the log and served in scan order.
 ///
 /// Memory does not grow with the graph. The sorts are admitted by the
 /// `sort_governor::SorterHandle` of the [`LeftoverSpill`], held within its
 /// byte ceiling and spilled to its scratch directory past it. Beside them
 /// the graph holds the identities one item's decode was served (at most
-/// [`crate::Limits::axiom_bytes`] of 32 bytes each), a 64 KiB write buffer
-/// of the log, and one window of left-over rows of at most
+/// [`crate::Limits::axiom_bytes`] of 32 bytes each), less than 2 MiB for
+/// the log, and one window of left-over rows of at most
 /// [`LeftoverBudget::window_bytes`].
 ///
 /// The cost is paid per scanned triple: it is encoded and hashed once,
 /// written to the log once, and its 32-byte identity is sorted, as is the
 /// identity of every consumed mark. The wrapped graph is scanned once, by
-/// the reader; it is not scanned again, and the log is read back only for
-/// the rows that are left over.
+/// the reader; it is not scanned again. The log is read back only when rows
+/// are left over: once in each pass over them, up to the last one.
 ///
 /// A tracked graph follows one whole-document read. Use a new one for the
 /// next read.
@@ -64,6 +65,20 @@ impl<R: RdfRead> TrackedGraph<R> {
     /// The counters of this read so far.
     pub async fn stats(&self) -> LeftoverStats {
         self.marks.lock().await.stats()
+    }
+
+    /// End the read and remove its temporary files before returning.
+    ///
+    /// A graph dropped without this removes them from a task on the Tokio
+    /// runtime it is dropped in, which a program that ends right after its
+    /// read may not wait for.
+    ///
+    /// # Errors
+    ///
+    /// A file or directory could not be removed. The others were, and the
+    /// error is about the first one.
+    pub async fn close(self) -> Result<(), TrackedReadError<R::Error>> {
+        self.marks.into_inner().close().await
     }
 
     /// Note the row the document scan served, or its end.

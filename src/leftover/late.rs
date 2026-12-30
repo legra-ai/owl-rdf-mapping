@@ -66,4 +66,12 @@ impl LateMarks {
         self.pending.iter().copied().for_each(mark);
         Ok(())
     }
+
+    /// Remove the log's file now; no more marks can be made.
+    pub(super) async fn close(&mut self) -> Result<(), SorterError> {
+        match &mut self.log {
+            Some(log) => log.abort().await,
+            None => Ok(()),
+        }
+    }
 }

@@ -11,7 +11,9 @@ pub enum TrackedReadError<E> {
     /// its typed memory-budget refusal.
     #[error(transparent)]
     Sort(#[from] sort_governor::SorterError),
-    /// The log of scanned triples could not be written or read.
+    /// The file of the log of scanned triples could not be created,
+    /// written, read or removed. Another failure of the log, such as a
+    /// file that was changed, is a [`Self::Sort`].
     #[error(transparent)]
     RowLog(#[from] async_fs_io::FsError),
     /// A triple could not be encoded for its identity, or a logged triple
@@ -42,4 +44,14 @@ pub enum TrackedReadError<E> {
     /// The caller cancelled while the left-over triples were computed.
     #[error("left-over detection cancelled")]
     Cancelled,
+}
+
+impl<E> TrackedReadError<E> {
+    /// The log of scanned triples failed with `error`.
+    pub(super) fn row_log(error: sort_governor::SorterError) -> Self {
+        match error {
+            sort_governor::SorterError::Io(error) => Self::RowLog(error),
+            error => Self::Sort(error),
+        }
+    }
 }
