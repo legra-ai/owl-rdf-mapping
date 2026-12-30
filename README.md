@@ -246,14 +246,28 @@ follows one read of one graph. `LeftoverSpill` takes two things because
 left-over detection keeps two kinds of data on disk. The sorts go through
 `sorter`, the process-wide `sort_governor::SorterHandle`, which bounds
 their memory and open files and gives each sort a private directory for as
-long as that sort runs. The scanned triples go to one unnamed file in
-`directory`, held open for the whole read. The handle cannot name its
-scratch directory, and the log is not a sort the governor accounts for, so
-the caller says where the log goes. Passing the directory the governor was
-spawned with is fine. The first two routes report the same
+long as that sort runs. The scanned triples go to one file in a private
+directory below `directory`. The handle cannot name its scratch directory,
+and the log is not a sort the governor accounts for, so the caller says
+where the log goes. Passing the directory the governor was spawned with is
+fine. `TrackedGraph::close` ends the read and removes these files before it
+returns; a graph dropped without it removes them from a task on the Tokio
+runtime. The first two routes report the same
 refusals for the same graph; `tests/leftovers/equivalence.rs` checks this
 over hand-made broken graphs and over every W3C fixture with each of its
 triples removed in turn.
+
+What this crate writes to disk:
+
+- **Temporary files of a tracked read** (the scanned triples and the sorts)
+  are always encrypted, with a key that exists only in the memory of the
+  process, and checked when they are read. A killed process can leave an
+  encrypted temporary file behind; it can be deleted.
+- **The marks of a large index read** are in a file that isn't encrypted
+  and holds only which entry numbers were used. It has no name, and the
+  operating system removes it.
+- **Index runs and the cache** are kept at the caller's request, and are the
+  caller's to protect.
 
 Two cases have a refusal of their own, on both checked routes:
 

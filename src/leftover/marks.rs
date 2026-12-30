@@ -125,7 +125,7 @@ impl Marks {
         let len = u32::try_from(frame.len()).map_err(|_| {
             crate::index::IndexCodecError::Encode("scanned triple too large".to_owned())
         })?;
-        let offset = self.log.append(frame).await?;
+        let offset = (self.log.append(frame).await).map_err(TrackedReadError::row_log)?;
         if scanning.scanned.is_none() {
             let session = Self::session(&self.sorter, "owl-rdf-mapping-scanned", false);
             scanning.scanned = Some(session.await?);
@@ -247,7 +247,35 @@ impl Marks {
         if let Some(mut consumed) = consumed {
             consumed.close().await?;
         }
+        if self.stats.leftovers == 0 {
+            // No row will be read back.
+            self.log.close().await.map_err(TrackedReadError::row_log)?;
+        }
         Ok(leftovers.finish().await?)
+    }
+
+    /// Remove every file of this read now; the read cannot go on.
+    pub(super) async fn close<E>(&mut self) -> Result<(), TrackedReadError<E>> {
+        match &mut self.phase {
+            Phase::Scanning(scanning) => {
+                if let Some(scanned) = &mut scanning.scanned {
+                    scanned.abort().await?;
+                }
+                if let Some(consumed) = &mut scanning.consumed {
+                    consumed.abort().await?;
+                }
+            }
+            Phase::Passing(passing) => {
+                if let Some(source) = &mut passing.source {
+                    source.close().await?;
+                }
+                if let Some(survivors) = &mut passing.survivors {
+                    survivors.abort().await?;
+                }
+                passing.late.close().await?;
+            }
+        }
+        self.log.close().await.map_err(TrackedReadError::row_log)
     }
 
     async fn next_mark(
@@ -324,7 +352,8 @@ impl Marks {
                 passing.ahead = Some(reference);
                 break;
             }
-            let frame = log.read(reference.offset(), reference.len()).await?;
+            let frame = (log.read(reference.offset(), reference.len()).await)
+                .map_err(TrackedReadError::row_log)?;
             let row = Row::shared(EncodedTriple::decode(&frame)?);
             passing.window.admit(LeftoverRow { reference, row });
         }

@@ -2,11 +2,12 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Tri
 
 use super::TripleIdentity;
 use super::encoded::EncodedTriple;
-use super::rows::RowLog;
 use super::spilled::{LeftoverRow, RowRef};
 use super::window::Window;
 use crate::Row;
 use crate::encode::iri;
+
+mod row_log;
 
 fn blank(label: &str) -> BlankNodeId {
     BlankNodeId::try_new(iri("urn:test:", "scope"), label.to_owned()).expect("blank node")
@@ -87,32 +88,6 @@ fn identities_follow_the_encoding() {
         assert!(!seen.contains(&identity));
         seen.push(identity);
     }
-}
-
-/// Frames are read back by offset, across the write buffer's boundary and
-/// while the newest frames are still unwritten.
-#[tokio::test]
-async fn the_row_log_reads_back_what_it_appended() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let mut log = RowLog::new(directory.path().to_path_buf());
-    // bounded: 300 fixture frames.
-    let mut frames = Vec::new();
-    for at in 0..300_u32 {
-        let frame = vec![(at % 251) as u8; 1 + (at as usize * 37) % 1500];
-        let offset = log.append(&frame).await.expect("append");
-        frames.push((offset, frame));
-    }
-    for (offset, frame) in frames.iter().rev() {
-        let read = log.read(*offset, frame.len() as u32).await.expect("read");
-        assert_eq!(&read, frame);
-    }
-    let offset = log.append(b"after reading").await.expect("append");
-    assert_eq!(log.read(offset, 13).await.expect("read"), b"after reading");
-    let (first, frame) = &frames[0];
-    assert_eq!(
-        &log.read(*first, frame.len() as u32).await.expect("read"),
-        frame
-    );
 }
 
 fn held(triple: &Triple, offset: u64) -> LeftoverRow {
