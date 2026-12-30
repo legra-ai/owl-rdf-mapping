@@ -75,7 +75,8 @@ impl<R: RdfRead> TrackedGraph<R> {
     ///
     /// # Errors
     ///
-    /// A file or directory could not be removed.
+    /// A file or directory could not be removed. The others were, and the
+    /// error is about the first one.
     pub async fn close(self) -> Result<(), TrackedReadError<R::Error>> {
         self.marks.into_inner().close().await
     }

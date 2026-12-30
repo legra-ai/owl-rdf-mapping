@@ -109,6 +109,29 @@ async fn rows_of_any_length_fit_in_the_memory_of_the_log() {
     }
 }
 
+/// The log can grow after it was read: pieces written later are read too,
+/// also through the reader opened before, whether or not it had reached
+/// the end of the file by then.
+#[tokio::test]
+async fn rows_appended_after_reading_are_read() {
+    for reached in 0..3 {
+        let (_directory, mut log, _) = pieces(3).await;
+        assert_eq!(
+            read_piece(&mut log, reached).await.expect("read")[0],
+            reached as u8 + 1
+        );
+        // The next row begins in memory and ends in the file.
+        log.append(&vec![4; PIECE / 2]).await.expect("append");
+        assert_eq!(log.read(3 * PIECE as u64, 1).await.expect("read"), [4]);
+        log.append(&vec![4; PIECE / 2]).await.expect("append");
+        log.append(&vec![5; PIECE]).await.expect("append");
+        for piece in [4, 3, 0, 1, 2, 3, 4] {
+            let read = read_piece(&mut log, piece).await.expect("read");
+            assert!(read == vec![piece as u8 + 1; PIECE], "piece {piece}");
+        }
+    }
+}
+
 /// A row longer than a piece continues in the next ones.
 #[tokio::test]
 async fn a_row_may_span_pieces() {

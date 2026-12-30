@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use owl_rdf_mapping::leftover::{LeftoverBudget, LeftoverSpill, TrackedReadError};
 use owl_rdf_mapping::{
-    CancellationToken, DocumentDeclarations, DocumentReader, Limits, ReadError, TrackedGraph,
+    CancellationToken, ConsumptionRead, DocumentDeclarations, DocumentReader, Limits, ReadError,
+    TrackedGraph, TripleCursor,
 };
 use rdf_structural_model::{Literal, Term, Triple};
 use sort_governor::SorterError;
@@ -105,6 +106,46 @@ async fn closing_an_unfinished_read_leaves_nothing_on_disk() {
     assert!(log_file(scratch.path()).is_some());
     graph.close().await.expect("close");
     assert!(is_empty(scratch.path()));
+}
+
+/// `close` removes all it can: when the files of the sorts stay, because
+/// their directory is read-only, it says so and still removes the log.
+/// On one thread, the task that a drop starts cannot do it unseen.
+#[cfg(unix)]
+#[tokio::test]
+async fn closing_goes_on_after_a_file_that_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let allow = |directory: &Path, mode| {
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let (sorts, log) = (
+        tempfile::tempdir().expect("tempdir"),
+        tempfile::tempdir().expect("tempdir"),
+    );
+    let sorter = spill(sorts.path(), 1 << 20).sorter().clone();
+    let mut triples = graphs::header();
+    for at in 0..10_000 {
+        let comment = Term::Literal(Literal::string(format!("{at} {}", "x".repeat(100))));
+        triples.push(triple(
+            triples[0].subject().clone(),
+            RDFS,
+            "comment",
+            comment,
+        ));
+    }
+    let graph = tracked(triples, &LeftoverSpill::new(sorter, log.path()));
+    let mut scan = graph.scan(65536).await.expect("scan");
+    while scan.next().await.expect("row").is_some() {}
+    drop(scan);
+    assert!(!is_empty(sorts.path()) && !is_empty(log.path()));
+    allow(sorts.path(), 0o500);
+    let closed = graph.close().await;
+    allow(sorts.path(), 0o700);
+    assert!(
+        matches!(closed, Err(TrackedReadError::Sort(SorterError::Io(_)))),
+        "{closed:?}"
+    );
+    assert!(is_empty(log.path()), "the log is still there");
 }
 
 /// A document that maps completely has no use for its log once the last

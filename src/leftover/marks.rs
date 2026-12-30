@@ -52,6 +52,39 @@ struct Passing {
     late: LateMarks,
 }
 
+impl Scanning {
+    /// Remove the files of both sorts; the first error, when both were
+    /// tried.
+    async fn close(&mut self) -> Result<(), SorterError> {
+        let scanned = match &mut self.scanned {
+            Some(scanned) => scanned.abort().await,
+            None => Ok(()),
+        };
+        let consumed = match &mut self.consumed {
+            Some(consumed) => consumed.abort().await,
+            None => Ok(()),
+        };
+        scanned.and(consumed)
+    }
+}
+
+impl Passing {
+    /// Remove the files of the passes; the first error, when all were
+    /// tried.
+    async fn close(&mut self) -> Result<(), SorterError> {
+        let source = match &mut self.source {
+            Some(source) => source.close().await,
+            None => Ok(()),
+        };
+        let survivors = match &mut self.survivors {
+            Some(survivors) => survivors.abort().await,
+            None => Ok(()),
+        };
+        let late = self.late.close().await;
+        source.and(survivors).and(late)
+    }
+}
+
 enum Phase {
     Scanning(Box<Scanning>),
     Passing(Box<Passing>),
@@ -254,28 +287,17 @@ impl Marks {
         Ok(leftovers.finish().await?)
     }
 
-    /// Remove every file of this read now; the read cannot go on.
+    /// Remove every file of this read now; the read cannot go on. A file
+    /// that stays does not keep the others: the first error is returned
+    /// when all were tried.
     pub(super) async fn close<E>(&mut self) -> Result<(), TrackedReadError<E>> {
-        match &mut self.phase {
-            Phase::Scanning(scanning) => {
-                if let Some(scanned) = &mut scanning.scanned {
-                    scanned.abort().await?;
-                }
-                if let Some(consumed) = &mut scanning.consumed {
-                    consumed.abort().await?;
-                }
-            }
-            Phase::Passing(passing) => {
-                if let Some(source) = &mut passing.source {
-                    source.close().await?;
-                }
-                if let Some(survivors) = &mut passing.survivors {
-                    survivors.abort().await?;
-                }
-                passing.late.close().await?;
-            }
-        }
-        self.log.close().await.map_err(TrackedReadError::row_log)
+        let sorts = match &mut self.phase {
+            Phase::Scanning(scanning) => scanning.close().await,
+            Phase::Passing(passing) => passing.close().await,
+        };
+        let log = self.log.close().await;
+        sorts?;
+        log.map_err(TrackedReadError::row_log)
     }
 
     async fn next_mark(

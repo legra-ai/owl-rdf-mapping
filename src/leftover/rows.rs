@@ -101,7 +101,8 @@ impl RowLog {
         }
     }
 
-    /// Append `row`; the offset it starts at.
+    /// Append `row`; the offset it starts at. Rows can be appended after
+    /// others were read, and are then read like them.
     ///
     /// After an error, or when the returned future is dropped before it is
     /// done, the log refuses all further use but [`Self::close`].
