@@ -37,16 +37,16 @@ xsd-datatypes = "0.1.0-alpha.5"
 libc = "0.2"
 horned-owl = "7.1.0"
 horned-pretty-rdf = "2.0.4"
-owl-functional-codec = "0.0.32"
-owl-manchester-codec = "0.0.42"
+owl-functional-codec = "0.0.33"
+owl-manchester-codec = "0.0.43"
 oxrdf = "0.3.0"
 oxrdfio = "0.2.0"
 rdf-jsonld-codec = { version = "0.0.66", features = ["format"] }
 rdf-line-codec = { version = "0.0.42", features = ["format"] }
 rdf-n3-codec = { version = "0.0.24", features = ["format"] }
-rdf-rdfa-codec = { version = "0.0.36", features = ["format"] }
-rdf-turtle-codec = { version = "0.0.71", features = ["format"] }
-rdf-xml-codec = { version = "0.0.65", features = ["format"] }
+rdf-rdfa-codec = { version = "0.0.38", features = ["format"] }
+rdf-turtle-codec = { version = "0.0.72", features = ["format"] }
+rdf-xml-codec = { version = "0.0.66", features = ["format"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 
